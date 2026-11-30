@@ -95,7 +95,7 @@ Five defects were planted one at a time to check the suite. Each failed at least
 | Readings taken without waiting for the simulation worker | Two stdio cases |
 | Window replies without the selection | Window transport case |
 
-Not covered by automated tests: a call against a real window, the installed Digital and CircuitJS1 libraries through the tools, and I²C and SPI decoding through `scope_read`. The stdio target has run on macOS only.
+Not covered by automated tests: a call against a real window, and the installed Digital and CircuitJS1 libraries through the tools. The stdio target has run on macOS only.
 
 Whether a model can complete tasks with the tools is measured by the [agent evaluations](../evals/README.md). They start model sessions, so they run on demand and not in `cargo test`. Their graders are checked without a model by `python3 evals/run.py --self-check`.
 

@@ -128,7 +128,7 @@ The tables list what a person can do in the window that no tool does, and the li
 
 ### Not yet exercised
 
-No automated test or manual run covers these paths: the installed Digital and CircuitJS1 example libraries, I²C and SPI decoding in `scope_read` beyond its argument checks, and the stdio session on Linux and Windows. The window endpoint is tested with a thread in place of the interface thread and was run once by hand against a real window. [MCP tests](testing.md#mcp-server)
+No automated test or manual run covers these paths: the installed Digital and CircuitJS1 example libraries, and the stdio session on Linux and Windows. The window endpoint is tested with a thread in place of the interface thread and was run once by hand against a real window. [MCP tests](testing.md#mcp-server)
 
 ## Files
 

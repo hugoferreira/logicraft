@@ -265,6 +265,236 @@ fn typed_text_reaches_a_terminal_and_decodes_from_the_scope() {
     );
 }
 
+#[test]
+fn an_i2c_write_decode_from_the_scope() {
+    let mut session = Session::new();
+    session.call("new_circuit", json!({"discard_changes": true}));
+    session.call(
+        "add_components",
+        json!({"components": [
+            {"kind": "input", "at": [0, 0], "label": "SDA"},
+            {"kind": "input", "at": [0, 160], "label": "SCL"},
+        ]}),
+    );
+    let scope = session.call(
+        "scope_configure",
+        json!({"open": true, "depth": 2048, "add": [
+            {"at": {"component": 0}, "label": "SDA"},
+            {"at": {"component": 1}, "label": "SCL"},
+        ]}),
+    );
+    let channel = |label: &str| {
+        scope["channels"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|channel| channel["label"] == label)
+            .unwrap_or_else(|| panic!("no {label} channel in {scope}"))["channel"]
+            .as_u64()
+            .unwrap()
+    };
+    let (sda, scl) = (channel("SDA"), channel("SCL"));
+
+    let set = |session: &mut Session, component: u64, value: u64| {
+        session.call(
+            "set_inputs",
+            json!({"values": [{"component": component, "value": value}]}),
+        );
+    };
+    // One I²C bit: the data line is set while the clock is low, the bit is
+    // sampled on the rising edge, and the clock falls again.
+    let pulse = |session: &mut Session, data: bool| {
+        set(session, 0, u64::from(data));
+        set(session, 1, 1);
+        set(session, 1, 0);
+    };
+    let byte = |session: &mut Session, byte: u8, ack: bool| {
+        for shift in (0..8).rev() {
+            pulse(session, byte & (1 << shift) != 0);
+        }
+        // The ninth pulse is the acknowledgement: low for ACK, high for NACK.
+        pulse(session, !ack);
+    };
+
+    // Idle high, then a start, a write to 0x50 with ACK, a data byte with
+    // NACK, and a stop.
+    set(&mut session, 0, 1);
+    set(&mut session, 1, 1);
+    set(&mut session, 0, 0);
+    set(&mut session, 1, 0);
+    byte(&mut session, 0xA0, true);
+    byte(&mut session, 0x52, false);
+    set(&mut session, 0, 0);
+    set(&mut session, 1, 1);
+    set(&mut session, 0, 1);
+
+    let decoded = session.call(
+        "scope_read",
+        json!({"decode": {"protocol": "i2c", "data": sda, "clock": scl}}),
+    );
+    let events = decoded["decoded"].as_array().unwrap();
+    let labels: Vec<&str> = events
+        .iter()
+        .map(|event| event["label"].as_str().unwrap())
+        .collect();
+    assert_eq!(
+        labels,
+        ["START", "0x50 W ACK", "0x52 NACK", "STOP"],
+        "{decoded}"
+    );
+    assert!(
+        events.iter().all(|event| event["error"] == false),
+        "{decoded}"
+    );
+    let updates: Vec<u64> = events
+        .iter()
+        .map(|event| event["first_update"].as_u64().unwrap())
+        .collect();
+    assert!(
+        updates.windows(2).all(|pair| pair[0] < pair[1]),
+        "events out of order: {decoded}"
+    );
+}
+
+#[test]
+fn an_spi_command_and_its_reply_decode_from_the_scope() {
+    use crate::runtime::Command;
+    use crate::storage::sdcard::image_factory;
+
+    let folder = tempfile::tempdir().unwrap();
+    let image = folder.path().join("card.img");
+    let mut session = Session::new();
+    session.call("new_circuit", json!({"discard_changes": true}));
+    session.call(
+        "add_components",
+        json!({"components": [
+            {"kind": "sdCard", "at": [200, 0], "label": "Storage", "sdImage": image.to_str().unwrap(), "sdSizeMiB": 1},
+            {"kind": "input", "at": [0, 0], "label": "SCK"},
+            {"kind": "input", "at": [0, 20], "label": "MOSI"},
+            {"kind": "input", "at": [0, 40], "label": "CS#", "initial": 1},
+        ]}),
+    );
+    session.call(
+        "connect",
+        json!({"links": [
+            {"from": {"component": 1}, "to": {"component": 0, "pin": "SCK"}},
+            {"from": {"component": 2}, "to": {"component": 0, "pin": "MOSI"}},
+            {"from": {"component": 3}, "to": {"component": 0, "pin": "CS#"}},
+        ]}),
+    );
+    session.editor.command(Command::MountSdImage {
+        image: image.to_str().unwrap().into(),
+        open: image_factory(),
+    });
+    session.editor.settle();
+    let scope = session.call(
+        "scope_configure",
+        json!({"open": true, "depth": 2048, "add": [
+            {"at": {"component": 2}, "label": "MOSI"},
+            {"at": {"component": 1}, "label": "SCK"},
+            {"at": {"component": 3}, "label": "CS#"},
+            {"at": {"component": 0, "pin": "MISO"}, "label": "MISO"},
+        ]}),
+    );
+    let channel = |label: &str| {
+        scope["channels"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|channel| channel["label"] == label)
+            .unwrap_or_else(|| panic!("no {label} channel in {scope}"))["channel"]
+            .as_u64()
+            .unwrap()
+    };
+    let (mosi, sck, cs, miso) = (
+        channel("MOSI"),
+        channel("SCK"),
+        channel("CS#"),
+        channel("MISO"),
+    );
+
+    // With the card selected, MISO is driven high while it has nothing to say.
+    session.call(
+        "set_inputs",
+        json!({"values": [{"component": 3, "value": 0}]}),
+    );
+    let miso_high = session.call(
+        "read_signals",
+        json!({"points": [{"component": 0, "pin": "MISO"}]}),
+    );
+    assert_eq!(miso_high["points"][0]["value"]["value"], 1, "{miso_high}");
+
+    let set = |session: &mut Session, component: u64, value: u64| {
+        session.call(
+            "set_inputs",
+            json!({"values": [{"component": component, "value": value}]}),
+        );
+    };
+    // One SPI bit: the data line is set while the clock is low, the bit is
+    // sampled on the rising edge, and the clock falls again.
+    let clock_byte = |session: &mut Session, byte: u8| {
+        for shift in (0..8).rev() {
+            set(session, 2, u64::from(byte & (1 << shift) != 0));
+            set(session, 1, 1);
+            set(session, 1, 0);
+        }
+    };
+    // CMD8 (0x48, argument 0x000001AA, CRC 0x87), then six clocks to read
+    // the reply. The card answers R7: a leading 0xFF, then the status 0x01
+    // and the echoed argument 0x000001AA.
+    for byte in [0x48, 0x00, 0x00, 0x01, 0xAA, 0x87] {
+        clock_byte(&mut session, byte);
+    }
+    for _ in 0..6 {
+        clock_byte(&mut session, 0xFF);
+    }
+    set(&mut session, 3, 1);
+
+    let sent = session.call(
+        "scope_read",
+        json!({"decode": {"protocol": "spi", "data": mosi, "clock": sck, "select": cs}}),
+    );
+    let sent: Vec<&str> = sent["decoded"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|event| event["label"].as_str().unwrap())
+        .collect();
+    assert_eq!(
+        sent,
+        [
+            "0x48", "0x00", "0x00", "0x01", "0xAA", "0x87", "0xFF", "0xFF", "0xFF", "0xFF", "0xFF",
+            "0xFF",
+        ],
+        "{sent:?}"
+    );
+    let reply = session.call(
+        "scope_read",
+        json!({"decode": {"protocol": "spi", "data": miso, "clock": sck, "select": cs}}),
+    );
+    let reply_events = reply["decoded"].as_array().unwrap();
+    let reply: Vec<&str> = reply_events
+        .iter()
+        .map(|event| event["label"].as_str().unwrap())
+        .collect();
+    assert_eq!(
+        reply,
+        [
+            "0xFF", "0xFF", "0xFF", "0xFF", "0xFF", "0xFF", "0xFF", "0x01", "0x00", "0x00", "0x01",
+            "0xAA",
+        ],
+        "{reply:?}"
+    );
+    let updates: Vec<u64> = reply_events
+        .iter()
+        .map(|event| event["first_update"].as_u64().unwrap())
+        .collect();
+    assert!(
+        updates.windows(2).all(|pair| pair[0] < pair[1]),
+        "reply events out of order: {reply:?}"
+    );
+}
+
 #[rstest]
 #[case::ps2("ps2")]
 #[case::matrix("matrix")]
