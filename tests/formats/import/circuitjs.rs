@@ -8,10 +8,16 @@ mod tests {
     use super::*;
     use std::collections::BTreeSet;
 
-    fn leakage(forward_drop: f64) -> f64 {
+    fn assert_leakage(actual: f64, forward_drop: f64) {
         const DIODE_EMISSION_COEFFICIENT: f64 = 2.0;
         const THERMAL_VOLTAGE: f64 = 0.025865;
-        1.0 / (forward_drop / (DIODE_EMISSION_COEFFICIENT * THERMAL_VOLTAGE)).exp_m1()
+        let expected =
+            1.0 / (forward_drop / (DIODE_EMISSION_COEFFICIENT * THERMAL_VOLTAGE)).exp_m1();
+        // The importer uses exp(x) - 1, which can round differently from exp_m1(x).
+        assert!(
+            (actual - expected).abs() <= 8.0 * f64::EPSILON * expected,
+            "saturation current for a {forward_drop} V drop: expected {expected:e}, got {actual:e}"
+        );
     }
 
     fn scale(coordinate: i64) -> i32 {
@@ -468,7 +474,7 @@ mod tests {
         assert_eq!(plain.analog.extra(0), first("d 0 0 64 0 0").analog.extra(0));
         let dropped = first("z 0 0 64 0 1 0.6 4.7");
         assert_eq!(dropped.analog.value(), 4.7);
-        assert_eq!(dropped.analog.extra(0), leakage(0.6));
+        assert_leakage(dropped.analog.extra(0), 0.6);
 
         // LEDs: the current default model, the legacy model and a stored drop.
         let modern = first("162 0 0 64 0 2 default-led 1 0 0 0.01");
@@ -487,10 +493,7 @@ mod tests {
             assert_eq!(legacy.analog.extra(1), 2.0);
             assert_eq!(legacy.analog.series_resistance(), 0.0);
         }
-        assert_eq!(
-            first("162 0 0 64 0 1 1.8 1 0 0 0.01").analog.extra(0),
-            leakage(1.8)
-        );
+        assert_leakage(first("162 0 0 64 0 1 1.8 1 0 0 0.01").analog.extra(0), 1.8);
         let (_, report) = import("t 0 0 48 0 0 1 0 0 100 early");
         assert_eq!(
             report.lines(),
@@ -560,7 +563,7 @@ mod tests {
         let varactor = first("176 0 0 64 0 1 0.7 -0.4 1e-11");
         assert_eq!(varactor.kind, Kind::Analog(Part::Varactor));
         assert!((varactor.analog.value() - 10.0).abs() < 1e-9);
-        assert_eq!(varactor.analog.extra(0), leakage(0.7));
+        assert_leakage(varactor.analog.extra(0), 0.7);
         assert_eq!(first("A 0 0 0 -32 0").kind, Kind::Analog(Part::Antenna));
         assert_eq!(first("370 0 0 64 0 1 0").kind, Kind::Analog(Part::Ammeter));
         assert_eq!(

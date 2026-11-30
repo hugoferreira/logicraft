@@ -75,11 +75,12 @@ fn the_guide_lists_exactly_the_served_tools() {
         .iter()
         .map(|tool| tool["name"].as_str().unwrap())
         .collect();
+    let guide = GUIDE.replace("\r\n", "\n");
     let section = |heading: &str| {
-        let start = GUIDE
+        let start = guide
             .find(heading)
             .unwrap_or_else(|| panic!("no section {heading}"));
-        let rest = &GUIDE[start + heading.len()..];
+        let rest = &guide[start + heading.len()..];
         &rest[..rest
             .find("\n## ")
             .or_else(|| rest.find("\n### "))
