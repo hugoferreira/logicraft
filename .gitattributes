@@ -1,0 +1,2 @@
+# Match the native serializer's line endings in circuit fixtures and examples.
+*.logicraft text eol=lf
