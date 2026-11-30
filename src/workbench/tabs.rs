@@ -232,6 +232,13 @@ impl Workbench {
         }
     }
 
+    pub(super) fn observe_active_scope(&mut self) {
+        let path = self
+            .module_view()
+            .map_or_else(Vec::new, |view| view.path.clone());
+        self.command(super::Command::ObserveScope(path));
+    }
+
     fn save_tab(&mut self) {
         let tab = &mut self.tabs.entries[self.tabs.active];
         tab.pan = self.pan;
@@ -256,6 +263,7 @@ impl Workbench {
         self.canvas_bounds = None;
         self.property = None;
         self.change_tool(Tool::Select);
+        self.observe_active_scope();
     }
 
     pub(super) fn switch_tab(&mut self, target: usize) {
@@ -374,6 +382,7 @@ impl Workbench {
         });
         if let Some(index) = self.tabs.entries.iter().position(|tab| tab.id == active_id) {
             self.tabs.active = index;
+            self.observe_active_scope();
         } else {
             self.restore_tab(0);
         }

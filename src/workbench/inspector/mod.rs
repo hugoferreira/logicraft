@@ -117,6 +117,7 @@ impl PropertyDraft {
             splitter: node.splitter.as_deref().cloned(),
             rom_text: None,
             rom_error: None,
+            module_values: Default::default(),
             inferred_inout: node.kind == Kind::Input
                 && node.bidirectional.is_none()
                 && node.high_z
@@ -427,6 +428,12 @@ impl Workbench {
                 }
             });
         text(ui, "Live signals from this instance", 12.0, MUTED);
+        if view.module.embedded
+            && ui.button("Edit definition").clicked()
+            && let Err(error) = self.open_definition_editor(ui.ctx(), view.module.clone())
+        {
+            self.notice = Some(error);
+        }
         ui.separator();
         if self.view_scope().is_none() {
             warning(ui, "This instance is outside the simulated hierarchy.");

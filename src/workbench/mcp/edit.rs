@@ -8,7 +8,7 @@ use crate::format::CircuitDocument as _;
 use crate::package::Package;
 use crate::render::paint;
 use crate::workbench::canvas::region::{Region, Transform};
-use crate::workbench::{Tool, Workbench};
+use crate::workbench::{Tool, Workbench, subcircuits::Extraction};
 use serde_json::{Value, json};
 use std::path::Path;
 
@@ -87,7 +87,24 @@ impl Workbench {
             .and_then(Value::as_str)
             .filter(|_| object.get("kind").and_then(Value::as_str) == Some("subcircuit"))
             .map(str::to_owned);
-        let mut node = if let Some(file) = file {
+        let definition = object
+            .get("definition")
+            .and_then(Value::as_str)
+            .map(str::to_owned);
+        let mut node = if let Some(definition) = definition {
+            if object.get("kind").and_then(Value::as_str) != Some("subcircuit")
+                || file.is_some()
+                || object.contains_key("builtin")
+            {
+                return Err("`definition` is the only reference on an embedded subcircuit.".into());
+            }
+            let module = self.embedded_module(&definition)?;
+            let placed = crate::subcircuit::component(module, point(&object["at"])?);
+            for key in ["definition", "kind", "at"] {
+                object.remove(key);
+            }
+            patch_node(self.analog(), &placed, &object)?
+        } else if let Some(file) = file {
             let path = Path::new(&file);
             if !path.is_absolute() {
                 return Err("a subcircuit `file` must be an absolute path".into());
@@ -131,6 +148,96 @@ impl Workbench {
             return Err(format!("The subcircuit cannot be placed: {reason}"));
         }
         Ok(node)
+    }
+
+    pub(super) fn tool_subcircuit(&mut self, ctx: &super::Context, a: &Args) -> Reply {
+        let action = a.get("action").and_then(Value::as_str).unwrap_or("list");
+        match action {
+            "library" => Ok(self.subcircuit_library_entries(
+                a.get("query").and_then(Value::as_str).unwrap_or_default(),
+            )),
+            "set_library" => {
+                let folder = Path::new(
+                    a.get("folder")
+                        .and_then(Value::as_str)
+                        .ok_or("Supply the library `folder`.")?,
+                );
+                if !folder.is_absolute() {
+                    return Err("The library folder must be an absolute path.".into());
+                }
+                self.set_subcircuit_library(folder)?;
+                Ok(self.subcircuit_library_entries(""))
+            }
+            "list" => Ok(
+                json!({"definitions": self.embedded_modules().iter().map(|module| json!({
+                "definition": module.path.to_string_lossy(),
+                "ports": module.ports.iter().map(|port| json!({
+                    "id": port.id, "name": port.name, "bits": port.bits,
+                    "direction": if port.bidirectional { "inout" } else if port.output { "output" } else { "input" },
+                })).collect::<Vec<_>>(),
+                "parameters": module.parameters().map(|(node, id)| json!({
+                    "id": id, "name": node.label, "bits": node.bits, "default": format!("0x{:x}", node.initial),
+                })).collect::<Vec<_>>(),
+            })).collect::<Vec<_>>() }),
+            ),
+            "extract" => {
+                self.root_editable()?;
+                let region = if a.contains_key("components") || a.contains_key("wires") {
+                    self.region_arg(a)?
+                } else {
+                    self.selection()
+                };
+                let draft = Extraction::prepare(&self.circuit, &region)?;
+                if super::flag(a, "preview") {
+                    return Ok(json!({"ports": draft.preview()}));
+                }
+                let names = match a.get("port_names") {
+                    Some(value) => serde_json::from_value(value.clone())
+                        .map_err(|_| "`port_names` must be an array of names.")?,
+                    None => draft.names(),
+                };
+                let name = a
+                    .get("name")
+                    .and_then(Value::as_str)
+                    .unwrap_or("Subcircuit");
+                let (circuit, index) = draft.finish(name, &names)?;
+                self.publish_extraction(circuit, index);
+                self.settle();
+                Ok(self.component_value(&self.circuit, index, false))
+            }
+            "edit" => {
+                let module = match (
+                    a.get("definition").and_then(Value::as_str),
+                    a.get("component"),
+                ) {
+                    (Some(name), None) => self.embedded_module(name)?,
+                    (None, Some(index)) => {
+                        let index = node_index(index, self.visible_circuit().nodes.len())?;
+                        self.visible_circuit().nodes[index]
+                            .module
+                            .clone()
+                            .ok_or("Select a subcircuit instance.")?
+                    }
+                    _ => return Err("Supply one subcircuit `definition` or `component`.".into()),
+                };
+                self.open_definition_editor(ctx, module)?;
+                Ok(json!({"editing": true}))
+            }
+            "apply" | "cancel" => {
+                self.close_definition_editor(action == "apply")?;
+                Ok(json!({"applied": action == "apply"}))
+            }
+            "make_unique" => {
+                self.root_editable()?;
+                let index = node_index(
+                    a.get("component").ok_or("missing `component`")?,
+                    self.circuit.nodes.len(),
+                )?;
+                self.make_definition_unique(index)?;
+                Ok(self.component_value(&self.circuit, index, false))
+            }
+            _ => Err("Unknown subcircuit action.".into()),
+        }
     }
 
     pub(super) fn tool_add_components(&mut self, a: &Args) -> Reply {
@@ -704,6 +811,11 @@ fn patch_node(
         patched.module = node.module.clone();
         patched.module_error = node.module_error.clone();
         patched.original_id = node.original_id.clone();
+    }
+    if let Some(module) = &patched.module
+        && let Some(overrides) = patched.parameter_overrides()
+    {
+        module.validate_overrides(overrides)?;
     }
     Ok(patched)
 }

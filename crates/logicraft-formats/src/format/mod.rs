@@ -27,7 +27,7 @@ use std::{
 };
 
 pub const FORMAT: &str = "logicraft";
-pub const VERSION: u64 = 3;
+pub const VERSION: u64 = 4;
 /// The last version in which a pin or a wire end anywhere along a wire of an
 /// analog circuit is connected to it. Later versions connect only at wire ends.
 const LAST_ANALOG_CONTACTS_ALONG_WIRES: u64 = 2;
@@ -37,7 +37,7 @@ const LAST_OFFSET_INVERTED_PINS: u64 = 1;
 pub const EXTENSION: &str = "logicraft";
 /// Largest document, in bytes, that a reader accepts.
 pub const MAX_FILE_BYTES: u64 = 64 << 20;
-const MAX_COORDINATE: i64 = 10_000_000;
+pub const MAX_COORDINATE: i64 = 10_000_000;
 /// Integers above this value are written as hexadecimal strings, because
 /// other JSON tools read numbers as IEEE doubles.
 const MAX_SAFE_INTEGER: u64 = (1 << 53) - 1;
@@ -224,6 +224,7 @@ pub fn component_json(node: &Node, explicit: bool) -> String {
         destination: paths::Destination::Memory,
         explicit,
         definitions: Vec::new(),
+        subcircuit_settings: false,
     };
     let mut out = String::new();
     write::inline_object(&mut out, &writer.node(node));
@@ -267,12 +268,14 @@ impl CircuitDocument for Circuit {
             .nodes
             .iter()
             .position(|node| node.module.is_some() || !node.sd_card.image.is_empty());
-        let canonical_directory =
-            first_reference.and_then(|_| atomic_file::parent_directory(path).canonicalize().ok());
+        let canonical_directory = (first_reference.is_some() || !self.subcircuits.is_empty())
+            .then(|| atomic_file::parent_directory(path).canonicalize().ok())
+            .flatten();
         let referenced_nodes = first_reference.map_or(&[][..], |start| &self.nodes[start..]);
         let mut modules = referenced_nodes
             .iter()
             .filter_map(|node| node.module.as_deref())
+            .chain(self.subcircuits.iter().map(Arc::as_ref))
             .peekable();
         if modules.peek().is_some() {
             let target = path.canonicalize().ok().or_else(|| {

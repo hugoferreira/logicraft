@@ -32,9 +32,9 @@ fn a_version_1_document_keeps_its_inverted_inputs_connected() {
     sim.settle();
     assert_eq!(sim.at(Point(260, 20)), Signal::Bits(0, 1));
 
-    // The saved copy is a current document that reads back unchanged.
+    // The migration writes the compatible v3 layout and reads back unchanged.
     let saved = circuit.to_json();
-    assert!(saved.contains(&format!("\"version\": {VERSION},")));
+    assert!(saved.contains("\"version\": 3,"));
     assert_eq!(Circuit::from_json(&saved).unwrap(), circuit);
 }
 
@@ -71,9 +71,9 @@ fn an_analog_document_from_before_version_3_keeps_its_contacts_along_wires() {
             Wire(Point(80, 0), Point(200, 0)),
         ]
     );
-    // The saved copy is a current document that reads back unchanged.
+    // The migration writes the compatible v3 layout and reads back unchanged.
     let saved = circuit.to_json();
-    assert!(saved.contains(&format!("\"version\": {VERSION},")));
+    assert!(saved.contains("\"version\": 3,"));
     assert_eq!(Circuit::from_json(&saved).unwrap(), circuit);
 }
 

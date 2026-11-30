@@ -39,6 +39,8 @@ impl SymbolLayout {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Symbol {
     pub generic: bool,
+    /// Only inputs and outputs marked with a durable port ID are public.
+    pub explicit_ports: bool,
     pub layout: SymbolLayout,
     /// Body width in grid intervals.
     pub width: u16,
@@ -59,6 +61,7 @@ impl Default for Symbol {
     fn default() -> Self {
         Self {
             generic: false,
+            explicit_ports: false,
             layout: SymbolLayout::Default,
             width: Self::DEFAULT_WIDTH,
             pin_count: 0,

@@ -72,6 +72,24 @@ impl Workbench {
     }
 
     fn mcp_dispatch(&mut self, env: &Env<'_>, name: &str, a: &Args) -> Result<Outcome, String> {
+        let closing_definition = name == "subcircuit"
+            && matches!(
+                a.get("action").and_then(Value::as_str),
+                Some("apply" | "cancel")
+            );
+        if !closing_definition && let Some(edit) = self.definition_edit.as_mut() {
+            return edit.editor.mcp_dispatch(env, name, a);
+        }
+        if self.editing_definition
+            && matches!(
+                name,
+                "new_circuit" | "open_circuit" | "open_example" | "save_circuit"
+            )
+        {
+            return Err(
+                "Apply or cancel the definition edit before opening or saving a document.".into(),
+            );
+        }
         let value = match name {
             "get_status" | "wait" => self.tool_status(env),
             "new_circuit" => self.tool_new(env, a),
@@ -91,6 +109,7 @@ impl Workbench {
             "connect" => self.tool_connect(a),
             "replace_circuit" => self.tool_replace_circuit(a),
             "set_chip_layout" => self.tool_chip_layout(a),
+            "subcircuit" => self.tool_subcircuit(env.ctx, a),
             "undo" => self.tool_undo(a, false),
             "redo" => self.tool_undo(a, true),
             "set_simulation" => self.tool_set_simulation(a),
@@ -134,6 +153,9 @@ impl Workbench {
     }
 
     fn selection_note(&self) -> Option<String> {
+        if let Some(edit) = self.definition_edit.as_ref() {
+            return edit.editor.selection_note();
+        }
         let region = self.selection();
         (!region.is_empty()).then(|| {
             format!(
@@ -544,7 +566,9 @@ impl Workbench {
 
     /// The open circuit as a native document.
     pub fn mcp_document(&self) -> String {
-        self.circuit.to_json()
+        self.definition_edit
+            .as_ref()
+            .map_or_else(|| self.circuit.to_json(), |edit| edit.editor.mcp_document())
     }
 
     fn tabs_summary(&self) -> Value {
