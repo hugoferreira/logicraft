@@ -65,6 +65,32 @@ impl TraceHistory {
         self.times.shrink_to(capacity);
     }
 
+    /// Drops one channel from every recorded row, keeping the other
+    /// channels, their order, and the timestamps. Removing the last
+    /// channel empties the capture.
+    pub fn remove_column(&mut self, column: usize) {
+        if column >= self.width {
+            return;
+        }
+        if self.width == 1 {
+            *self = Self::default();
+            return;
+        }
+        self.values.rotate_left(self.first * self.width);
+        self.first = 0;
+        let width = self.width;
+        let mut index = 0;
+        self.values.retain(|_| {
+            let keep = index != column;
+            index += 1;
+            if index == width {
+                index = 0;
+            }
+            keep
+        });
+        self.width -= 1;
+    }
+
     pub fn snapshot(&self) -> (Vec<f64>, TraceRows) {
         let (newest, oldest) = self.values.split_at(self.first * self.width);
         let mut values = Vec::with_capacity(self.values.len());
@@ -199,5 +225,33 @@ mod tests {
         assert!(trace.get(2).is_none());
         assert_eq!(trace.range(0..2).count(), 2);
         assert_eq!(&original[1], &[Signal::Conflict]);
+    }
+
+    #[test]
+    fn removing_a_history_column_keeps_other_rows_and_timestamps() {
+        let row = |index: u64| [Signal::Bits(index, 8), Signal::Z, Signal::Conflict];
+        let mut history = TraceHistory::default();
+        for index in 0..13 {
+            history.push(index as f64, 5, row(index).into_iter());
+        }
+        // The ring wrapped: only rows 8..13 remain, at times 8..13.
+        history.remove_column(1);
+        let (times, kept) = history.snapshot();
+        assert_eq!(times, [8.0, 9.0, 10.0, 11.0, 12.0]);
+        assert!(
+            kept.iter()
+                .zip(8..13)
+                .all(|(values, index)| values == [Signal::Bits(index, 8), Signal::Conflict])
+        );
+        // An out-of-range column is a no-op.
+        history.remove_column(2);
+        let (_, kept) = history.snapshot();
+        assert_eq!(kept.iter().count(), 5);
+        // Removing the last channel empties the capture.
+        history.remove_column(0);
+        history.remove_column(0);
+        let (times, kept) = history.snapshot();
+        assert!(times.is_empty());
+        assert_eq!(kept.len(), 0);
     }
 }

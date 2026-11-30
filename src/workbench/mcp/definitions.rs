@@ -485,7 +485,7 @@ pub fn definitions() -> Vec<Value> {
             "scope_configure",
             "Configure the scope",
             "Open or close the scope and choose what it records. Digital: inputs, outputs and clocks are recorded \
-             automatically, and `add` records the net at a point. Analog: `add` plots a voltage (`at`, optionally \
+             automatically, `add` records the net at a point, and `remove` drops one added net. Analog: `add` plots a voltage (`at`, optionally \
              `minus` another point) or a component's branch `current`, up to four traces.",
             object(
                 json!({
@@ -502,7 +502,7 @@ pub fn definitions() -> Vec<Value> {
                             },
                         }),
                     ),
-                    "remove": indices("Analog trace channels to remove"),
+                    "remove": indices("Trace channels to remove: an analog slot, or a digital added-net channel"),
                     "clear": boolean("Remove every analog trace"),
                     "depth": integer("Digital: samples of history to keep, 2 to 2048"),
                 }),

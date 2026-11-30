@@ -385,3 +385,58 @@ fn the_view_follows_selection_and_analysis_requests(mut session: Session) {
     session.call("set_view", json!({"analysis": "none"}));
     assert!(session.error("scope_read", json!({})).contains("closed"));
 }
+
+#[rstest]
+fn removing_a_digital_trace_keeps_the_other_channels_and_their_rows(mut session: Session) {
+    session.half_adder();
+    let opened = session.call("scope_configure", json!({"open": true}));
+    assert_eq!(opened["open"], true);
+    let channels = opened["channels"].as_array().unwrap();
+    assert_eq!(channels.len(), 4);
+    let traced = session.call(
+        "scope_configure",
+        json!({"add": [{"at": {"component": 0, "pin": 0}, "label": "A net"}]}),
+    );
+    let channels = traced["channels"].as_array().unwrap();
+    assert_eq!(channels.len(), 5);
+    assert_eq!(channels[4]["label"], "A net");
+    session.call(
+        "set_inputs",
+        json!({"values": [{"component": 0, "value": 0}]}),
+    );
+    session.call(
+        "set_inputs",
+        json!({"values": [{"component": 0, "value": 1}]}),
+    );
+    session.call(
+        "set_inputs",
+        json!({"values": [{"component": 0, "value": 0}]}),
+    );
+    let before = session.call("scope_read", json!({"last": 64}));
+    let rows_before = before["rows"].as_array().unwrap().to_owned();
+    assert!(rows_before.len() >= 3);
+    assert!(
+        rows_before
+            .iter()
+            .all(|row| row["values"].as_array().unwrap().len() == 5)
+    );
+    let removed = session.call("scope_configure", json!({"remove": [4]}));
+    let channels = removed["channels"].as_array().unwrap();
+    assert_eq!(channels.len(), 4);
+    assert_eq!(channels[3]["label"], "CARRY");
+    let after = session.call("scope_read", json!({"last": 64}));
+    let rows_after = after["rows"].as_array().unwrap();
+    assert_eq!(rows_after.len(), rows_before.len());
+    for (after, before) in rows_after.iter().zip(&rows_before) {
+        assert_eq!(after["update"], before["update"]);
+        assert_eq!(after["time_s"], before["time_s"]);
+        let values_after = after["values"].as_array().unwrap();
+        let values_before = before["values"].as_array().unwrap();
+        assert_eq!(values_after, &values_before[..4]);
+    }
+    // Built-in channels and unknown channels are refused.
+    let error = session.error("scope_configure", json!({"remove": [0]}));
+    assert!(error.contains("follows the circuit"), "{error}");
+    let error = session.error("scope_configure", json!({"remove": [99]}));
+    assert!(error.contains("does not exist"), "{error}");
+}

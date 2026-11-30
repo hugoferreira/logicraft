@@ -1,4 +1,5 @@
 use super::*;
+use super::decode::{Decoder, Protocol};
 use crate::circuit::{Circuit, Kind, Node, Point};
 use rstest::rstest;
 
@@ -32,7 +33,9 @@ fn digital_rows_use_available_height_and_share_the_hover_guide() {
                 events,
                 ..Default::default()
             },
-            |ui| view.show(ui, &frame),
+            |ui| {
+                view.show(ui, &frame);
+            },
         );
         output.textures_delta.clear();
         output
@@ -338,4 +341,132 @@ fn vcd_preserves_bus_width_floating_values_and_capture_offset() {
                 > 0
         );
     }
+}
+
+#[test]
+fn removing_a_channel_remaps_the_trigger_decoder_and_hidden_flags() {
+    let mut view = TimingView::default();
+    view.acquisition.trigger.mode = Mode::Normal;
+    view.acquisition.trigger.channel = 3;
+    view.decoder = Decoder {
+        protocol: Protocol::Spi,
+        data: 3,
+        clock: 1,
+        select: Some(2),
+        ..Decoder::default()
+    };
+    view.hidden.insert(1);
+    view.hidden.insert(2);
+    view.hidden.insert(3);
+    view.remove_channel(2);
+    assert_eq!(view.acquisition.trigger.mode, Mode::Normal);
+    assert_eq!(view.acquisition.trigger.channel, 2);
+    assert_eq!(view.decoder.protocol, Protocol::Spi);
+    assert_eq!(view.decoder.data, 2);
+    assert_eq!(view.decoder.clock, 1);
+    assert_eq!(view.decoder.select, None);
+    assert_eq!(view.hidden, [1, 2].into_iter().collect());
+
+    // A trigger or decoder on the removed channel is disarmed or turned off.
+    let mut view = TimingView::default();
+    view.acquisition.trigger.mode = Mode::Normal;
+    view.acquisition.trigger.channel = 2;
+    view.decoder = Decoder {
+        protocol: Protocol::Uart,
+        data: 2,
+        ..Decoder::default()
+    };
+    view.remove_channel(2);
+    assert_eq!(view.acquisition.trigger.mode, Mode::Live);
+    assert_eq!(view.decoder.protocol, Protocol::Off);
+}
+
+#[test]
+fn the_channel_menu_removes_an_added_net_trace_and_not_a_builtin() {
+    let mut frame = capture(8, vec![vec![Signal::Bits(0, 1); 3]; 8]);
+    Arc::make_mut(&mut frame).trace_channels = Arc::new(vec![
+        TraceChannel::root(0, &Node::new(Kind::Input, Point(0, 0), "A")),
+        TraceChannel::root(1, &Node::new(Kind::Input, Point(0, 0), "B")),
+        TraceChannel::net("A net".to_owned(), 1, 0, 0),
+    ]);
+    let ctx = egui::Context::default();
+    let mut view = TimingView::default();
+    let mut action = None;
+    let mut render = |events| {
+        let mut output = ctx.run_ui(
+            egui::RawInput {
+                screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(800.0, 320.0))),
+                events,
+                ..Default::default()
+            },
+            |ui| action = view.show(ui, &frame),
+        );
+        output.textures_delta.clear();
+        (output, action.take())
+    };
+    let locate = |output: &egui::FullOutput, text: &str| {
+        output
+            .shapes
+            .iter()
+            .find_map(|shape| match &shape.shape {
+                egui::Shape::Text(shape) if shape.galley.text() == text => {
+                    Some(shape.visual_bounding_rect().center())
+                }
+                _ => None,
+            })
+            .unwrap_or_else(|| panic!("{text} appears in the scope view"))
+    };
+    let click = |render: &mut dyn FnMut(Vec<egui::Event>) -> (egui::FullOutput, Option<ScopeAction>),
+                 output: &egui::FullOutput,
+                 text: &str,
+                 button: egui::PointerButton|
+     -> Option<ScopeAction> {
+        let pos = locate(output, text);
+        let mut action = None;
+        for pressed in [true, false] {
+            let (_, clicked) = render(vec![
+                egui::Event::PointerMoved(pos),
+                egui::Event::PointerButton {
+                    pos,
+                    button,
+                    pressed,
+                    modifiers: egui::Modifiers::NONE,
+                },
+            ]);
+            action = action.or(clicked);
+        }
+        action
+    };
+    let offers_removal = |output: &egui::FullOutput| {
+        output.shapes.iter().any(|shape| {
+            matches!(
+                &shape.shape,
+                egui::Shape::Text(text) if text.galley.text() == "Remove trace"
+            )
+        })
+    };
+    let (first, _) = render(vec![]);
+    let (second, _) = render(vec![]);
+    // The built-in channel offers no removal: its menu has no such entry.
+    let opened = click(&mut render, &first, "A", egui::PointerButton::Secondary);
+    assert_eq!(opened, None, "opening the menu removes nothing");
+    let (menu, _) = render(vec![]);
+    assert!(
+        !offers_removal(&menu),
+        "a built-in channel must not offer removal"
+    );
+    render(vec![egui::Event::Key {
+        key: egui::Key::Escape,
+        physical_key: None,
+        pressed: true,
+        repeat: false,
+        modifiers: egui::Modifiers::NONE,
+    }]);
+    // The added net's menu does, and choosing it asks for its removal.
+    let opened = click(&mut render, &second, "A net", egui::PointerButton::Secondary);
+    assert_eq!(opened, None, "opening the menu removes nothing");
+    let (menu, _) = render(vec![]);
+    assert!(offers_removal(&menu), "the added net's menu offers removal");
+    let action = click(&mut render, &menu, "Remove trace", egui::PointerButton::Primary);
+    assert_eq!(action, Some(ScopeAction::RemoveDigitalTrace(2)));
 }

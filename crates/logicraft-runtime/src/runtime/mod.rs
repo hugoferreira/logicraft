@@ -54,6 +54,21 @@ impl TraceChannel {
         }
     }
 
+    pub fn net(label: String, bits: u8, scope: usize, net: usize) -> Self {
+        Self {
+            label,
+            bits,
+            format: NumberFormat::Automatic,
+            target: TraceTarget::Net { scope, net },
+        }
+    }
+
+    /// Whether this channel is a net added through the scope, rather than
+    /// an input, output or clock recorded from the circuit.
+    pub fn is_added_net(&self) -> bool {
+        matches!(self.target, TraceTarget::Net { .. })
+    }
+
     pub fn value(&self, signal: Signal) -> String {
         signal.display_as(self.format)
     }
@@ -169,6 +184,9 @@ pub enum Command {
         point: Point,
         label: String,
     },
+    /// Drops one added-net digital trace by channel, keeping the other
+    /// channels and their recorded rows. Built-in channels are ignored.
+    RemoveDigitalTrace(usize),
 }
 
 struct Request {
@@ -716,17 +734,18 @@ impl Engine {
                         net: net.index,
                     };
                     if !self.timing.iter().any(|channel| channel.target == target) {
-                        Arc::make_mut(&mut self.timing).push(TraceChannel {
-                            target,
+                        Arc::make_mut(&mut self.timing).push(TraceChannel::net(
                             label,
-                            bits: net.width().unwrap_or(1),
-                            format: NumberFormat::Automatic,
-                        });
+                            net.width().unwrap_or(1),
+                            scope,
+                            net.index,
+                        ));
                         self.trace_readers.push(Some(SignalTarget::Net(net.index)));
                         self.reset_trace(now);
                     }
                 }
             }
+            Command::RemoveDigitalTrace(column) => self.remove_digital_trace(column),
             Command::PeripheralBytes(index, bytes) => {
                 self.peripherals.enqueue(&mut self.sim, index, &bytes);
             }
@@ -902,6 +921,39 @@ impl Engine {
         self.trace = TraceHistory::default();
         self.restart_trigger();
         self.record(now);
+    }
+
+    /// Drops one added-net trace from the capture. The other channels keep
+    /// their recorded rows and timestamps; only the removed column goes. A
+    /// trigger armed on the removed channel is disarmed and its retained
+    /// record dropped; a trigger on a later channel follows that channel,
+    /// and a retained record keeps its remaining columns.
+    fn remove_digital_trace(&mut self, column: usize) {
+        if !self
+            .timing
+            .get(column)
+            .is_some_and(TraceChannel::is_added_net)
+        {
+            return;
+        }
+        Arc::make_mut(&mut self.timing).remove(column);
+        self.trace_readers.remove(column);
+        self.trace.remove_column(column);
+        if let Some(spec) = self.trigger.spec() {
+            if spec.channel == column {
+                self.trigger.arm(None);
+                self.triggered = None;
+            } else if spec.channel > column {
+                let mut spec = spec;
+                spec.channel -= 1;
+                self.trigger.arm(Some(spec));
+            }
+        }
+        if let Some(triggered) = &mut self.triggered {
+            let frame = Arc::make_mut(&mut triggered.frame);
+            Arc::make_mut(&mut frame.trace_channels).remove(column);
+            frame.trace.remove_column(column);
+        }
     }
 
     /// Discards retained records and the trigger's view of earlier samples.
@@ -1346,6 +1398,162 @@ mod tests {
                 .eq(full.trace.range(start..full.trace.len()))
         );
         assert_eq!(shortened.trace_times, full.trace_times[start..]);
+    }
+
+    #[test]
+    fn removing_an_added_net_keeps_other_channels_and_timestamps() {
+        let mut circuit = Circuit::default();
+        circuit.nodes.push(Node::new(Kind::Input, Point(0, 0), "A"));
+        circuit.nodes.push(Node::new(Kind::Input, Point(0, 100), "B"));
+        let pin_a = circuit.nodes[0].transform(circuit.nodes[0].pins()[0].offset);
+        let pin_b = circuit.nodes[1].transform(circuit.nodes[1].pins()[0].offset);
+        let mut runtime = Runtime::manual(circuit);
+        runtime.send(Command::ShowTrace(true));
+        runtime.send(Command::TraceNet {
+            instance: Vec::new(),
+            point: pin_a,
+            label: "A net".into(),
+        });
+        runtime.send(Command::TraceNet {
+            instance: Vec::new(),
+            point: pin_b,
+            label: "B net".into(),
+        });
+        let labels = |frame: &Arc<SimulationFrame>| {
+            frame
+                .trace_channels
+                .iter()
+                .map(|channel| channel.label.clone())
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(labels(&current(&runtime)), ["A", "B", "A net", "B net"]);
+        for (step, value) in [(1u64, 1u64), (2, 0), (3, 1)] {
+            runtime.set_time(step as f64 * 0.001);
+            runtime.send(Command::SetInput(0, Signal::Bits(value, 1)));
+        }
+        let before = current(&runtime);
+        let times = before.trace_times.clone();
+        let rows: Vec<Vec<Signal>> = before.trace.iter().map(|row| row.to_vec()).collect();
+        assert_eq!(rows.len(), times.len());
+        assert!(rows.len() >= 3);
+
+        runtime.send(Command::RemoveDigitalTrace(2));
+        let after = current(&runtime);
+        assert_eq!(labels(&after), ["A", "B", "B net"]);
+        assert_eq!(after.trace_times, times);
+        assert_eq!(after.trace.len(), rows.len());
+        assert!(
+            after
+                .trace
+                .iter()
+                .zip(&rows)
+                .all(|(row, kept)| row == &[kept[0], kept[1], kept[3]][..])
+        );
+
+        // Built-in channels and unknown indices are left alone.
+        runtime.send(Command::RemoveDigitalTrace(0));
+        runtime.send(Command::RemoveDigitalTrace(99));
+        let kept = current(&runtime);
+        assert_eq!(labels(&kept), ["A", "B", "B net"]);
+        assert_eq!(kept.trace_times, times);
+        assert_eq!(kept.trace.len(), rows.len());
+    }
+
+    #[test]
+    fn removing_a_traced_net_disarms_its_trigger_and_shifts_later_ones() {
+        use crate::runtime::TriggerSpec;
+
+        let mut circuit = Circuit::default();
+        circuit.nodes.push(Node::new(Kind::Input, Point(0, 0), "A"));
+        circuit.nodes.push(Node::new(Kind::Input, Point(0, 100), "B"));
+        let pin_a = circuit.nodes[0].transform(circuit.nodes[0].pins()[0].offset);
+        let pin_b = circuit.nodes[1].transform(circuit.nodes[1].pins()[0].offset);
+        let mut runtime = Runtime::manual(circuit);
+        runtime.send(Command::ShowTrace(true));
+        runtime.send(Command::TraceNet {
+            instance: Vec::new(),
+            point: pin_a,
+            label: "A net".into(),
+        });
+        runtime.send(Command::TraceNet {
+            instance: Vec::new(),
+            point: pin_b,
+            label: "B net".into(),
+        });
+        let spec = |channel| TriggerSpec {
+            channel,
+            rising: Some(true),
+            level: 0.5,
+            band: 0.0,
+            before: 1,
+            after: 1,
+            single: false,
+            arming: 1,
+        };
+        let armed = |runtime: &Runtime| {
+            runtime
+                .manual
+                .as_ref()
+                .unwrap()
+                .trigger
+                .spec()
+                .map(|spec| spec.channel)
+        };
+
+        // Arm on the B net, fire it, then remove the A net below it: the
+        // trigger follows the B net to its new channel and the retained
+        // record keeps its remaining columns.
+        runtime.send(Command::SetTrigger(Some(spec(3))));
+        runtime.send(Command::SetInput(1, Signal::Bits(0, 1)));
+        runtime.send(Command::SetInput(1, Signal::Bits(0, 1)));
+        runtime.send(Command::SetInput(1, Signal::Bits(1, 1)));
+        let fired = current(&runtime);
+        assert!(fired.triggered.is_some());
+        runtime.send(Command::RemoveDigitalTrace(2));
+        assert_eq!(armed(&runtime), Some(2));
+        let kept = current(&runtime);
+        let record = kept.triggered.as_ref().expect("trigger record kept");
+        assert_eq!(
+            record
+                .frame
+                .trace_channels
+                .iter()
+                .map(|channel| channel.label.as_str())
+                .collect::<Vec<_>>(),
+            ["A", "B", "B net"]
+        );
+        assert!(
+            record
+                .frame
+                .trace
+                .iter()
+                .all(|row| row.len() == 3)
+        );
+
+        // Arm on the A net, fire it, then remove that channel: the trigger
+        // is disarmed and its retained record goes with it. The re-added
+        // A net lands at the end, on channel 3.
+        runtime.send(Command::TraceNet {
+            instance: Vec::new(),
+            point: pin_a,
+            label: "A net".into(),
+        });
+        assert_eq!(
+            current(&runtime)
+                .trace_channels
+                .iter()
+                .map(|channel| channel.label.as_str())
+                .collect::<Vec<_>>(),
+            ["A", "B", "B net", "A net"]
+        );
+        runtime.send(Command::SetTrigger(Some(spec(3))));
+        runtime.send(Command::SetInput(0, Signal::Bits(0, 1)));
+        runtime.send(Command::SetInput(0, Signal::Bits(0, 1)));
+        runtime.send(Command::SetInput(0, Signal::Bits(1, 1)));
+        assert!(current(&runtime).triggered.is_some());
+        runtime.send(Command::RemoveDigitalTrace(3));
+        assert_eq!(armed(&runtime), None);
+        assert!(current(&runtime).triggered.is_none());
     }
 
     #[test]

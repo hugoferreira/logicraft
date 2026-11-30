@@ -52,6 +52,7 @@ pub(crate) trait Capture {
     fn channels(&self) -> impl Iterator<Item = (usize, &str)>;
 }
 
+#[derive(Debug, PartialEq)]
 pub(crate) enum ScopeAction {
     Close,
     ToggleDock,
@@ -59,6 +60,7 @@ pub(crate) enum ScopeAction {
     ExportCsv,
     ExportVcd,
     TraceDepth(usize),
+    RemoveDigitalTrace(usize),
 }
 
 impl Capture for SimulationFrame {
@@ -938,6 +940,35 @@ pub(crate) fn paint_cursors(
 }
 
 impl TimingView {
+    /// Drops one channel from the view after the worker removed it: hidden
+    /// flags, the decoder and the trigger follow the surviving channels. A
+    /// trigger armed on the removed channel is disarmed, and a decoder that
+    /// needed it turns off. The retained sweep is cleared with the channel
+    /// set, since its frame still lists the removed channel; the trigger
+    /// itself survives the reset and is remapped above.
+    pub(crate) fn remove_channel(&mut self, column: usize) {
+        self.hidden = self
+            .hidden
+            .iter()
+            .filter_map(|&hidden| {
+                if hidden == column {
+                    None
+                } else if hidden > column {
+                    Some(hidden - 1)
+                } else {
+                    Some(hidden)
+                }
+            })
+            .collect();
+        self.decoder.remove_channel(column);
+        if self.acquisition.trigger.channel == column {
+            self.acquisition.trigger.mode = Mode::Live;
+        } else if self.acquisition.trigger.channel > column {
+            self.acquisition.trigger.channel -= 1;
+        }
+        self.channels_changed();
+    }
+
     pub(crate) fn tools_panel(&mut self, ui: &mut Ui, live: &Arc<SimulationFrame>) {
         if self.tool != ScopeTool::Decode {
             self.measurement_panel(ui, live);
@@ -977,10 +1008,14 @@ impl TimingView {
         }
     }
 
-    pub(crate) fn show(&mut self, ui: &mut Ui, live: &Arc<SimulationFrame>) {
+    pub(crate) fn show(
+        &mut self,
+        ui: &mut Ui,
+        live: &Arc<SimulationFrame>,
+    ) -> Option<ScopeAction> {
         if self.waiting_for_trigger() {
             ui.label("Waiting for a trigger and a complete sweep…");
-            return;
+            return None;
         }
         let frame = Arc::clone(self.frame(live));
         let range = self.visible_range(frame.trace.len());
@@ -991,7 +1026,7 @@ impl TimingView {
             } else {
                 "Waiting for simulation updates…"
             });
-            return;
+            return None;
         }
         let first = first_update(&frame);
         let trigger_index = self.trigger_index();
@@ -1146,7 +1181,7 @@ impl TimingView {
             .collect();
         if columns.is_empty() {
             ui.label(NO_VISIBLE_SIGNALS);
-            return;
+            return None;
         }
         let row_gap = ui.spacing().item_spacing.y;
         let row_height = (ui.available_height() / columns.len() as f32 - row_gap)
@@ -1168,6 +1203,7 @@ impl TimingView {
         if let Some(x) = hover_x {
             ruler_painter.vline(x, axis.y_range(), HOVER_GUIDE);
         }
+        let mut action = None;
         egui::ScrollArea::vertical().show_rows(ui, row_height, columns.len(), |ui, rows| {
             for row in rows {
                 let column = columns[row];
@@ -1214,6 +1250,10 @@ impl TimingView {
                     }
                     if ui.button("Show all signals").clicked() {
                         self.hidden.clear();
+                        ui.close();
+                    }
+                    if node.is_added_net() && ui.button("Remove trace").clicked() {
+                        action = Some(ScopeAction::RemoveDigitalTrace(column));
                         ui.close();
                     }
                 });
@@ -1291,6 +1331,7 @@ impl TimingView {
                 }
             }
         });
+        action
     }
 }
 

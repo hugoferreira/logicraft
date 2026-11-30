@@ -208,7 +208,11 @@ impl Workbench {
             self.analog_scope(ui);
         } else {
             self.timing_view.tools_panel(ui, &self.sample);
-            self.timing_view.show(ui, &self.sample);
+            if let Some(scope::ScopeAction::RemoveDigitalTrace(column)) =
+                self.timing_view.show(ui, &self.sample)
+            {
+                let _ = self.remove_digital_trace(column);
+            }
         }
     }
 
@@ -246,8 +250,32 @@ impl Workbench {
                 self.timing_view.maintain_history_depth(depth);
                 self.command(Command::TraceDepth(depth));
             }
+            // Trace removal is reported by the scope rows, not the toolbar.
+            Some(ScopeAction::RemoveDigitalTrace(_)) => {}
             None => {}
         }
+    }
+
+    /// Removes one custom digital trace, through the same operation the
+    /// window and `scope_configure` call. The trace's column leaves every
+    /// recorded row; the other channels keep their data and timestamps, and
+    /// the trigger and decoder follow the surviving channels.
+    pub(super) fn remove_digital_trace(&mut self, channel: usize) -> Result<(), String> {
+        let count = self.sample.trace_channels.len();
+        let Some(traced) = self.sample.trace_channels.get(channel) else {
+            return Err(format!(
+                "channel {channel} does not exist; the digital scope has {count} channels"
+            ));
+        };
+        if !traced.is_added_net() {
+            return Err(format!(
+                "channel {channel} ({}) follows the circuit; only added nets can be removed",
+                traced.label
+            ));
+        }
+        self.timing_view.remove_channel(channel);
+        self.command(Command::RemoveDigitalTrace(channel));
+        Ok(())
     }
 }
 
