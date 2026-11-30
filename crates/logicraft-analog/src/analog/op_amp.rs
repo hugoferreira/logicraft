@@ -4,6 +4,23 @@ use std::f64::consts::TAU;
 
 pub use logicraft_circuit::analog::op_amp::*;
 
+// TI SNOSBS0D Figure 11 (Current Limiting), 25 °C, ±15 V. Digitized
+// magnitude pairs in mA and V, recorded separately from the model fit.
+pub const LM101A_SWING_REFERENCE: [(f64, f64); 12] = [
+    (1.0, 14.2),
+    (3.0, 14.1),
+    (8.0, 13.9),
+    (13.0, 13.4),
+    (18.0, 12.8),
+    (21.0, 12.1),
+    (23.0, 11.6),
+    (24.0, 11.1),
+    (25.84, 8.0),
+    (26.17, 6.0),
+    (26.33, 4.0),
+    (26.39, 0.5),
+];
+
 #[derive(Clone, Copy)]
 pub(super) struct OpAmpModel(pub(super) OpAmpSettings);
 
@@ -704,5 +721,168 @@ impl ExactDrive {
                 *output = response.mul_add(drive, *bias);
                 output.is_finite()
             })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn lm101a() -> OpAmpSettings {
+        OpAmpSettings::from_preset(Preset::Lm101a)
+    }
+
+    // Model voltage at a sampled output current, or None where the fixture
+    // reports the current infeasible. The swing envelope is flat up to the
+    // current limit, so the nearest sample is exact away from the knee.
+    fn swing_voltage_at(series: &[SwingSample], current_a: f64) -> Option<f64> {
+        series
+            .iter()
+            .min_by(|left, right| {
+                (left.output_current_a - current_a)
+                    .abs()
+                    .total_cmp(&(right.output_current_a - current_a).abs())
+            })
+            .and_then(|sample| sample.output_voltage_v)
+    }
+
+    #[test]
+    fn lm101a_preset_matches_its_documented_source_points() {
+        let settings = lm101a();
+        assert_eq!(settings.source_preset(), Some(Preset::Lm101a));
+        assert_eq!(settings.preset(), Some(Preset::Lm101a));
+        assert_eq!(settings.value(Parameter::Gain), 160_000.0);
+        assert_eq!(settings.value(Parameter::HighHeadroom), 0.8);
+        assert_eq!(settings.value(Parameter::LowHeadroom), 0.8);
+        assert_eq!(settings.value(Parameter::HighCommonModeHeadroom), 0.0);
+        assert_eq!(settings.value(Parameter::LowCommonModeHeadroom), 2.0);
+        assert_eq!(settings.value(Parameter::SourceLimit), 0.025);
+        assert_eq!(settings.value(Parameter::SinkLimit), 0.025);
+        assert_eq!(settings.value(Parameter::UnityGainBandwidth), 1e6);
+        assert_eq!(settings.value(Parameter::PositiveSlewRate), 0.5);
+        assert_eq!(settings.value(Parameter::NegativeSlewRate), 0.5);
+        for effect in Effect::ALL {
+            assert!(settings.enabled(effect), "{effect:?} disabled");
+        }
+
+        let preview = output_swing(
+            &settings,
+            SwingConditions {
+                positive_rail_v: 15.0,
+                negative_rail_v: -15.0,
+                temperature_c: 25.0,
+            },
+            0.03,
+            3001,
+        );
+        // The reference magnitudes cover both polarities: the sink series
+        // must mirror the source series at the same currents.
+        assert_eq!(preview.source.len(), preview.sink.len());
+        for (index, source) in preview.source.iter().enumerate() {
+            let sink = preview.sink[preview.sink.len() - 1 - index];
+            assert!(
+                (source.output_current_a + sink.output_current_a).abs() < 1e-12,
+                "mirror mismatch at {index}"
+            );
+            assert!(
+                (source.output_voltage_v.unwrap_or(0.0)
+                    - sink.output_voltage_v.unwrap_or(0.0).abs())
+                .abs()
+                    < 1e-12,
+                "mirror voltage mismatch at {index}"
+            );
+        }
+        let mut low_error = 0.0_f64;
+        let mut full_error = 0.0_f64;
+        for (milliamps, reference) in LM101A_SWING_REFERENCE {
+            let current_a = milliamps * 1e-3;
+            let fitted = swing_voltage_at(&preview.source, current_a);
+            match fitted {
+                Some(voltage) => {
+                    let error = (voltage - reference).abs();
+                    if milliamps <= 13.0 {
+                        low_error = low_error.max(error);
+                    }
+                    full_error = full_error.max(error);
+                }
+                None => assert!(
+                    milliamps > 25.0,
+                    "{milliamps} mA is infeasible in the model but inside the reference curve"
+                ),
+            }
+            let sink = swing_voltage_at(&preview.sink, -current_a);
+            assert_eq!(
+                fitted.map(f64::abs),
+                sink.map(f64::abs),
+                "{milliamps} mA differs between polarities"
+            );
+        }
+        // The rectangular envelope matches the reference within 0.8 V while
+        // the output stage holds its low-current swing (up to 13 mA); past
+        // that the reference folds back toward the 25 mA short-circuit
+        // limit while the model holds 14.2 V until its current limit.
+        assert!(low_error < 0.81, "{low_error} V");
+        assert!(full_error < 3.11, "{full_error} V");
+        println!(
+            "LM101A fit errors: {low_error:.3} V up to 13 mA, {full_error:.3} V up to 24 mA; points past 25 mA are infeasible in the model"
+        );
+    }
+
+    #[test]
+    fn lm101a_large_signal_response_follows_the_30pf_slew_rate() {
+        let settings = lm101a();
+        let conditions = FrequencyConditions {
+            positive_rail_v: 15.0,
+            negative_rail_v: -15.0,
+            temperature_c: 25.0,
+            load_ohms: 2000.0,
+            closed_loop_gain: 1.0,
+            output_bias_v: 0.0,
+        };
+        let samples =
+            maximum_undistorted_swing(&settings, conditions, &[100.0, 1000.0, 8000.0, 100_000.0]);
+        // At low frequency the unity-gain fixture is capped at 26 Vpp by the
+        // −13 V input common-mode floor, not by the 14.2 V swing; past the
+        // slew corner the response follows 0.5 V/µs exactly.
+        for (sample, expected, region) in [
+            (samples[0], 26.0, Region::LowCommonMode),
+            (samples[1], 26.0, Region::LowCommonMode),
+            (
+                samples[2],
+                0.5e6 / (std::f64::consts::PI * 8000.0),
+                Region::PositiveSlew,
+            ),
+            (
+                samples[3],
+                0.5e6 / (std::f64::consts::PI * 100_000.0),
+                Region::PositiveSlew,
+            ),
+        ] {
+            assert_eq!(sample.status, SwingStatus::Bounded);
+            assert_eq!(sample.region, region);
+            let voltage = sample.output_peak_to_peak_v.unwrap();
+            assert!(
+                (voltage - expected).abs() < 0.05,
+                "{} Hz: {voltage} Vpp vs {expected} Vpp",
+                sample.frequency_hz
+            );
+        }
+        // Full-power bandwidth at 20 Vpp from the 0.5 V/µs slew rate.
+        let scan: Vec<_> = (0..200)
+            .map(|index| 100.0 * 10_f64.powf(3.0 * index as f64 / 199.0))
+            .collect();
+        let swept = maximum_undistorted_swing(&settings, conditions, &scan);
+        let crossing = swept
+            .iter()
+            .find(|sample| sample.output_peak_to_peak_v.is_some_and(|v| v < 20.0))
+            .map(|sample| sample.frequency_hz)
+            .unwrap();
+        assert!(
+            (7500.0..=8500.0).contains(&crossing),
+            "full-power bandwidth at 20 Vpp: {crossing} Hz"
+        );
+        println!(
+            "LM101A large-signal response: 26.0 Vpp at 100 Hz, full-power bandwidth {crossing:.0} Hz at 20 Vpp"
+        );
     }
 }

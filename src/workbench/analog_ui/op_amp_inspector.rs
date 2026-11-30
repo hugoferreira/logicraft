@@ -3,26 +3,10 @@ use super::{
     model_inspector, pos2, text,
 };
 use crate::analog::op_amp::{
-    Effect, FrequencyConditions, OpAmpSettings, Parameter, Region, SwingConditions, SwingStatus,
-    maximum_undistorted_swing, output_swing,
+    Effect, FrequencyConditions, LM101A_SWING_REFERENCE, OpAmpSettings, Parameter, Region,
+    SwingConditions, SwingStatus, maximum_undistorted_swing, output_swing,
 };
 use model_inspector::{PlotFrame, field, tick_label};
-
-// TI SNOSBS0D Figure 11, 25 °C, ±15 V. Digitized magnitude pairs in mA and V.
-const LM101A_SWING_REFERENCE: [(f64, f64); 12] = [
-    (1.0, 14.2),
-    (3.0, 14.1),
-    (8.0, 13.9),
-    (13.0, 13.4),
-    (18.0, 12.8),
-    (21.0, 12.1),
-    (23.0, 11.6),
-    (24.0, 11.1),
-    (25.84, 8.0),
-    (26.17, 6.0),
-    (26.33, 4.0),
-    (26.39, 0.5),
-];
 
 pub(super) fn effects(ui: &mut Ui, settings: &mut OpAmpSettings) {
     let any_enabled = Effect::ALL.iter().any(|&effect| settings.enabled(effect));

@@ -21,6 +21,19 @@ returns the configurable op-amp to ideal electrical behavior. On a
 configurable discrete part, the same action leaves the baseline conduction
 law active.
 
+The **LM101A** preset is a fitted reference model for the 30 pF
+single-pole compensation values: gain 160,000 V/V, 0.8 V swing headroom
+on each rail, 25 mA source and sink limits, an input common-mode range of
++15 V to −13 V, and 1 MHz unity-gain bandwidth with a 0.5 V/µs slew rate.
+At ±15 V and 25 °C its output swing matches the TI Figure 11 typical
+points with a maximum error of 0.8 V over 1 mA to 13 mA; past that the
+reference folds back toward the 25 mA short-circuit limit while the
+model's rectangular envelope holds 14.2 V, so the modeled operating
+range ends at 13 mA. Its large-signal response is 26 Vpp at low frequency,
+limited by the −13 V common-mode floor, with a full-power bandwidth of
+8.0 kHz at 20 Vpp. [TI LM101A, SNOSBS0D](https://www.ti.com/lit/ds/symlink/lm101a-n.pdf) ·
+[Fit tests](../crates/logicraft-analog/src/analog/op_amp.rs)
+
 ## Electrical behavior
 
 An ideal op-amp with feedback constrains the differential input voltage to
@@ -52,6 +65,8 @@ window. Bandwidth and slew rate can be enabled independently.
 Both op-amp fixtures use 25 °C. Plot settings do not change the live circuit.
 The output-swing plot offers a **TI LM101A reference** at ±15 V. It overlays
 typical points from Figure 11 for comparison with the configured model.
+Apply the LM101A preset to compare the fitted model against the same
+reference in the plot.
 [TI LM101A family datasheet](https://www.ti.com/lit/ds/symlink/lm101a-n.pdf)
 
 ## Model libraries
@@ -127,11 +142,6 @@ The point errors describe the compact fits against digitized typical curves. The
 
 ## Model extensions under consideration
 
-- A dedicated LM101A preset could fit output swing and drive current under
-  stated supply and temperature conditions, then validate the large-signal
-  response with the specified 30 pF compensation. An externally compensated
-  variant would require explicit compensation terminals. Record the digitized
-  source points and verify both polarities with an independent load sweep.
 - Independent input offset, input bias and supply current effects would
   let presets represent additional operating conditions where reference data
   supports the fit.
