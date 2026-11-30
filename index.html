@@ -47,10 +47,10 @@
   <div>
     <h2>Run Logicraft locally</h2>
     <p>Install stable Rust, then build the public release. On Linux, install the ALSA development files before building.</p>
-    <p><a href="https://github.com/hugoferreira/logicraft/blob/release/docs/development.md">Platform setup and build guide</a></p>
+    <p><a href="https://github.com/hugoferreira/logicraft/releases/tag/v0.1.0-alpha.5">Get the v0.1.0-alpha.5 source release</a> · <a href="https://github.com/hugoferreira/logicraft/blob/v0.1.0-alpha.5/docs/development.md">Platform setup and build guide</a></p>
   </div>
   <div>
-    <pre><code>git clone https://github.com/hugoferreira/logicraft.git
+    <pre><code>git clone --branch v0.1.0-alpha.5 https://github.com/hugoferreira/logicraft.git
 cd logicraft
 cargo run --release --locked</code></pre>
     <p>The desktop app opens a half-adder. <kbd>F9</kbd> opens its truth table and <kbd>F6</kbd> opens the scope.</p>
@@ -58,14 +58,15 @@ cargo run --release --locked</code></pre>
 </section>
 <aside class="wrap alpha">
   <p><strong>Public alpha.</strong> Component and import coverage are still growing. Keep the original files when converting a design.</p>
-  <p><strong>Development disclosure.</strong> The maintainer uses AI coding agents to develop Logicraft. <a href="https://github.com/hugoferreira/logicraft/blob/release/README.md">Project README</a></p>
+  <p><a href="reference.html#digital-performance">Digital kernel and worker benchmarks</a></p>
+  <p><strong>Development disclosure.</strong> The maintainer uses AI coding agents to develop Logicraft. <a href="https://github.com/hugoferreira/logicraft/blob/v0.1.0-alpha.5/README.md">Project README</a></p>
 </aside>
 
   </main>
   <footer class="site-footer">
     <div class="wrap footer-inner">
-      <span>Logicraft · Public alpha</span>
-      <a href="https://github.com/hugoferreira/logicraft/blob/release/README.md#license-and-attribution">License and attribution</a>
+      <span>Logicraft · v0.1.0-alpha.5</span>
+      <a href="https://github.com/hugoferreira/logicraft/blob/v0.1.0-alpha.5/README.md#license-and-attribution">License and attribution</a>
     </div>
   </footer>
 </body>

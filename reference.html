@@ -24,6 +24,7 @@
       <strong>On this page</strong>
       <a href="#workbench">Workbench</a>
       <a href="#solvers">Solvers and evidence</a>
+      <a href="#digital-performance">Digital performance</a>
       <a href="#development">Development</a>
     </nav>
   </aside>
@@ -34,31 +35,51 @@
       <h2>Workbench</h2>
       <dl class="reference-list">
         <div><dt><a href="start.html#controls">First-run controls</a></dt><dd>Open examples, inspect a component, step a clock, and add a scope signal.</dd></div>
-        <div><dt><a href="https://github.com/hugoferreira/logicraft/blob/release/docs/user-guide.md">User guide</a></dt><dd>Place parts, wire a schematic, choose a solver, and open examples.</dd></div>
-        <div><dt><a href="https://github.com/hugoferreira/logicraft/blob/release/docs/oscilloscope.md">Oscilloscope</a></dt><dd>Capture, trigger, measure, decode digital protocols, and export traces.</dd></div>
-        <div><dt><a href="https://github.com/hugoferreira/logicraft/blob/release/MECHANICS.md">Digital components</a></dt><dd>Gates, memory, buses, processors, and peripherals.</dd></div>
-        <div><dt><a href="https://github.com/hugoferreira/logicraft/blob/release/docs/op-amp-models.md">Analog device models</a></dt><dd>Op-amp and semiconductor presets and their characteristic plots.</dd></div>
-        <div><dt><a href="https://github.com/hugoferreira/logicraft/blob/release/docs/file-format.md#importers">Import coverage</a></dt><dd>Supported Digital, Logisim-evolution, and CircuitJS1 circuits and limitations.</dd></div>
+        <div><dt><a href="https://github.com/hugoferreira/logicraft/blob/v0.1.0-alpha.5/docs/user-guide.md">User guide</a></dt><dd>Place parts, wire a schematic, choose a solver, and open examples.</dd></div>
+        <div><dt><a href="https://github.com/hugoferreira/logicraft/blob/v0.1.0-alpha.5/docs/oscilloscope.md">Oscilloscope</a></dt><dd>Capture, trigger, measure, decode digital protocols, and export traces.</dd></div>
+        <div><dt><a href="https://github.com/hugoferreira/logicraft/blob/v0.1.0-alpha.5/MECHANICS.md">Digital components</a></dt><dd>Gates, memory, buses, processors, and peripherals.</dd></div>
+        <div><dt><a href="https://github.com/hugoferreira/logicraft/blob/v0.1.0-alpha.5/docs/op-amp-models.md">Analog device models</a></dt><dd>Op-amp and semiconductor presets and their characteristic plots.</dd></div>
+        <div><dt><a href="https://github.com/hugoferreira/logicraft/blob/v0.1.0-alpha.5/docs/file-format.md#importers">Import coverage</a></dt><dd>Supported Digital, Logisim-evolution, and CircuitJS1 circuits and limitations.</dd></div>
       </dl>
     </section>
     <section class="lab" id="solvers">
       <h2>Solvers and evidence</h2>
       <dl class="reference-list">
-        <div><dt><a href="https://github.com/hugoferreira/logicraft/blob/release/docs/analog.md">Analog simulation</a></dt><dd>Integration methods, circuit support, and waveform verification.</dd></div>
-        <div><dt><a href="https://github.com/hugoferreira/logicraft/blob/release/docs/simulation-kernels.md">Digital simulation kernels</a></dt><dd>Signal resolution, clock and propagation timing, and execution strategies.</dd></div>
-        <div><dt><a href="https://github.com/hugoferreira/logicraft/blob/release/docs/performance.md">Performance</a></dt><dd>Benchmark conditions, dated results, and commands to reproduce them.</dd></div>
+        <div><dt><a href="https://github.com/hugoferreira/logicraft/blob/v0.1.0-alpha.5/docs/analog.md">Analog simulation</a></dt><dd>Integration methods, circuit support, and waveform verification.</dd></div>
+        <div><dt><a href="https://github.com/hugoferreira/logicraft/blob/v0.1.0-alpha.5/docs/simulation-kernels.md">Digital simulation kernels</a></dt><dd>Signal resolution, clock and propagation timing, and execution strategies.</dd></div>
+        <div><dt><a href="https://github.com/hugoferreira/logicraft/blob/v0.1.0-alpha.5/docs/performance.md">Performance</a></dt><dd>Benchmark conditions, dated results, and commands to reproduce them.</dd></div>
       </dl>
       <h3>Reproduce a waveform comparison</h3>
       <p>The switched RC and RL fixtures have monotonic ideal responses. At a 5 µs timestep, the comparison records ringing in CircuitJS1 and Logicraft’s Trapezoidal method. Logicraft Hybrid follows the analytical curves for these two fixtures.</p>
       <figure class="capture"><a href="assets/circuitjs-ringing.png"><img loading="lazy" src="assets/circuitjs-ringing.png" width="1800" height="666" alt="RC charging and RL decay plots comparing CircuitJS1, Logicraft Hybrid, and the analytical reference."></a><figcaption>Matched-timestep RC and RL step-response fixtures</figcaption></figure>
-      <p><a href="investigate.html">Compare the recorded RC waveforms</a> · <a href="https://github.com/hugoferreira/logicraft/blob/release/docs/circuitjs-fidelity.md">Full RC and RL methodology</a></p>
+      <p><a href="investigate.html">Compare the recorded RC waveforms</a> · <a href="https://github.com/hugoferreira/logicraft/blob/v0.1.0-alpha.5/docs/circuitjs-fidelity.md">Full RC and RL methodology</a></p>
+      <h3>Trace a VGA cable reflection</h3>
+      <p>Run the VGA ghosting fixture and compare the displays fed by 75 Ω and 52 Ω cables. The mismatched cable produces a faint second line three sampled pixels to the right.</p>
+      <figure class="capture"><a href="assets/vga-crt-ghosting.png"><img loading="lazy" src="assets/vga-crt-ghosting.png" width="1370" height="1050" alt="Two Logicraft CRT displays showing a bright line and a faint reflection on the mismatched cable."></a><figcaption>Matched and mismatched VGA cable paths</figcaption></figure>
+      <p><a href="https://github.com/hugoferreira/logicraft/raw/refs/tags/v0.1.0-alpha.5/examples/vga-crt-ghosting.logicraft" download>Download the VGA circuit</a> · <a href="https://github.com/hugoferreira/logicraft/blob/v0.1.0-alpha.5/docs/analog.md#crt-display">CRT settings and measured pixels</a></p>
+    </section>
+    <section class="lab" id="digital-performance">
+      <h2>How fast do the digital circuits run?</h2>
+      <p>Alpha 5 evaluates fewer devices and wires for each clock edge. The Crazy Small CPU replays a Fibonacci program built from individual logic parts and prints <code>6765</code>. The Dadda multiplier checks each output against integer multiplication.</p>
+      <table class="evidence-table">
+        <caption>Apple M1 Pro medians from the bit-plane merge to Alpha 5’s kernel</caption>
+        <thead><tr><th scope="col">Measurement</th><th scope="col">Bit-plane merge</th><th scope="col">Alpha 5 kernel</th></tr></thead>
+        <tbody>
+          <tr><th scope="row">Crazy Small CPU boot edge</th><td>414 ns</td><td>326 ns</td></tr>
+          <tr><th scope="row">Crazy Small CPU worker, maximum speed</th><td>1.14 MHz</td><td>1.45 MHz</td></tr>
+          <tr><th scope="row">Crazy Small CPU worker, 1 MHz requested with tracing</th><td>895 kHz</td><td>1,001 kHz</td></tr>
+          <tr><th scope="row">Dadda multiplier, both operands changing</th><td>4.817 µs</td><td>0.631 µs</td></tr>
+        </tbody>
+      </table>
+      <p>Against the shipped Alpha 4 build on the Digital v0.31 CPU fixture, Alpha 5 took 322 ns per boot edge, down from 1,075 ns. The unpaced worker rose from 415 kHz to 1.40 MHz.</p>
+      <p><a href="https://github.com/hugoferreira/logicraft/blob/v0.1.0-alpha.5/docs/performance.md#digital-kernel-changes-since-the-bit-plane-merge">Kernel selection, clock settings, hardware counters, and replay commands</a></p>
     </section>
     <section class="lab" id="development">
       <h2>Development</h2>
       <dl class="reference-list">
-        <div><dt><a href="https://github.com/hugoferreira/logicraft/blob/release/docs/development.md">Build and test</a></dt><dd>Platform setup, workspace checks, and distribution terms.</dd></div>
-        <div><dt><a href="https://github.com/hugoferreira/logicraft/blob/release/docs/mcp.md">MCP server</a></dt><dd>Connect an agent to the workbench and inspect the available tools.</dd></div>
-        <div><dt><a href="https://github.com/hugoferreira/logicraft/blob/release/docs/README.md">Documentation index</a></dt><dd>Architecture, testing, benchmarks, and design notes.</dd></div>
+        <div><dt><a href="https://github.com/hugoferreira/logicraft/blob/v0.1.0-alpha.5/docs/development.md">Build and test</a></dt><dd>Platform setup, workspace checks, and distribution terms.</dd></div>
+        <div><dt><a href="https://github.com/hugoferreira/logicraft/blob/v0.1.0-alpha.5/docs/mcp.md">MCP server</a></dt><dd>Connect an agent to the workbench and inspect the available tools.</dd></div>
+        <div><dt><a href="https://github.com/hugoferreira/logicraft/blob/v0.1.0-alpha.5/docs/README.md">Documentation index</a></dt><dd>Architecture, testing, benchmarks, and design notes.</dd></div>
       </dl>
     </section>
   </div>
@@ -67,8 +88,8 @@
   </main>
   <footer class="site-footer">
     <div class="wrap footer-inner">
-      <span>Logicraft · Public alpha</span>
-      <a href="https://github.com/hugoferreira/logicraft/blob/release/README.md#license-and-attribution">License and attribution</a>
+      <span>Logicraft · v0.1.0-alpha.5</span>
+      <a href="https://github.com/hugoferreira/logicraft/blob/v0.1.0-alpha.5/README.md#license-and-attribution">License and attribution</a>
     </div>
   </footer>
 </body>
