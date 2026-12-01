@@ -1,4 +1,4 @@
-//! Tools for the truth table, the scope, memories, and the instruction trace.
+//! Tools for model curves, the truth table, the scope, memories, and the instruction trace.
 use super::{Args, Env, Reply, flag, index_or, integer, node_index, signal_value, text};
 use crate::analog::{TRACE_CHANNELS, TraceTarget};
 use crate::circuit::{Kind, Signal, mask};
@@ -6,7 +6,7 @@ use crate::rom::RomImage;
 use crate::runtime::{Command, MAX_HISTORY_LENGTH, SimulationFrame};
 use crate::scope::{self, Capture, ScopeView};
 use crate::sim::TruthTable;
-use crate::workbench::{Analysis, Workbench};
+use crate::workbench::{Analysis, Selected, Tool, Workbench, analog_ui::model_curves};
 use logicraft_trace::decode::{self, Spi};
 use logicraft_trace::measurements::{Sampling, measure};
 use serde_json::{Value, json};
@@ -38,6 +38,43 @@ fn last_samples(a: &Args, record: &Range<usize>) -> Result<Range<usize>, String>
 }
 
 impl Workbench {
+    pub(super) fn tool_model_curve(&mut self, env: &Env<'_>, a: &Args) -> Reply {
+        let show = flag(a, "show");
+        if show && env.headless {
+            return Err("`show` requires a window-attached session.".into());
+        }
+        let circuit = self.visible_circuit();
+        let index = node_index(
+            a.get("component").ok_or("Missing `component`.")?,
+            circuit.nodes.len(),
+        )?;
+        let model = model_curves::model(&circuit.nodes[index])
+            .ok_or_else(|| format!("Component {index} has no configurable model curves."))?;
+        let plot = text(a, "plot")?;
+        let defaults = serde_json::Map::new();
+        let conditions = match a.get("conditions") {
+            None | Some(Value::Null) => &defaults,
+            Some(value) => value.as_object().ok_or("`conditions` must be an object.")?,
+        };
+        let reference = flag(a, "reference");
+        let (preview, mut reply) = model_curves::evaluate(model, plot, conditions, reference)?;
+        if show {
+            self.change_tool(Tool::Select);
+            self.select(Some(Selected::Node(index)));
+            self.finder = None;
+            self.signals_tab = false;
+            self.panels.inspector = true;
+            self.model_curve_request = Some(model_curves::DisplayRequest {
+                ctx: env.ctx.clone(),
+                preview,
+                reference,
+            });
+        }
+        reply["component"] = json!(index);
+        reply["shown"] = json!(show);
+        Ok(reply)
+    }
+
     pub(super) fn tool_truth_table(&mut self, a: &Args) -> Reply {
         if self.circuit.analog.is_some() {
             return Err("Truth tables apply to digital circuits.".into());

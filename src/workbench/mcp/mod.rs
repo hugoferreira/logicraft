@@ -135,6 +135,7 @@ impl Workbench {
             "read_signals" => self.tool_read_signals(a),
             "read_display" => self.tool_read_display(a),
             "list_issues" => self.tool_list_issues(),
+            "model_curve" => self.tool_model_curve(env, a),
             "truth_table" => self.tool_truth_table(a),
             "scope_configure" => self.tool_scope_configure(a),
             "scope_control" => self.tool_scope_control(env, a),

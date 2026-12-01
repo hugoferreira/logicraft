@@ -491,6 +491,24 @@ pub fn definitions() -> Vec<Value> {
             Effect::ReadOnly,
         ),
         tool(
+            "model_curve",
+            "Read analog model characteristic curves",
+            "Read the Inspector's characteristic curves for a configurable op-amp or semiconductor. The reply \
+             lists the applicable plots, condition keys, units, ranges, and curve samples. In a window-attached \
+             session, `show` opens the component's Inspector with the requested plot and conditions.",
+            object(
+                json!({
+                    "component": integer("Analog component's index"),
+                    "plot": string("Plot ID from the reply. Omit for the Inspector's default plot"),
+                    "conditions": any_object("Preview condition IDs and values in the units listed in the reply"),
+                    "reference": boolean("Include and show the datasheet overlay when available"),
+                    "show": boolean("Show the preview in the attached window (default false)"),
+                }),
+                &["component"],
+            ),
+            Effect::Edits,
+        ),
+        tool(
             "truth_table",
             "Compute the truth table",
             "The truth table of a combinational digital circuit, over its labelled inputs and outputs.",

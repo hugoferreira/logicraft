@@ -41,6 +41,7 @@ Set `LOGICRAFT_MCP_TOKEN` to at least 16 printable characters to keep one token 
 | Area | Tools |
 | --- | --- |
 | Document | `get_status`, `new_circuit`, `open_circuit`, `save_circuit`, `list_examples`, `open_example` |
+| Models | `model_curve` |
 | Read | `get_circuit`, `list_components`, `describe_component`, `list_issues` |
 | Edit | `add_components`, `update_component`, `move_items`, `remove_items`, `duplicate_items`, `connect`, `add_wires`, `replace_circuit`, `set_chip_layout`, `subcircuit`, `undo`, `redo` |
 | Simulate | `set_simulation`, `step`, `wait`, `set_inputs`, `press`, `type_text`, `read_signals`, `read_display` |
@@ -58,6 +59,7 @@ The resource `logicraft://circuit` is the open circuit as a native document.
 | Wire tool | `connect`, `add_wires` |
 | Drag, arrow keys, rotate, delete, duplicate, copy and paste | `move_items`, `remove_items`, `duplicate_items` |
 | Inspector properties, model presets, ROM editor | `update_component`, `memory_write` |
+| Analog characteristic curves and plot conditions | `model_curve` |
 | **File → Chip pin layout…** | `set_chip_layout` |
 | **Create subcircuit**, **Edit definition**, **Make unique**, **Document subcircuits** | `subcircuit`, `add_components`, `update_component` |
 | **Subcircuit library…** | `subcircuit`, `add_components` |
@@ -84,7 +86,6 @@ The tables list what a person can do in the window that no tool does, and the li
 | --- | --- | --- |
 | Scope cursors and markers, zoom and pan, hiding a channel, the floating scope window, the digital time axis choice | None | `scope_read` with `last` selects the latest samples of the current capture. |
 | **Model libraries…**: creating, importing, reloading and saving preset libraries | None | Set a part's model with the `opAmp` or `semiconductor` property. |
-| Characteristic curves and plot conditions in the model Inspector | None | None |
 | **Insert image** for an SD card | None. `sdImage` and `sdSizeMiB` can be set, but the image is never mounted. | None |
 | Tone-mode digit keypad keys | `press` refuses them. | Bus-mode keypads work with `press` and `bit`. |
 | Audio | A session without a window runs with audio off. No tool reads speaker output. | Record the speaker's net with `scope_configure`. |
@@ -108,6 +109,7 @@ The tables list what a person can do in the window that no tool does, and the li
 | `type_text` | A PS/2 or matrix keyboard accepts letters, digits and the punctuation of an unshifted US layout. A UART keyboard or terminal accepts any ASCII text. |
 | `read_signals` | Component readings come from the main circuit. Inside a subcircuit tab, probe with `points`. |
 | `read_display` | For an analog CRT, set `colors: true` for the RGB values. Supply a zero-based `row` to read part of a large frame. |
+| `model_curve` | Uses the component's configurable model and the Inspector's fixture. `show` requires a window-attached session and changes preview controls without editing the circuit. |
 | `memory_write` | Writes the main circuit. `memory_read` and `cpu_trace` also read inside a subcircuit tab. |
 | `memory_read`, `scope_read`, `truth_table` | Return at most 4096 words, samples or rows per call. A CSV or VCD export above 256 KiB needs `path`. |
 | `scope_configure` | The analog scope holds four traces. `remove` takes an analog slot or a digital added-net channel, `clear` is analog-only, `depth` digital-only. Digital removals use the channel list before removal and ignore duplicate indices. If an index is invalid, the call removes no digital channels. Surviving channels keep their recorded rows. A trigger or decoder watching a removed channel is disarmed or turns off. |
@@ -144,6 +146,12 @@ No automated test or manual run covers these paths: the installed Digital and Ci
 ## Files
 
 `open_circuit`, `save_circuit`, `scope_read` with `path`, `memory_write` with `file`, and `screenshot` with `path` read or write the paths they are given, with the permissions of the Logicraft process. Paths must be absolute. MCP clients show these tools as able to change files.
+
+## Analog model curves
+
+Call `model_curve {"component": 0}` to read the default curve and list the plots applicable to the selected op-amp, diode, BJT, or MOSFET model. The reply lists each plot's condition IDs, units, defaults, and ranges. Choose a plot with `plot` and supply condition values by ID. The reply gives sampled series, axis units, and any fixture status.
+
+For example, `model_curve {"component": 0, "plot": "full_power", "conditions": {"load_ohms": 1000}, "show": true}` reads an op-amp response and displays it in the attached window's Inspector. Use `reference: true` to include the datasheet overlay when the model and conditions support it. Curve samples and the optional reference both use the stated axis units.
 
 ## Implementation
 

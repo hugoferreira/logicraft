@@ -103,13 +103,13 @@ pub(super) fn field(
         .changed()
 }
 
-pub(super) fn curves(ui: &mut Ui, contents: impl FnOnce(&mut Ui)) {
+pub(super) fn curves(ui: &mut Ui, reveal: bool, contents: impl FnOnce(&mut Ui)) -> bool {
     ui.add_space(6.0);
-    disclosure_section(ui, "Characteristic curves", true, contents);
+    disclosure_section(ui, "Characteristic curves", true, reveal, contents)
 }
 
-pub(super) fn plot_conditions(ui: &mut Ui, contents: impl FnOnce(&mut Ui)) {
-    disclosure_section(ui, "Plot conditions", false, |ui| {
+pub(super) fn plot_conditions(ui: &mut Ui, reveal: bool, contents: impl FnOnce(&mut Ui)) {
+    disclosure_section(ui, "Plot conditions", false, reveal, |ui| {
         ui.spacing_mut().item_spacing.y = 2.0;
         contents(ui);
     });
@@ -119,13 +119,17 @@ fn disclosure_section(
     ui: &mut Ui,
     title: &str,
     default_open: bool,
+    reveal: bool,
     contents: impl FnOnce(&mut Ui),
-) {
+) -> bool {
     let mut state = egui::collapsing_header::CollapsingState::load_with_default_open(
         ui.ctx(),
         ui.make_persistent_id(title),
         default_open,
     );
+    if reveal {
+        state.set_open(true);
+    }
     let (row, _) = ui.allocate_exact_size(vec2(ui.available_width(), 23.0), Sense::hover());
     let (name, button) = row.split_left_right_at_x((row.right() - 22.0).max(row.left()));
     let mut name_ui = ui.new_child(
@@ -138,11 +142,12 @@ fn disclosure_section(
     } else {
         RichText::new(title).size(12.0).color(MUTED)
     };
-    if name_ui
-        .add(egui::Label::new(caption).sense(Sense::click()))
-        .clicked()
-    {
+    let heading = name_ui.add(egui::Label::new(caption).sense(Sense::click()));
+    if heading.clicked() {
         state.toggle(ui);
+    }
+    if reveal && default_open {
+        heading.scroll_to_me(Some(Align::TOP));
     }
     let mut button_ui = ui.new_child(
         egui::UiBuilder::new()
@@ -160,7 +165,7 @@ fn disclosure_section(
             title,
         )
     });
-    state.show_body_unindented(ui, contents);
+    state.show_body_unindented(ui, contents).is_some()
 }
 
 pub(super) fn tick_label(value: f64, unit: &str) -> String {

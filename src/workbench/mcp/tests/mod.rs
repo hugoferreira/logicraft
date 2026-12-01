@@ -7,6 +7,7 @@ use serde_json::{Value, json};
 use solidcraft_mcp_server::check_arguments;
 
 mod coverage;
+mod model_curves;
 mod equivalence;
 mod properties;
 mod scope_control;

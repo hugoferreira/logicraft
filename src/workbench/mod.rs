@@ -309,6 +309,7 @@ pub struct Workbench {
     allow_close: bool,
     simulation_settings: simulation_settings::Panel,
     model_libraries: analog_ui::model_libraries::Panel,
+    model_curve_request: Option<analog_ui::model_curves::DisplayRequest>,
     shot: Option<Snapshot>,
     mcp_inbox: Option<crate::mcp::Inbox>,
 }
@@ -450,6 +451,7 @@ impl Workbench {
             allow_close: false,
             simulation_settings: simulation_settings::Panel::default(),
             model_libraries: analog_ui::model_libraries::Panel::default(),
+            model_curve_request: None,
             shot: screenshot.map(Snapshot::new),
             mcp_inbox: None,
         };
@@ -523,6 +525,7 @@ impl Workbench {
         self.sample = preview.unwrap_or_default();
         self.timing_view = TimingView::default();
         self.analog_timing_view = scope::ScopeView::default();
+        self.model_curve_request = None;
         self.command(Command::Replace {
             circuit: self.circuit.clone(),
             preserve,
@@ -549,6 +552,7 @@ impl Workbench {
         {
             self.property = None;
             self.gestures.cancel_resize();
+            self.model_curve_request = None;
         }
         self.selected = sel;
         self.region = Region::default();

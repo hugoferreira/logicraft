@@ -17,6 +17,7 @@ use std::{
 mod analog_signals;
 pub(super) use analog_signals::SignalList;
 pub(super) mod model_libraries;
+pub(super) mod model_curves;
 mod op_amp_inspector;
 mod semiconductor_inspector;
 
@@ -321,11 +322,7 @@ impl Workbench {
             original.kind.description(),
             |_| {},
         );
-        let model = if part == AnalogPart::ConfigurableOpAmp {
-            Some(Model::OpAmp(draft.analog.op_amp()))
-        } else {
-            draft.semiconductor_settings().map(Model::Semiconductor)
-        };
+        let model = model_curves::model(&draft);
         let mut apply = false;
         ui.push_id(index, |ui| {
             inspector::inspector_section(ui, inspector::PROPERTIES);
@@ -375,23 +372,40 @@ impl Workbench {
                 semiconductor_inspector::base_fields(ui, settings);
             }
         });
-        match model {
+        let requested = self
+            .model_curve_request
+            .as_ref()
+            .filter(|request| request.ctx == *ui.ctx());
+        let drawn = match model {
             Model::OpAmp(mut settings) => {
                 op_amp_inspector::effects(ui, &mut settings);
-                op_amp_inspector::characteristics(ui, settings);
+                let preview = requested.and_then(|request| match &request.preview {
+                    model_curves::Preview::OpAmp(preview) => Some((preview, request.reference)),
+                    _ => None,
+                });
+                let drawn = op_amp_inspector::characteristics(ui, settings, preview);
                 if Model::OpAmp(settings) != original {
                     draft.analog.set_op_amp(settings);
                 }
+                drawn
             }
             Model::Semiconductor(mut settings) => {
                 semiconductor_inspector::effects(ui, &mut settings);
-                semiconductor_inspector::characteristics(ui, settings);
+                let preview = requested.and_then(|request| match &request.preview {
+                    model_curves::Preview::Semiconductor(preview) => Some((preview, request.reference)),
+                    _ => None,
+                });
+                let drawn = semiconductor_inspector::characteristics(ui, settings, preview);
                 if Model::Semiconductor(settings) != original
                     && let Err(message) = draft.set_semiconductor_settings(settings)
                 {
                     warning(ui, message);
                 }
+                drawn
             }
+        };
+        if drawn && requested.is_some() {
+            self.model_curve_request = None;
         }
     }
 
