@@ -43,15 +43,13 @@ pub(super) struct ExecutePlan {
 impl ExecutePlan {
     pub(super) fn build(sim: &Simulator, nets: &mut [Net], active_nodes: &mut Vec<usize>) -> Self {
         let count = sim.nodes.len();
-        let scope_count = sim.scope_starts.len();
         // A scope is a leaf when it holds no usable subcircuit instance.
         // The root scope is never executed: its gates feed the top-level
         // devices and stay on the dirty scheduler.
-        let mut leaf = vec![false; scope_count + 1];
-        for scope in 1..=scope_count {
-            let start = sim.scope_starts[scope - 1];
-            let end = sim.scope_starts.get(scope).copied().unwrap_or(count);
-            leaf[scope] = (start..end).all(|index| !sim.nodes[index].node.module_usable());
+        let mut leaf = vec![false; sim.scope_starts.len() + 1];
+        for (offset, &start) in sim.scope_starts.iter().enumerate() {
+            let end = sim.scope_starts.get(offset + 1).copied().unwrap_or(count);
+            leaf[offset + 1] = (start..end).all(|index| !sim.nodes[index].node.module_usable());
         }
         let mut operations: Vec<_> = sim
             .nodes
