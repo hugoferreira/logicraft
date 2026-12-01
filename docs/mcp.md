@@ -36,6 +36,7 @@ Set `LOGICRAFT_MCP_TOKEN` to at least 16 printable characters to keep one token 
 - Each editing call is one step of undo.
 - For an analog **Momentary switch**, `press` with `{"action":"press"}` holds the switch. Use `{"action":"release"}` to release it or `{"action":"click"}` to press and release it in one call.
 - Tools that replace the open circuit refuse while it has unsaved edits, unless the call passes `discard_changes: true`.
+- `quit` schedules the workbench to close and returns `{"quit": true}`. It refuses while the circuit has unsaved edits unless the call passes `discard_changes: true`, and while a definition draft is open.
 - With a window, each reply ends with the person's current selection.
 - In `screenshot`, `width` and `height` specify the image size before applying `scale`. Small captures scale the desktop layout to fit.
 
@@ -46,7 +47,7 @@ Use `read_display` with a zero-based row to read one row of an LED matrix or CRT
 | Area | Tools |
 | --- | --- |
 | Presets | `model_library` |
-| Document | `get_status`, `new_circuit`, `open_circuit`, `save_circuit`, `list_examples`, `open_example` |
+| Document | `get_status`, `new_circuit`, `open_circuit`, `save_circuit`, `list_examples`, `open_example`, `quit` |
 | Wiring | `wiring` |
 | Models | `model_curve` |
 | Example libraries | `set_example_folder` |
@@ -71,6 +72,7 @@ The resource `logicraft://circuit` is the open circuit as a native document.
 | **Model libraries…** and the Inspector’s **Model preset** menu | `model_library` |
 | **File → New**, **Open…**, **Import…**, **Save**, **Save as…**, **Browse examples** | `new_circuit`, `open_circuit`, `save_circuit`, `list_examples`, `open_example` |
 | **Choose folder…** for an installed Digital or CircuitJS1 library | `set_example_folder` |
+| Quitting the application | `quit` |
 | Component library and its search | `list_components`, `describe_component`, `add_components` |
 | Wire tool | `connect`, `add_wires` |
 | Drag, arrow keys, rotate, delete, duplicate | `move_items`, `remove_items`, `duplicate_items` |
@@ -104,22 +106,13 @@ The resource `logicraft://circuit` is the open circuit as a native document.
 | **View options** canvas background and analog signal display | `set_view` |
 | **Keyboard shortcuts** reference | `keyboard_shortcuts` |
 
-## Not covered
-
-The tables list what a person can do in the window that no tool does, and the limits of the tools that exist.
-
-### Window features without a tool
-
-| Feature | Status | Alternative |
-| --- | --- | --- |
-| Quitting the application | None | Close the window, or close stdin of a session without one. |
-
-### Limits of the tools
+## Limits of the tools
 
 In a live subcircuit tab, `list_issues` reports electrical problems using the active instance's component indices and net coordinates. The reply includes `subcircuit_path`. Oscillation and hierarchy limits are circuit-wide warnings.
 
 | Tool | Limit |
 | --- | --- |
+| `quit` | Shutdown is scheduled after a 500 ms grace period. A slow or disconnected client, or a batch that takes longer than the grace period, may receive an incomplete reply. Send `quit` as a standalone request. |
 | `add_components` | To place a subcircuit, choose one of `builtin`, `file`, or a `definition` from `subcircuit`. |
 | `update_component` | Refuses `file`. Remove the part and place it again to change the file it refers to. |
 | `find_component` | Searches the active view. Use `offset` and `limit` to page through matches, then pass the index as `focus_component` to `set_view`. |

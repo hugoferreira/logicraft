@@ -185,6 +185,20 @@ pub fn definitions() -> Vec<Value> {
             Effect::Files,
         ),
         tool(
+            "quit",
+            "Quit the workbench",
+            "Schedule the workbench to close and return an acknowledgement. Shutdown follows a short grace \
+             period, so send this as a standalone request. Refuses while the circuit has unsaved edits \
+             unless `discard_changes` is true, and while a definition draft is open.",
+            object(
+                json!({
+                    "discard_changes": boolean("Close even though the circuit has unsaved edits"),
+                }),
+                &[],
+            ),
+            Effect::Replaces,
+        ),
+        tool(
             "get_circuit",
             "Read the circuit",
             "The components and wires of the visible circuit. Each component has its index, its native properties \

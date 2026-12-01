@@ -373,6 +373,9 @@ pub struct Workbench {
     instruction_window: Option<(u64, String)>,
     chip_editor: Option<ChipEditor>,
     allow_close: bool,
+    /// When an MCP `quit` request was acknowledged, so the window can close
+    /// once the reply has been delivered.
+    mcp_quit_armed: Option<Instant>,
     simulation_settings: simulation_settings::Panel,
     model_libraries: analog_ui::model_libraries::Panel,
     model_curve_request: Option<analog_ui::model_curves::DisplayRequest>,
@@ -517,6 +520,7 @@ impl Workbench {
             instruction_window: None,
             chip_editor: None,
             allow_close: false,
+            mcp_quit_armed: None,
             simulation_settings: simulation_settings::Panel::default(),
             model_libraries: analog_ui::model_libraries::Panel::default(),
             model_curve_request: None,

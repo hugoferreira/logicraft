@@ -547,3 +547,24 @@ fn subcircuit_library_remembers_nested_files_and_places_same_named_circuits() {
     );
     assert!(server.finish());
 }
+
+#[test]
+fn a_quit_request_is_acknowledged_then_the_session_exits() {
+    let mut server = Server::ready();
+    let reply = server.call("quit", json!({}));
+    assert_eq!(reply, json!({"quit": true}));
+    // The session exits on its own, without its input closing first.
+    let deadline = Instant::now() + PATIENCE;
+    loop {
+        match server.child.try_wait() {
+            Ok(Some(status)) => {
+                assert!(status.success(), "the session exits cleanly");
+                return;
+            }
+            Ok(None) if Instant::now() < deadline => {
+                std::thread::sleep(Duration::from_millis(10));
+            }
+            _ => panic!("the session is still running after an acknowledged quit"),
+        }
+    }
+}

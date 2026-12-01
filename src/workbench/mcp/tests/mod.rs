@@ -779,4 +779,51 @@ fn removing_digital_traces_uses_one_channel_list(mut session: Session) {
     assert_eq!(channels[4]["label"], "B net");
 }
 
+#[rstest]
+fn quit_acknowledges_then_closes_after_its_reply_is_due(mut session: Session) {
+    let reply = session.call("quit", json!({}));
+    assert_eq!(reply, json!({"quit": true}));
+    assert!(session.editor.mcp_quit_armed());
+    // The close waits for the delivery window, so it is not due yet.
+    session.editor.mcp_close_if_due(&session.ctx);
+    assert!(session.editor.mcp_quit_armed());
+    assert!(!session.editor.close_allowed());
+    std::thread::sleep(std::time::Duration::from_millis(600));
+    session.editor.mcp_close_if_due(&session.ctx);
+    assert!(!session.editor.mcp_quit_armed());
+    assert!(session.editor.close_allowed());
+}
+
+#[rstest]
+fn quit_refuses_unsaved_edits_until_they_are_discarded(mut session: Session) {
+    session.half_adder();
+    let refused = session.error("quit", json!({}));
+    assert!(refused.contains("unsaved"), "{refused}");
+    assert!(!session.editor.mcp_quit_armed());
+    let reply = session.call("quit", json!({"discard_changes": true}));
+    assert_eq!(reply, json!({"quit": true}));
+}
+
+#[rstest]
+fn quit_refuses_an_open_definition_draft(mut session: Session) {
+    session.half_adder();
+    let block = session.call(
+        "subcircuit",
+        json!({"action": "extract", "components": [2, 3], "name": "Half adder"}),
+    );
+    let instance = block["index"].as_u64().unwrap();
+    session.call(
+        "subcircuit",
+        json!({"action": "edit", "component": instance}),
+    );
+    // Discarding the circuit does not override a draft: it must be applied
+    // or cancelled first.
+    let refused = session.error("quit", json!({"discard_changes": true}));
+    assert!(refused.contains("Apply or cancel"), "{refused}");
+    assert!(!session.editor.mcp_quit_armed());
+    session.call("subcircuit", json!({"action": "cancel"}));
+    let reply = session.call("quit", json!({"discard_changes": true}));
+    assert_eq!(reply, json!({"quit": true}));
+}
+
 mod model_library;

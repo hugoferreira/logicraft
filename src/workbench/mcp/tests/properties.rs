@@ -668,11 +668,6 @@ const UNREACHED: [&str; 4] = ["open_circuit", "save_circuit", "mount_sd_image", 
 // generated arguments with a suitable fixture when the mixed workflow fails.
 fn completes_in_fixture(name: &str, arguments: &Value) -> bool {
     let mut session = match name {
-        "type_text" => {
-            let mut session = Session::new();
-            open_start(&mut session, 3);
-            session
-        }
         "model_curve" => super::model_curves::fixture(),
         "memory_write" => {
             let mut session = Session::new();
@@ -681,6 +676,21 @@ fn completes_in_fixture(name: &str, arguments: &Value) -> bool {
                 "add_components",
                 json!({"components": [{"kind": "rom", "at": [0, 0], "bits": 8, "addressBits": 12}]}),
             );
+            session
+        }
+        "clipboard" => {
+            // Copy needs a selection or valid indices: the 6502 system has
+            // more components and wires than the generator ever names.
+            let mut session = Session::new();
+            open_start(&mut session, 2);
+            session.call("set_view", json!({"select": {"components": [0]}}));
+            session
+        }
+        "type_text" => {
+            // Only a keyboard or a transmitting terminal takes text: the
+            // UART example has a keyboard at index 0.
+            let mut session = Session::new();
+            open_start(&mut session, 3);
             session
         }
         "press" => {

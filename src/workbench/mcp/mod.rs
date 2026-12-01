@@ -32,6 +32,8 @@ type Reply = Result<Value, String>;
 const SETTLE_TIMEOUT: Duration = Duration::from_secs(2);
 /// The longest pause one `wait` call may request.
 pub const MAX_WAIT_MS: u64 = 30_000;
+/// Grace period for the transport to write the `quit` reply after the tool returns.
+pub(crate) const QUIT_DELAY: Duration = Duration::from_millis(500);
 
 /// Graphics device that renders screenshots.
 #[derive(Clone)]
@@ -104,6 +106,7 @@ impl Workbench {
         // A screenshot shows the window, with the bar of the definition edit.
         if !closing_definition
             && name != "screenshot"
+            && name != "quit"
             && let Some(edit) = self.definition_edit.as_mut()
         {
             return edit.editor.mcp_dispatch(env, name, a);
@@ -127,6 +130,7 @@ impl Workbench {
             "list_examples" => self.tool_list_examples(a),
             "set_example_folder" => self.tool_set_example_folder(a),
             "open_example" => self.tool_open_example(env, a),
+            "quit" => self.tool_quit(a),
             "get_circuit" => self.tool_get_circuit(a),
             "list_components" => self.tool_list_components(a),
             "describe_component" => self.tool_describe_component(a),
@@ -182,6 +186,44 @@ impl Workbench {
             _ => Err(format!("unknown tool `{name}`")),
         }?;
         Ok(Outcome::Json(value))
+    }
+
+    /// Acknowledges a quit request and arms the deferred close. The guards
+    /// run once, at request time: the acknowledgement is the confirmation.
+    fn tool_quit(&mut self, a: &Args) -> Reply {
+        if self.definition_edit.is_some() {
+            return Err("Apply or cancel the definition edit before quitting.".into());
+        }
+        self.confirm_discard(a)?;
+        self.mcp_quit_armed = Some(Instant::now());
+        Ok(json!({"quit": true}))
+    }
+
+    /// Whether a `quit` request has been acknowledged and the close is armed.
+    pub(crate) fn mcp_quit_armed(&self) -> bool {
+        self.mcp_quit_armed.is_some()
+    }
+
+    /// Whether the window may close now: the native quit ran for an
+    /// acknowledged `quit`, or a screenshot finished.
+    #[cfg(test)]
+    pub(crate) fn close_allowed(&self) -> bool {
+        self.allow_close
+    }
+
+    /// Closes the window when the quit grace period expires, requesting a
+    /// frame at the deadline. Runs once per frame from the MCP inbox.
+    pub(crate) fn mcp_close_if_due(&mut self, ctx: &Context) {
+        let Some(armed) = self.mcp_quit_armed else {
+            return;
+        };
+        let due = armed + QUIT_DELAY;
+        if Instant::now() >= due {
+            self.mcp_quit_armed = None;
+            self.perform(Action::Quit, ctx);
+        } else {
+            ctx.request_repaint_after(due - Instant::now());
+        }
     }
 
     /// Waits until the simulation worker has applied every command sent so
