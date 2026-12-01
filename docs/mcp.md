@@ -110,7 +110,7 @@ The tables list what a person can do in the window that no tool does, and the li
 | `read_display` | For an analog CRT, set `colors: true` for the RGB values. Supply a zero-based `row` to read part of a large frame. |
 | `memory_write` | Writes the main circuit. `memory_read` and `cpu_trace` also read inside a subcircuit tab. |
 | `memory_read`, `scope_read`, `truth_table` | Return at most 4096 words, samples or rows per call. A CSV or VCD export above 256 KiB needs `path`. |
-| `scope_configure` | The analog scope holds four traces. `remove` takes an analog slot or a digital added-net channel, `clear` is analog-only, `depth` digital-only. Removing a digital trace keeps the other channels' recorded rows; a trigger or decoder that watched it is disarmed or turns off. |
+| `scope_configure` | The analog scope holds four traces. `remove` takes an analog slot or a digital added-net channel, `clear` is analog-only, `depth` digital-only. Digital removals use the channel list before removal and ignore duplicate indices. If an index is invalid, the call removes no digital channels. Surviving channels keep their recorded rows. A trigger or decoder watching a removed channel is disarmed or turns off. |
 | `step` | At most 100,000 steps per call. |
 | `wait` | At most 30 seconds per call. |
 | `screenshot` | Draws the whole window, 480 to 4096 points on each side. A session without a window needs a graphics adapter. Floating dialogs of the real window are drawn in the copy, not captured from the screen. |

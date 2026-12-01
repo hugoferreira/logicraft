@@ -504,3 +504,25 @@ fn removing_a_digital_trace_keeps_the_other_channels_and_their_rows(mut session:
     let error = session.error("scope_configure", json!({"remove": [99]}));
     assert!(error.contains("does not exist"), "{error}");
 }
+
+#[rstest]
+fn removing_digital_traces_uses_one_channel_list(mut session: Session) {
+    session.half_adder();
+    session.call(
+        "scope_configure",
+        json!({"add": [
+            {"at": {"component": 0, "pin": 0}, "label": "A net"},
+            {"at": {"component": 1, "pin": 0}, "label": "B net"}
+        ]}),
+    );
+    let error = session.error("scope_configure", json!({"remove": [0, 5]}));
+    assert!(error.contains("follows the circuit"), "{error}");
+    let channels = session.call("scope_configure", json!({}));
+    assert_eq!(channels["channels"][4]["label"], "A net");
+    assert_eq!(channels["channels"][5]["label"], "B net");
+
+    let removed = session.call("scope_configure", json!({"remove": [4, 4]}));
+    let channels = removed["channels"].as_array().unwrap();
+    assert_eq!(channels.len(), 5);
+    assert_eq!(channels[4]["label"], "B net");
+}

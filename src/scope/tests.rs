@@ -358,7 +358,9 @@ fn removing_a_channel_remaps_the_trigger_decoder_and_hidden_flags() {
     view.hidden.insert(1);
     view.hidden.insert(2);
     view.hidden.insert(3);
+    let arming = view.worker_trigger().unwrap().arming;
     view.remove_channel(2);
+    assert_eq!(view.worker_trigger().unwrap().arming, arming);
     assert_eq!(view.acquisition.trigger.mode, Mode::Normal);
     assert_eq!(view.acquisition.trigger.channel, 2);
     assert_eq!(view.decoder.protocol, Protocol::Spi);

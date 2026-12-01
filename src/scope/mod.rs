@@ -944,8 +944,8 @@ impl TimingView {
     /// flags, the decoder and the trigger follow the surviving channels. A
     /// trigger armed on the removed channel is disarmed, and a decoder that
     /// needed it turns off. The retained sweep is cleared with the channel
-    /// set, since its frame still lists the removed channel; the trigger
-    /// itself survives the reset and is remapped above.
+    /// set because its frame still lists the removed channel. The worker
+    /// can supply the surviving trigger's remapped record.
     pub(crate) fn remove_channel(&mut self, column: usize) {
         self.hidden = self
             .hidden
@@ -966,7 +966,8 @@ impl TimingView {
         } else if self.acquisition.trigger.channel > column {
             self.acquisition.trigger.channel -= 1;
         }
-        self.channels_changed();
+        self.follow();
+        self.acquisition.clear_channel_capture();
     }
 
     pub(crate) fn tools_panel(&mut self, ui: &mut Ui, live: &Arc<SimulationFrame>) {

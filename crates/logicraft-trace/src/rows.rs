@@ -67,7 +67,8 @@ impl TraceHistory {
 
     /// Drops one channel from every recorded row, keeping the other
     /// channels, their order, and the timestamps. Removing the last
-    /// channel empties the capture.
+    /// channel empties the capture. With R rows and C channels, time is
+    /// O(R × C) and extra space is O(1).
     pub fn remove_column(&mut self, column: usize) {
         if column >= self.width {
             return;

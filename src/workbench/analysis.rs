@@ -261,6 +261,12 @@ impl Workbench {
     /// recorded row; the other channels keep their data and timestamps, and
     /// the trigger and decoder follow the surviving channels.
     pub(super) fn remove_digital_trace(&mut self, channel: usize) -> Result<(), String> {
+        self.validate_digital_trace_removal(channel)?;
+        self.queue_digital_trace_removal(channel);
+        Ok(())
+    }
+
+    pub(super) fn validate_digital_trace_removal(&self, channel: usize) -> Result<(), String> {
         let count = self.sample.trace_channels.len();
         let Some(traced) = self.sample.trace_channels.get(channel) else {
             return Err(format!(
@@ -273,9 +279,21 @@ impl Workbench {
                 traced.label
             ));
         }
+        Ok(())
+    }
+
+    pub(super) fn queue_digital_trace_removal(&mut self, channel: usize) {
         self.timing_view.remove_channel(channel);
         self.command(Command::RemoveDigitalTrace(channel));
-        Ok(())
+        // The worker remaps its current trigger with the trace. Track that
+        // change so the next GUI sync only sends new trigger settings.
+        if let Some(trigger) = &mut self.worker_trigger {
+            if trigger.channel == channel {
+                self.worker_trigger = None;
+            } else if trigger.channel > channel {
+                trigger.channel -= 1;
+            }
+        }
     }
 }
 

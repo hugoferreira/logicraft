@@ -124,6 +124,18 @@ impl<T: Capture> Acquisition<T> {
         };
     }
 
+    /// Forgets sweeps that still contain the removed column, keeping the
+    /// arming so the worker can publish its remapped record.
+    pub(super) fn clear_channel_capture(&mut self) {
+        *self = Self {
+            trigger: self.trigger,
+            persistence: self.persistence,
+            arm_after: self.arm_after,
+            arming: self.arming,
+            ..Self::default()
+        };
+    }
+
     pub(super) fn clear_persistence(&mut self) {
         self.past.clear();
         if self.trigger.mode == Mode::Live {

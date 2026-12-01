@@ -102,13 +102,19 @@ impl Workbench {
                 self.settle();
                 self.remove_analog_trace(slot);
             }
-        } else {
-            // Remove the highest channel first, so the lower indices still
-            // name the channels the caller listed.
+        } else if !remove.is_empty() {
+            if !self.settle() {
+                return Err("Timed out waiting for the scope channels.".into());
+            }
+            // Validate against one channel list. Descending distinct indices
+            // keep naming the same channels as earlier removals take effect.
             remove.sort_unstable_by(|a, b| b.cmp(a));
+            remove.dedup();
+            for &slot in &remove {
+                self.validate_digital_trace_removal(slot)?;
+            }
             for slot in remove {
-                self.settle();
-                self.remove_digital_trace(slot)?;
+                self.queue_digital_trace_removal(slot);
             }
         }
         for entry in a.get("add").and_then(Value::as_array).into_iter().flatten() {

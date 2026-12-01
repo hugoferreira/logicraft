@@ -936,6 +936,8 @@ impl Engine {
     /// trigger armed on the removed channel is disarmed and its retained
     /// record dropped; a trigger on a later channel follows that channel,
     /// and a retained record keeps its remaining columns.
+    /// With C channels and up to R rows per capture, time is O(C × (R + 1)).
+    /// Extra space is O(1) in place, or O(C × (R + 1)) if a shared frame is cloned.
     fn remove_digital_trace(&mut self, column: usize) {
         if !self
             .timing
@@ -952,9 +954,7 @@ impl Engine {
                 self.trigger.arm(None);
                 self.triggered = None;
             } else if spec.channel > column {
-                let mut spec = spec;
-                spec.channel -= 1;
-                self.trigger.arm(Some(spec));
+                self.trigger.shift_channel_left();
             }
         }
         if let Some(triggered) = &mut self.triggered {
