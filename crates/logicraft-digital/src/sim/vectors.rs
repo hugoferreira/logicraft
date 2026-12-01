@@ -603,6 +603,22 @@ mod tests {
     }
 
     #[test]
+    fn builtin_calls_require_their_arguments_and_evaluate_only_the_selected_branch() {
+        let table = parse_table(
+            "A B C\n(ite(1, signExt(4, 8), 1 / 0)) (ite(0, missing, 7)) (signExt(4, 7))\n",
+        )
+        .unwrap();
+        assert_eq!(emitted_rows(&table), [vec![(-8_i64) as u64, 7, 7]]);
+
+        for expression in ["ite(1, 2)", "signExt(4, 8, 12)", "random()"] {
+            assert!(
+                parse_table(&format!("A\n({expression})\n")).is_err(),
+                "{expression}"
+            );
+        }
+    }
+
+    #[test]
     fn a_clock_cell_finishes_low_and_can_capture_on_each_row() {
         let table = "D C Q\n0 1 0\n1 C 0\n1 C 1\n0 C X\n0 0 0\n";
         for kernel in kernels() {
