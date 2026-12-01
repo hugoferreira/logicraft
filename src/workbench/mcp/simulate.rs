@@ -17,6 +17,26 @@ use std::path::Path;
 
 const MAX_STEPS: usize = 100_000;
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum PressAction {
+    Click,
+    Press,
+    Release,
+}
+
+impl PressAction {
+    fn parse(action: &str) -> Result<Self, String> {
+        match action {
+            "click" => Ok(Self::Click),
+            "press" => Ok(Self::Press),
+            "release" => Ok(Self::Release),
+            _ => Err(format!(
+                "action must be click, press or release, not `{action}`"
+            )),
+        }
+    }
+}
+
 impl Workbench {
     pub(super) fn tool_mount_sd_image(&mut self, a: &Args) -> Reply {
         if self.view_scope().is_none() && (!self.settle() || self.view_scope().is_none()) {
@@ -322,16 +342,11 @@ impl Workbench {
         let kind = node.kind;
         let nested = self.module_view().is_some();
         let toggle_bits = node.toggle_bit_count();
-        let action = text(a, "action")?.unwrap_or("click");
-        if nested && toggle_bits.is_some() {
-            if action != "click" {
-                return Err("Use `click` to toggle a switch or bus keypad key.".into());
-            }
-        } else if !matches!(action, "click" | "press" | "release") {
-            return Err(format!(
-                "action must be click, press or release, not `{action}`"
-            ));
+        let action_name = text(a, "action")?.unwrap_or("click");
+        if nested && toggle_bits.is_some() && action_name != "click" {
+            return Err("Use `click` to toggle a switch or bus keypad key.".into());
         }
+        let action = PressAction::parse(action_name)?;
         let bit = a
             .get("bit")
             .filter(|value| !value.is_null())
@@ -358,7 +373,7 @@ impl Workbench {
             None
         };
         let require_click = || {
-            if action == "click" {
+            if action == PressAction::Click {
                 Ok(())
             } else {
                 Err(format!(
@@ -370,10 +385,10 @@ impl Workbench {
         let did = match kind {
             Kind::Analog(AnalogPart::PushSwitch) => {
                 self.root_editable()?;
-                if action != "release" {
+                if action != PressAction::Release {
                     self.command(Command::AnalogSwitchPressed(index, true));
                 }
-                if action != "press" {
+                if action != PressAction::Press {
                     self.command(Command::AnalogSwitchPressed(index, false));
                 }
                 "switch"
@@ -385,7 +400,7 @@ impl Workbench {
                 "switch"
             }
             Kind::Clock => {
-                if nested && action != "click" {
+                if nested && action != PressAction::Click {
                     return Err(format!("Use `click` for component {index} (Clock)."));
                 }
                 require_click()?;
@@ -407,13 +422,8 @@ impl Workbench {
                 self.trigger_tone_key(index, action, bit)?;
                 "tone key"
             }
-            Kind::DipSwitch | Kind::DigitKeypad => {
+            _ if let Some(limit) = toggle_bits => {
                 require_click()?;
-                let limit = if kind == Kind::DipSwitch {
-                    node.bits
-                } else {
-                    KEY_BITS
-                };
                 let bit = bit.ok_or("name the switch or key with `bit`")?;
                 if bit >= limit {
                     return Err(format!("`bit` must be below {limit}"));
@@ -427,7 +437,7 @@ impl Workbench {
             }
             Kind::Input => {
                 if nested {
-                    if action != "click" {
+                    if action != PressAction::Click {
                         return Err("Use `click` to toggle a one-bit input.".into());
                     }
                     if self
@@ -460,9 +470,9 @@ impl Workbench {
                 self.command(Self::button_command(
                     instance.clone(),
                     index,
-                    action != "release",
+                    action != PressAction::Release,
                 ));
-                if action == "click" && hold {
+                if action == PressAction::Click && hold {
                     self.settle();
                     self.command(Self::button_command(instance, index, false));
                 }
@@ -479,7 +489,7 @@ impl Workbench {
             }
         };
         let sample_current = self.settle();
-        let mut reply = json!({"component": index, "did": did, "action": action, "sample_current": sample_current});
+        let mut reply = json!({"component": index, "did": did, "action": action_name, "sample_current": sample_current});
         if !sample_current {
             return Ok(reply);
         }
@@ -498,16 +508,21 @@ impl Workbench {
         Ok(reply)
     }
 
-    fn trigger_tone_key(&mut self, index: usize, action: &str, bit: Option<u8>) -> Result<(), String> {
+    fn trigger_tone_key(
+        &mut self,
+        index: usize,
+        action: PressAction,
+        bit: Option<u8>,
+    ) -> Result<(), String> {
         if bit.is_some_and(|key| key >= KEY_BITS) {
             return Err(format!("`bit` must be below {KEY_BITS}"));
         }
         let instance = self.module_view().map(|view| view.path.clone());
-        if action != "release" {
+        if action != PressAction::Release {
             let bit = bit.ok_or("name the key with `bit`")?;
             self.command(Self::tone_key_command(instance.clone(), index, Some(bit)));
         }
-        if action != "press" {
+        if action != PressAction::Press {
             // The runtime gives a short tap its minimum tone duration.
             self.command(Self::tone_key_command(instance, index, None));
         }
