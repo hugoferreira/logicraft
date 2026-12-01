@@ -386,6 +386,15 @@ impl Wiring {
                     && !pins[index].outputs().is_empty()
             })
             .collect();
+        let mut free = vec![false; nodes.len()];
+        let mut alias = vec![NO_ROUTE; net_count];
+        if splitters.is_empty() {
+            return Self {
+                free,
+                alias,
+                ..Self::default()
+            };
+        }
         let mut readers = vec![Vec::new(); net_count];
         for &index in &splitters {
             for &net in pins[index].inputs() {
@@ -416,7 +425,6 @@ impl Wiring {
                 }
             }
         }
-        let mut free = vec![false; nodes.len()];
         let mut slots = vec![Vec::new(); net_count];
         for (index, pins) in pins.iter().enumerate() {
             for (output, &net) in pins.outputs().iter().enumerate() {
@@ -425,7 +433,6 @@ impl Wiring {
         }
         let mut routes: Vec<Route> = Vec::new();
         let mut pieces: Vec<Piece> = Vec::new();
-        let mut alias = vec![NO_ROUTE; net_count];
         for index in order {
             free[index] = true;
             let ports = nodes[index].node.splitter.as_ref().unwrap();

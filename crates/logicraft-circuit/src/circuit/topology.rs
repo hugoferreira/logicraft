@@ -177,7 +177,7 @@ impl Connectivity {
                 (points, input_count, primary)
             })
             .collect();
-        let (indices, mut groups) = points.finish();
+        let (mut points, mut groups) = points.finish();
         for (a, b) in wires {
             groups.join_into(a, b);
         }
@@ -202,10 +202,9 @@ impl Connectivity {
                 }
             })
             .collect();
-        let points = indices
-            .into_iter()
-            .map(|(point, n)| (point, groups.root(n)))
-            .collect();
+        for index in points.values_mut() {
+            *index = groups.root(*index);
+        }
         Self {
             points,
             pins,
