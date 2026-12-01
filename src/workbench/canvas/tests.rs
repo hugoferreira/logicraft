@@ -345,15 +345,32 @@ fn bus_wire_weight_and_markers_are_independent() {
             editor.paint_circuit(ui.painter(), &view, None);
         });
         output.textures_delta.clear();
-        for (wire, expected) in wires.iter().zip(expected_strokes) {
-            let expected_points = [view.at(wire.0), view.at(wire.1)];
-            let actual = output.shapes.iter().find_map(|shape| match &shape.shape {
-                egui::Shape::LineSegment { points, stroke } if *points == expected_points => {
+        let stroke_at = |expected_points: [Pos2; 2]| {
+            output.shapes.iter().find_map(|shape| match &shape.shape {
+                egui::Shape::Path(path) if use_weight && path.points == expected_points => {
+                    Some(path.stroke.width)
+                }
+                egui::Shape::LineSegment { points, stroke }
+                    if !use_weight && *points == expected_points =>
+                {
                     Some(stroke.width)
                 }
                 _ => None,
-            });
-            assert_eq!(actual, Some(expected), "{wire:?}");
+            })
+        };
+        for (wire, expected) in wires.iter().zip(expected_strokes) {
+            assert_eq!(
+                stroke_at([view.at(wire.0), view.at(wire.1)]),
+                Some(expected),
+                "{wire:?}"
+            );
+            for (point, lead) in [(wire.0, Point(-9, 0)), (wire.1, Point(9, 0))] {
+                assert_eq!(
+                    stroke_at([view.at(point), view.at(point + lead)]),
+                    Some(expected),
+                    "port at {point:?}"
+                );
+            }
         }
         let labels: Vec<_> = output
             .shapes

@@ -7,7 +7,7 @@ use super::bounds::{
 use super::icons::{Icon, icon};
 use super::{
     BG, BLUE, BORDER, DIM, MINT, MINT_BG, MUTED, ORANGE, SURFACE, TEXT, TOP, View, component_color,
-    label, mono, one_line, signal_color,
+    label, mono, one_line, schematic_segment, signal_color,
 };
 use crate::circuit::{ButtonMode, GRID, Kind, Node, NumberFormat, Pin, Point, Signal};
 use crate::displays::BusSide;
@@ -312,6 +312,8 @@ pub(crate) fn node(
         selected,
         ghost,
         show_symbol_labels,
+        center_pin_leads,
+        bus_port_width,
     } = style;
     if matches!(node.kind, Kind::Analog(_)) {
         let lead_color = if selected { MINT } else { TEXT };
@@ -336,6 +338,8 @@ pub(crate) fn node(
         selected,
         ghost,
         show_symbol_labels,
+        center_pin_leads,
+        bus_port_width,
         bbox: node_rect(view, node),
         color,
         outline: Stroke::new((1.45 * view.zoom).clamp(1.0, 2.7), color),
@@ -358,6 +362,8 @@ pub(crate) struct NodeStyle {
     pub(crate) selected: bool,
     pub(crate) ghost: bool,
     pub(crate) show_symbol_labels: bool,
+    pub(crate) center_pin_leads: bool,
+    pub(crate) bus_port_width: Option<f32>,
 }
 
 impl Default for NodeStyle {
@@ -366,6 +372,8 @@ impl Default for NodeStyle {
             selected: false,
             ghost: false,
             show_symbol_labels: true,
+            center_pin_leads: false,
+            bus_port_width: None,
         }
     }
 }
@@ -381,6 +389,8 @@ struct Component<'a> {
     selected: bool,
     ghost: bool,
     show_symbol_labels: bool,
+    center_pin_leads: bool,
+    bus_port_width: Option<f32>,
     bbox: Rect,
     color: Color32,
     outline: Stroke,
@@ -411,8 +421,11 @@ impl Component<'_> {
     }
 
     fn line(&self, from: (i32, i32), to: (i32, i32), stroke: Stroke) {
-        self.painter
-            .line_segment([self.at(from.0, from.1), self.at(to.0, to.1)], stroke);
+        self.screen_line([self.at(from.0, from.1), self.at(to.0, to.1)], stroke);
+    }
+
+    fn screen_line(&self, points: [Pos2; 2], stroke: Stroke) {
+        schematic_segment(self.painter, points, stroke, self.center_pin_leads);
     }
 
     fn points(&self, points: &[(i32, i32)]) -> Vec<Pos2> {
@@ -1251,7 +1264,8 @@ impl Component<'_> {
         };
         self.frame_with(6.0, Stroke::new(1.30, border));
         let link = if self.node.kind.source() { -9 } else { 9 };
-        self.line((0, 0), (link, 0), Stroke::new(2.0 * z, tint));
+        let width = self.bus_port_width.unwrap_or(2.0 * z);
+        self.line((0, 0), (link, 0), Stroke::new(width, tint));
         signal_card(self.painter, self.bbox, self.node, self.signal, tint, z);
     }
 
@@ -1302,7 +1316,7 @@ impl Component<'_> {
                 } else {
                     tip
                 };
-                painter.line_segment([start, terminal], outline);
+                self.screen_line([start, terminal], outline);
                 continue;
             }
             // The back of the body on this pin's row.
@@ -1319,7 +1333,7 @@ impl Component<'_> {
             } else {
                 back
             };
-            painter.line_segment([self.at(x, y), self.at_exact(end, row)], outline);
+            self.screen_line([self.at(x, y), self.at_exact(end, row)], outline);
         }
         let mut mesh = egui::Mesh::default();
         mesh.colored_vertex(coords(0.43, 0.0), fill);
@@ -1397,12 +1411,11 @@ impl Component<'_> {
         } else {
             12.0
         };
-        self.painter.line_segment(
+        self.screen_line(
             [self.at(0, select_y), self.at_exact(0.0, side * stem_end)],
             outline,
         );
-        self.painter
-            .line_segment([self.at_exact(lead_start, 0.0), output], outline);
+        self.screen_line([self.at_exact(lead_start, 0.0), output], outline);
         self.polygon(&[(-12, -10), (12, 0), (-12, 10)], self.fill, outline);
         if node.active_low_driver() {
             self.bubble(0.0, side * select_center, select_bubble);
@@ -1497,7 +1510,7 @@ impl Component<'_> {
                 let outward = (x - inner_x).signum() as f32;
                 let edge = inner_x as f32;
                 self.bubble(edge + outward * INPUT_BUBBLE, y as f32, INPUT_BUBBLE);
-                self.painter.line_segment(
+                self.screen_line(
                     [
                         self.at(x, y),
                         self.at_exact(edge + outward * 2.0 * INPUT_BUBBLE, y as f32),

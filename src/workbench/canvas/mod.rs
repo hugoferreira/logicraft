@@ -1005,6 +1005,7 @@ impl Workbench {
                         selected: true,
                         ghost: true,
                         show_symbol_labels: self.panels.show_symbol_labels,
+                        ..Default::default()
                     },
                     |_| Signal::Z,
                 );
@@ -1328,21 +1329,34 @@ impl Workbench {
             motion.bridge_segments(transform, |point, wire| queue_wire(point, wire, false));
         }
         let width = (2.0 * view.zoom).clamp(1.3, 4.4);
+        let bus_weight = width * BUS_WIRE_WEIGHT;
         for (selected, highlighted, point, points, signal, bits) in layers.into_iter().flatten() {
             let width = if thick_buses && bits.is_some() {
-                width * BUS_WIRE_WEIGHT
+                bus_weight
             } else {
                 width
             };
             let color = wire_color(point, signal);
             if highlighted || selected {
-                painter.line_segment(points, Stroke::new(width + 7.0, MINT.gamma_multiply(0.36)));
+                paint::schematic_segment(
+                    painter,
+                    points,
+                    Stroke::new(width + 7.0, MINT.gamma_multiply(0.36)),
+                    thick_buses,
+                );
             } else if let Some(gap) = crossing_gap(points, width) {
-                painter.line_segment(gap, Stroke::new(width + CROSSING_GAP, BG));
+                paint::schematic_segment(
+                    painter,
+                    gap,
+                    Stroke::new(width + CROSSING_GAP, BG),
+                    thick_buses,
+                );
             }
-            painter.line_segment(
+            paint::schematic_segment(
+                painter,
                 points,
                 Stroke::new(if selected { width + 1.3 } else { width }, color),
+                thick_buses,
             );
             if bus_widths && let Some(bits) = bits {
                 paint_bus_width(painter, points, bits, color);
@@ -1383,7 +1397,7 @@ impl Workbench {
                         .and_then(|scope| self.sample.signals.scoped_width(scope, point))
                         .is_some_and(|bits| bits > 1)
                 {
-                    width * BUS_WIRE_WEIGHT / 2.0
+                    bus_weight / 2.0
                 } else {
                     width / 2.0
                 };
@@ -1416,10 +1430,20 @@ impl Workbench {
             } else {
                 part.primary_pin.map_or(Signal::Z, at)
             };
+            let bus_port_width = if thick_buses && (node.kind.source() || node.kind.sink()) {
+                scope.zip(part.primary_pin)
+                    .and_then(|(scope, pin)| self.sample.signals.scoped_width(scope, pin))
+                    .filter(|&bits| bits > 1)
+                    .map(|_| bus_weight)
+            } else {
+                None
+            };
             let style = paint::NodeStyle {
                 selected,
                 ghost: false,
                 show_symbol_labels: self.panels.show_symbol_labels,
+                center_pin_leads: thick_buses,
+                bus_port_width,
             };
             if overview {
                 let body = view.project_rect(part.body.translate(offset));
