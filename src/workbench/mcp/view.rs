@@ -215,6 +215,12 @@ impl Workbench {
         if let Some(show) = a.get("show_symbol_labels").and_then(Value::as_bool) {
             panels.show_symbol_labels = show;
         }
+        if let Some(show) = a.get("thick_bus_wires").and_then(Value::as_bool) {
+            panels.thick_bus_wires = show;
+        }
+        if let Some(show) = a.get("show_bus_widths").and_then(Value::as_bool) {
+            panels.show_bus_widths = show;
+        }
         let selection = if let Some(select) = select.filter(|_| !select_all) {
             let nodes = indices(select, "components", circuit.nodes.len())?.unwrap_or_default();
             let wires = indices(select, "wires", circuit.wires.len())?.unwrap_or_default();
@@ -314,6 +320,8 @@ impl Workbench {
             "zoom": self.zoom,
             "fit": self.fit,
             "show_symbol_labels": self.panels.show_symbol_labels,
+            "thick_bus_wires": self.panels.thick_bus_wires,
+            "show_bus_widths": self.panels.show_bus_widths,
             "canvas_background": background_id(self.panels.background),
             "analog_display": analog_display,
             "selection": {"components": selection.nodes, "wires": selection.wires},

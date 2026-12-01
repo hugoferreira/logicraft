@@ -302,3 +302,75 @@ fn the_crossing_outline_of_a_wire_stops_short_of_its_ends() {
     // A stub shorter than the two insets has no outline.
     assert!(crossing_gap([pos2(0.0, 0.0), pos2(4.0, 0.0)], width).is_none());
 }
+
+#[test]
+fn bus_wire_weight_and_markers_are_independent() {
+    use crate::circuit::Wire;
+
+    let ctx = Context::default();
+    let mut editor = Workbench::new(&ctx, None, None);
+    let mut circuit = Circuit::default();
+    for (y, length, source_bits, sink_bits) in [
+        (0, 160, 3, 3),
+        (60, 160, 1, 1),
+        (120, 160, 4, 8),
+        (180, 20, 2, 2),
+    ] {
+        let mut source = Node::new(Kind::Input, Point(0, y), "Source");
+        source.bits = source_bits;
+        source.high_z = true;
+        let mut sink = Node::new(Kind::Output, Point(length, y), "Sink");
+        sink.bits = sink_bits;
+        circuit.wires.push(Wire(source.pos, sink.pos));
+        circuit.nodes.extend([source, sink]);
+    }
+    let wires = circuit.wires.clone();
+    editor.load(circuit, "Bus wire styles".into(), None);
+    editor.sample_simulation();
+    let view = View {
+        origin: pos2(200.0, 160.0),
+        zoom: 1.0,
+    };
+    let normal = [2.0; 4];
+    let thick = [2.0 * BUS_WIRE_WEIGHT, 2.0, 2.0, 2.0 * BUS_WIRE_WEIGHT];
+    for (use_weight, use_markers, expected_strokes) in [
+        (false, false, normal),
+        (true, false, thick),
+        (false, true, normal),
+        (true, true, thick),
+    ] {
+        editor.panels.thick_bus_wires = use_weight;
+        editor.panels.show_bus_widths = use_markers;
+        let mut output = ctx.run_ui(egui::RawInput::default(), |ui| {
+            editor.paint_circuit(ui.painter(), &view, None);
+        });
+        output.textures_delta.clear();
+        for (wire, expected) in wires.iter().zip(expected_strokes) {
+            let expected_points = [view.at(wire.0), view.at(wire.1)];
+            let actual = output.shapes.iter().find_map(|shape| match &shape.shape {
+                egui::Shape::LineSegment { points, stroke } if *points == expected_points => {
+                    Some(stroke.width)
+                }
+                _ => None,
+            });
+            assert_eq!(actual, Some(expected), "{wire:?}");
+        }
+        let labels: Vec<_> = output
+            .shapes
+            .iter()
+            .filter_map(|shape| match &shape.shape {
+                egui::Shape::Text(text) => Some(text.galley.text()),
+                _ => None,
+            })
+            .filter(|label| label.parse::<u8>().is_ok())
+            .collect();
+        assert_eq!(labels, if use_markers { &["3"][..] } else { &[] });
+        assert_eq!(
+            output.shapes.iter().any(|shape| {
+                matches!(&shape.shape, egui::Shape::LineSegment { points, .. }
+                if *points == [pos2(275.0, 166.0), pos2(285.0, 154.0)])
+            }),
+            use_markers
+        );
+    }
+}
