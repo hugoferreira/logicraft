@@ -335,7 +335,7 @@ impl<T: Capture> ScopeView<T> {
         self.plot_drag = None;
     }
 
-    fn move_window(&mut self, frame: &Arc<T>, by: isize) {
+    pub(crate) fn move_window(&mut self, frame: &Arc<T>, by: isize) {
         let length = frame.sample_count();
         let range = self.visible_range(length);
         let end = range
@@ -348,7 +348,7 @@ impl<T: Capture> ScopeView<T> {
         }
     }
 
-    fn zoom(&mut self, length: usize, inward: bool) {
+    pub(crate) fn zoom(&mut self, length: usize, inward: bool) {
         let before = self.visible_range(length);
         let width = if inward {
             before.len().div_ceil(2).max(MIN_VISIBLE_SAMPLES)
@@ -447,12 +447,17 @@ impl<T: Capture> ScopeView<T> {
     }
 
     fn measurement_range(&self, length: usize) -> Range<usize> {
+        self.cursor_range(length)
+            .unwrap_or_else(|| self.visible_range(length))
+    }
+
+    pub(crate) fn cursor_range(&self, length: usize) -> Option<Range<usize>> {
         if let [Some(a), Some(b)] = self.markers
             && a.max(b) < length
         {
-            a.min(b)..a.max(b) + 1
+            Some(a.min(b)..a.max(b) + 1)
         } else {
-            self.visible_range(length)
+            None
         }
     }
 
@@ -606,7 +611,9 @@ impl<T: Capture> ScopeView<T> {
                         (AxisMode::Time, "Simulation time"),
                         (AxisMode::Updates, "Updates"),
                     ] {
-                        ui.selectable_value(&mut self.digital_axis, mode, name);
+                        if ui.selectable_label(self.digital_axis() == mode, name).clicked() {
+                            self.set_digital_axis(mode);
+                        }
                     }
                 });
             }
@@ -751,7 +758,7 @@ impl<T: Capture> ScopeView<T> {
         }
     }
 
-    fn fit_capture(&mut self, length: usize) {
+    pub(crate) fn fit_capture(&mut self, length: usize) {
         self.visible_samples = self.sweep().is_some().then_some(length);
         self.end = None;
     }
@@ -760,8 +767,20 @@ impl<T: Capture> ScopeView<T> {
         !self.hidden.contains(&column)
     }
 
-    pub(crate) fn show_signal(&mut self, column: usize) {
-        self.hidden.remove(&column);
+    pub(crate) fn set_signal_visibility(&mut self, column: usize, visible: bool) {
+        if visible {
+            self.hidden.remove(&column);
+        } else {
+            self.hidden.insert(column);
+        }
+    }
+
+    pub(crate) fn digital_axis(&self) -> AxisMode {
+        self.digital_axis
+    }
+
+    pub(crate) fn set_digital_axis(&mut self, mode: AxisMode) {
+        self.digital_axis = mode;
     }
 
     fn signal_picker<'a>(&mut self, ui: &mut Ui, channels: impl Iterator<Item = (usize, &'a str)>) {
@@ -779,11 +798,7 @@ impl<T: Capture> ScopeView<T> {
                     let (column, label) = channels[row];
                     let mut visible = self.is_visible(column);
                     if ui.checkbox(&mut visible, label).changed() {
-                        if visible {
-                            self.show_signal(column);
-                        } else {
-                            self.hidden.insert(column);
-                        }
+                        self.set_signal_visibility(column, visible);
                     }
                 }
             },
@@ -810,9 +825,9 @@ impl<T: Capture> ScopeView<T> {
                 ui.input(|input| (input.modifiers.shift, input.pointer.press_origin()));
             let origin = origin.or(response.interact_pointer_pos());
             self.plot_drag = Some(if std::mem::take(&mut self.select_range) || shift {
-                self.freeze(frame);
                 let anchor = origin.map_or(range.start, &sample_at);
-                self.markers = [Some(anchor); 2];
+                self.place_marker(frame, 0, anchor);
+                self.place_marker(frame, 1, anchor);
                 PlotDrag::Measure { anchor }
             } else {
                 PlotDrag::Pan {
@@ -841,7 +856,8 @@ impl<T: Capture> ScopeView<T> {
                 }
                 Some(PlotDrag::Measure { anchor }) => {
                     if let Some(pos) = response.interact_pointer_pos() {
-                        self.markers = [Some(anchor), Some(sample_at(pos))];
+                        self.place_marker(frame, 0, anchor);
+                        self.place_marker(frame, 1, sample_at(pos));
                     }
                     if response.drag_stopped_by(Primary) {
                         self.tool = ScopeTool::Measure;
@@ -907,9 +923,8 @@ impl<T: Capture> ScopeView<T> {
             .interact_pointer_pos()
             .filter(|_| response.clicked())
         {
-            self.freeze(frame);
             let marker = usize::from(ui.input(|input| input.modifiers.shift));
-            self.markers[marker] = Some(sample_at(pos));
+            self.place_marker(frame, marker, sample_at(pos));
             ui.ctx().request_repaint();
         }
         response
@@ -917,6 +932,11 @@ impl<T: Capture> ScopeView<T> {
 
     pub(crate) fn markers(&self) -> [Option<usize>; 2] {
         self.markers
+    }
+
+    pub(crate) fn place_marker(&mut self, frame: &Arc<T>, marker: usize, sample: usize) {
+        self.freeze(frame);
+        self.markers[marker] = Some(sample);
     }
 
     pub(crate) fn clear_markers(&mut self) {
@@ -1419,8 +1439,8 @@ fn channel_gutter(width: f32) -> f32 {
     (width * 0.16).clamp(85.0, 112.0)
 }
 
-#[derive(Default, PartialEq)]
-enum AxisMode {
+#[derive(Clone, Copy, Default, PartialEq)]
+pub(crate) enum AxisMode {
     #[default]
     Auto,
     Time,

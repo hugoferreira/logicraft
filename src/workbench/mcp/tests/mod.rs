@@ -6,10 +6,14 @@ use rstest::{fixture, rstest};
 use serde_json::{Value, json};
 use solidcraft_mcp_server::check_arguments;
 
+mod clipboard;
 mod coverage;
+mod model_curves;
 mod equivalence;
+mod navigation;
 mod properties;
 mod scope_control;
+mod scope_view;
 
 struct Session {
     ctx: Context,

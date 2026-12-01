@@ -801,11 +801,8 @@ fn finder_selects_and_centers_a_matching_component(workbench: (Context, Workbenc
     assert_eq!(editor.pan, -expected.to_vec2() * editor.zoom);
 }
 
-#[test]
-fn conflict_navigation_cycles_visible_nets_and_highlights_tunnel_branches() {
+pub(super) fn conflicting_circuit() -> Circuit {
     use crate::circuit::Wire;
-    let ctx = Context::default();
-    let mut editor = Workbench::new(&ctx, None, None);
     let mut circuit = Circuit::default();
     let mut wide = Node::new(Kind::Input, Point(0, 160), "BUS");
     wide.bits = 4;
@@ -826,7 +823,14 @@ fn conflict_navigation_cycles_visible_nets_and_highlights_tunnel_branches() {
         Wire(Point(0, 160), Point(100, 160)),
         Wire(Point(80, -20), Point(80, 40)),
     ];
-    editor.load(circuit, "Conflicts".into(), None);
+    circuit
+}
+
+#[test]
+fn conflict_navigation_cycles_visible_nets_and_highlights_tunnel_branches() {
+    let ctx = Context::default();
+    let mut editor = Workbench::new(&ctx, None, None);
+    editor.load(conflicting_circuit(), "Conflicts".into(), None);
     assert_eq!(
         editor.sample.signals.visible_conflict_points(),
         [Point(0, 0), Point(0, 160)]

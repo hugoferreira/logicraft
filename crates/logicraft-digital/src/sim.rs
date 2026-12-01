@@ -2446,6 +2446,9 @@ impl SignalView {
         })
     }
 
+    /// Finds each conflicting root net's first point in row order.
+    /// For P scoped points and C conflicting root nets, expected time is
+    /// O(P + C log(C + 1)), with O(C) scratch and returned space.
     pub fn visible_conflict_points(&self) -> Vec<Point> {
         let position = |point: Point| (point.1, point.0);
         let mut locations = HashMap::new();

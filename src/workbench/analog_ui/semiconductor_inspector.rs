@@ -73,19 +73,56 @@ fn parameter_group(ui: &mut Ui, settings: &mut Settings, parameters: &[Parameter
     }
 }
 
-struct CachedCurve {
+pub(in crate::workbench) struct CachedCurve {
+    plot: Plot,
     settings: Settings,
     values: [f64; 3],
     temperature: Option<f64>,
-    curve: Curve,
+    pub(super) curve: Curve,
 }
 
-pub(super) fn characteristics(ui: &mut Ui, settings: Settings) {
-    model_inspector::curves(ui, |ui| {
+impl CachedCurve {
+    // Keeping S fixture samples takes O(S) retained space. The cost of
+    // evaluating them is that of Plot::evaluate for the selected fixture.
+    pub(super) fn new(
+        plot: Plot,
+        settings: Settings,
+        values: [f64; 3],
+        temperature: Option<f64>,
+    ) -> Self {
+        Self {
+            plot,
+            settings,
+            values,
+            temperature,
+            curve: plot.evaluate(preview_settings(settings, temperature), values),
+        }
+    }
+
+    pub(super) fn reference(&self) -> Option<Reference> {
+        self.plot
+            .reference(preview_settings(self.settings, self.temperature), self.values)
+    }
+}
+
+fn preview_settings(mut settings: Settings, temperature: Option<f64>) -> Settings {
+    if let Some(value) = temperature {
+        let _ = settings.set_value(Parameter::JunctionTemperature, value);
+    }
+    settings
+}
+
+pub(super) fn characteristics(
+    ui: &mut Ui,
+    settings: Settings,
+    requested: Option<(&Arc<CachedCurve>, bool)>,
+) -> bool {
+    model_inspector::curves(ui, requested.is_some(), |ui| {
         let plots = Plot::for_family(settings.family());
         let selection = ui.id().with("semiconductor plot");
-        let mut index = ui
-            .data(|data| data.get_temp::<usize>(selection))
+        let mut index = requested
+            .and_then(|(cache, _)| plots.iter().position(|&plot| plot == cache.plot))
+            .or_else(|| ui.data(|data| data.get_temp::<usize>(selection)))
             .filter(|&index| index < plots.len())
             .unwrap_or(0);
         crate::widgets::menu_field(ui, selection, plots[index].label(), |ui| {
@@ -96,12 +133,15 @@ pub(super) fn characteristics(ui: &mut Ui, settings: Settings) {
         ui.data_mut(|data| data.insert_temp(selection, index));
         let plot = plots[index];
         let cache_id = selection.with((settings.family() as u8, index));
-        let cached = ui.data(|data| data.get_temp::<Arc<CachedCurve>>(cache_id));
+        let requested = requested.filter(|(cache, _)| cache.plot == plot);
+        let cached = requested
+            .map(|(cache, _)| Arc::clone(cache))
+            .or_else(|| ui.data(|data| data.get_temp::<Arc<CachedCurve>>(cache_id)));
         let mut values = cached
             .as_ref()
             .map_or_else(|| plot.defaults(), |cached| cached.values);
         let mut temperature = cached.as_ref().and_then(|cached| cached.temperature);
-        model_inspector::plot_conditions(ui, |ui| {
+        model_inspector::plot_conditions(ui, requested.is_some(), |ui| {
             for (value, setting) in values.iter_mut().zip(plot.fields()) {
                 field(
                     ui,
@@ -130,38 +170,30 @@ pub(super) fn characteristics(ui: &mut Ui, settings: Settings) {
                 }
             }
         });
-        let mut preview_settings = settings;
-        if let Some(value) = temperature {
-            let _ = preview_settings.set_value(Parameter::JunctionTemperature, value);
+        let cached = cached.filter(|cache| {
+            cache.settings == settings && cache.values == values && cache.temperature == temperature
+        });
+        let update_cache = requested.is_some() || cached.is_none();
+        let cache = cached
+            .unwrap_or_else(|| Arc::new(CachedCurve::new(plot, settings, values, temperature)));
+        if update_cache {
+            ui.data_mut(|data| data.insert_temp(cache_id, Arc::clone(&cache)));
         }
-        let cached = cached
-            .filter(|cache| {
-                cache.settings == settings
-                    && cache.values == values
-                    && cache.temperature == temperature
-            })
-            .unwrap_or_else(|| {
-                let cache = Arc::new(CachedCurve {
-                    settings,
-                    values,
-                    temperature,
-                    curve: plot.evaluate(preview_settings, values),
-                });
-                ui.data_mut(|data| data.insert_temp(cache_id, Arc::clone(&cache)));
-                cache
-            });
-        let reference = plot.reference(preview_settings, values).filter(|_| {
+        let reference = cache.reference().filter(|_| {
             let reference_id = cache_id.with("datasheet reference");
-            let mut visible = ui
-                .data(|data| data.get_temp::<bool>(reference_id))
+            let mut visible = requested
+                .map(|(_, enabled)| enabled)
+                .or_else(|| ui.data(|data| data.get_temp::<bool>(reference_id)))
                 .unwrap_or(false);
-            if Property::inspector("Datasheet reference").toggle(ui, &mut visible) {
+            if Property::inspector("Datasheet reference").toggle(ui, &mut visible)
+                || requested.is_some()
+            {
                 ui.data_mut(|data| data.insert_temp(reference_id, visible));
             }
             visible
         });
-        chart(ui, plot, &cached.curve, reference);
-    });
+        chart(ui, plot, &cache.curve, reference);
+    })
 }
 
 const SERIES: [Color32; 3] = [BLUE, MINT, ORANGE];

@@ -1,7 +1,8 @@
 //! Tools that change what the window shows, and screenshots of it.
-use super::{Args, Env, Outcome, Reply, indices, node_index, point, selected_region, text};
+use super::{Args, Env, Outcome, Reply, index_or, indices, node_index, point, selected_region, text};
+use crate::circuit::Point;
 use crate::render::snapshot;
-use crate::workbench::{Analysis, Selected, Tool, Workbench, configure};
+use crate::workbench::{Analysis, ComponentFinder, Selected, Tool, Workbench, configure};
 use eframe::egui::{self, Context, Pos2, Rect, Vec2, pos2};
 use serde_json::{Value, json};
 use std::path::PathBuf;
@@ -10,6 +11,7 @@ const SCREENSHOT_POINTS: std::ops::RangeInclusive<f64> = 480.0..=4096.0;
 /// Frames drawn before the captured one.
 const WARMUP_FRAMES: u32 = 2;
 const SCREENSHOT_SCALE: std::ops::RangeInclusive<f64> = 0.5..=3.0;
+const MAX_FINDER_RESULTS: usize = 4096;
 
 impl Workbench {
     pub(super) fn tool_set_view(&mut self, a: &Args) -> Reply {
@@ -29,6 +31,11 @@ impl Workbench {
         if a.get("close_tab").and_then(Value::as_bool) == Some(true) && !self.close_active_view() {
             return Err("The main tab cannot be closed.".into());
         }
+        let focus = a
+            .get("focus_component")
+            .filter(|value| !value.is_null())
+            .map(|value| node_index(value, self.visible_circuit().nodes.len()))
+            .transpose()?;
         if let Some(analysis) = text(a, "analysis")? {
             let mode = match analysis {
                 "scope" => Some(Analysis::Timing),
@@ -108,6 +115,10 @@ impl Workbench {
         if a.get("fit").and_then(Value::as_bool) == Some(true) {
             self.fit = true;
         }
+        if let Some(index) = focus {
+            self.finder = None;
+            self.center_node(index);
+        }
         let selection = self.selection();
         Ok(json!({
             "tabs": self.tab_titles(),
@@ -129,6 +140,49 @@ impl Workbench {
                 "map": self.panels.map,
                 "controls": self.panels.controls,
             },
+        }))
+    }
+
+    pub(super) fn tool_find_component(&self, a: &Args) -> Reply {
+        let query = text(a, "query")?.unwrap_or_default();
+        let offset = index_or(a, "offset", 0)?;
+        let limit = index_or(a, "limit", 64)?.min(MAX_FINDER_RESULTS);
+        let mut matches = Vec::new();
+        let mut count = 0;
+        for (index, node) in ComponentFinder::matching(&self.visible_circuit().nodes, query) {
+            if count >= offset && matches.len() < limit {
+                matches.push(json!({
+                    "index": index,
+                    "label": node.display_label(),
+                    "name": node.name(),
+                    "kind": crate::format::kind_id(node.kind),
+                    "at": [node.pos.0, node.pos.1],
+                }));
+            }
+            count += 1;
+        }
+        Ok(json!({
+            "count": count,
+            "offset": offset,
+            "matches": matches,
+            "active_tab": self.active_tab(),
+            "subcircuit_path": self.module_view().map(|view| &view.path),
+        }))
+    }
+
+    pub(super) fn tool_next_conflict(&mut self) -> Reply {
+        if self.circuit.analog.is_some() || self.module_view().is_some() {
+            return Err("Next conflict applies to top-level digital circuit tabs.".into());
+        }
+        if !self.settle() {
+            return Err("Timed out waiting for the current simulation frame.".into());
+        }
+        let point = self.next_conflict();
+        let selection = self.selection();
+        Ok(json!({
+            "at": point.map(|Point(x, y)| [x, y]),
+            "issue": point.and_then(|point| self.sample.signals.issue_at(point)),
+            "selection": {"components": selection.nodes, "wires": selection.wires},
         }))
     }
 

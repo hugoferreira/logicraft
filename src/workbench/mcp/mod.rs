@@ -17,6 +17,7 @@ mod definitions;
 mod edit;
 mod model_library;
 mod scope_control;
+mod scope_view;
 mod simulate;
 mod view;
 
@@ -126,6 +127,7 @@ impl Workbench {
             "move_items" => self.tool_move_items(a),
             "remove_items" => self.tool_remove_items(a),
             "duplicate_items" => self.tool_duplicate_items(a),
+            "clipboard" => self.tool_clipboard(a),
             "add_wires" => self.tool_add_wires(a),
             "connect" => self.tool_connect(a),
             "replace_circuit" => self.tool_replace_circuit(a),
@@ -141,13 +143,17 @@ impl Workbench {
             "read_signals" => self.tool_read_signals(a),
             "read_display" => self.tool_read_display(a),
             "list_issues" => self.tool_list_issues(),
+            "model_curve" => self.tool_model_curve(env, a),
             "truth_table" => self.tool_truth_table(a),
             "scope_configure" => self.tool_scope_configure(a),
             "scope_control" => self.tool_scope_control(env, a),
+            "scope_view" => self.tool_scope_view(env, a),
             "scope_read" => self.tool_scope_read(env, a),
             "memory_read" => self.tool_memory_read(a),
             "memory_write" => self.tool_memory_write(a),
             "cpu_trace" => self.tool_cpu_trace(a),
+            "find_component" => self.tool_find_component(a),
+            "next_conflict" => self.tool_next_conflict(),
             "set_view" => self.tool_set_view(a),
             "screenshot" => return self.tool_screenshot(env, a),
             _ => Err(format!("unknown tool `{name}`")),

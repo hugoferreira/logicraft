@@ -19,19 +19,24 @@ pub enum Plot {
     BodyRecovery,
 }
 
+#[derive(Clone)]
 pub struct Field {
+    pub id: &'static str,
     pub label: &'static str,
     pub unit: &'static str,
     pub default: f64,
     pub range: RangeInclusive<f64>,
 }
 
-const fn field(label: &'static str, unit: &'static str, default: f64, min: f64, max: f64) -> Field {
-    Field {
-        label,
-        unit,
-        default,
-        range: min..=max,
+impl Field {
+    pub const fn new(
+        id: &'static str,
+        label: &'static str,
+        unit: &'static str,
+        default: f64,
+        range: RangeInclusive<f64>,
+    ) -> Self {
+        Self { id, label, unit, default, range }
     }
 }
 
@@ -46,6 +51,22 @@ pub struct Curve {
 }
 
 impl Plot {
+    pub fn id(self) -> &'static str {
+        match self {
+            Self::Forward => "forward",
+            Self::Reverse => "reverse",
+            Self::JunctionCapacitance => "junction_capacitance",
+            Self::ReverseRecovery => "reverse_recovery",
+            Self::Gain => "gain",
+            Self::Collector => "collector",
+            Self::TurnOff => "turn_off",
+            Self::Transfer => "transfer",
+            Self::Drain => "drain",
+            Self::GateCharge => "gate_charge",
+            Self::BodyRecovery => "body_recovery",
+        }
+    }
+
     pub fn for_family(family: Family) -> &'static [Self] {
         use Plot::*;
         match family {
@@ -96,77 +117,78 @@ impl Plot {
     }
 
     pub fn fields(self) -> &'static [Field] {
+        use Field as F;
         match self {
-            Self::Forward => const { &[field("Voltage span", "V", 0.9, 0.01, 10.0)] },
-            Self::Reverse => const { &[field("Voltage span", "V", 10.0, 0.01, 1e4)] },
+            Self::Forward => const { &[F::new("voltage_span_v", "Voltage span", "V", 0.9, 0.01..=10.0)] },
+            Self::Reverse => const { &[F::new("voltage_span_v", "Voltage span", "V", 10.0, 0.01..=1e4)] },
             Self::JunctionCapacitance => {
-                const { &[field("Reverse bias span", "V", 20.0, 0.01, 1e4)] }
+                const { &[F::new("reverse_bias_span_v", "Reverse bias span", "V", 20.0, 0.01..=1e4)] }
             }
             Self::ReverseRecovery => {
                 const {
                     &[
-                        field("Forward current", "A", 0.01, 1e-6, 1.0),
-                        field("Reverse drive current", "A", 0.06, 1e-6, 1.0),
-                        field("Series resistance", "Ω", 100.0, 1.0, 1e3),
+                        F::new("forward_current_a", "Forward current", "A", 0.01, 1e-6..=1.0),
+                        F::new("reverse_drive_current_a", "Reverse drive current", "A", 0.06, 1e-6..=1.0),
+                        F::new("series_resistance_ohms", "Series resistance", "Ω", 100.0, 1.0..=1e3),
                     ]
                 }
             }
             Self::Gain => {
                 const {
                     &[
-                        field("Collector–emitter bias", "V", 5.0, 0.1, 100.0),
-                        field("Current span", "A", 0.2, 1e-6, 10.0),
+                        F::new("collector_emitter_bias_v", "Collector–emitter bias", "V", 5.0, 0.1..=100.0),
+                        F::new("current_span_a", "Current span", "A", 0.2, 1e-6..=10.0),
                     ]
                 }
             }
             Self::Collector => {
                 const {
                     &[
-                        field("Collector voltage span", "V", 5.0, 0.01, 100.0),
-                        field("Highest base drive", "A", 200e-6, 1e-8, 0.1),
+                        F::new("collector_voltage_span_v", "Collector voltage span", "V", 5.0, 0.01..=100.0),
+                        F::new("base_drive_a", "Highest base drive", "A", 200e-6, 1e-8..=0.1),
                     ]
                 }
             }
             Self::TurnOff => {
                 const {
                     &[
-                        field("Collector supply", "V", 3.0, 0.1, 50.0),
-                        field("Collector load", "Ω", 290.0, 20.0, 1e5),
-                        field("Base drive current", "A", 1e-3, 1e-8, 0.05),
+                        F::new("collector_supply_v", "Collector supply", "V", 3.0, 0.1..=50.0),
+                        F::new("collector_load_ohms", "Collector load", "Ω", 290.0, 20.0..=1e5),
+                        F::new("base_drive_a", "Base drive current", "A", 1e-3, 1e-8..=0.05),
                     ]
                 }
             }
             Self::Transfer => {
                 const {
                     &[
-                        field("Drain–source bias", "V", 25.0, 0.01, 100.0),
-                        field("Gate voltage span", "V", 8.0, 0.1, 30.0),
+                        F::new("drain_source_bias_v", "Drain–source bias", "V", 25.0, 0.01..=100.0),
+                        F::new("gate_voltage_span_v", "Gate voltage span", "V", 8.0, 0.1..=30.0),
                     ]
                 }
             }
             Self::Drain => {
                 const {
                     &[
-                        field("Drain voltage span", "V", 8.0, 0.01, 100.0),
-                        field("Highest gate bias", "V", 10.0, 0.1, 30.0),
+                        F::new("drain_voltage_span_v", "Drain voltage span", "V", 8.0, 0.01..=100.0),
+                        F::new("gate_bias_v", "Highest gate bias", "V", 10.0, 0.1..=30.0),
                     ]
                 }
             }
             Self::GateCharge => {
                 const {
                     &[
-                        field("Drain supply", "V", 28.0, 0.1, 100.0),
-                        field("Drain test current", "A", 25.0, 1e-6, 500.0),
-                        field("Gate voltage span", "V", 10.0, 0.1, 30.0),
+                        F::new("drain_supply_v", "Drain supply", "V", 28.0, 0.1..=100.0),
+                        F::new("drain_test_current_a", "Drain test current", "A", 25.0, 1e-6..=500.0),
+                        F::new("gate_voltage_span_v", "Gate voltage span", "V", 10.0, 0.1..=30.0),
                     ]
                 }
             }
             Self::BodyRecovery => {
                 const {
                     &[
-                        field("Forward current", "A", 25.0, 1e-3, 100.0),
-                        field("Current fall rate", "A/µs", 100.0, 1.0, 1000.0),
-                        field("Reverse clamp", "V", 28.0, 0.1, 55.0),
+                        F::new("forward_current_a", "Forward current", "A", 25.0, 1e-3..=100.0),
+                        F::new("current_fall_rate_a_per_us", "Current fall rate", "A/µs", 100.0, 1.0..=1000.0),
+                        F::new("reverse_clamp_v", "Reverse clamp", "V", 28.0, 0.1..=55.0),
                     ]
                 }
             }
@@ -181,6 +203,9 @@ impl Plot {
         defaults
     }
 
+    /// Evaluates a fixed-size fixture in O(S + K) time for S sweep samples
+    /// and K integration steps. Each sample and step has bounded work.
+    /// Keeps O(R) points for R returned samples and O(1) fixture scratch.
     pub fn evaluate(self, settings: Settings, [first, second, third]: [f64; 3]) -> Curve {
         let model = Model::new(&settings);
         let polarity = if settings.negative() { -1.0 } else { 1.0 };

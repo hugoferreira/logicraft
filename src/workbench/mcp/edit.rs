@@ -310,12 +310,60 @@ impl Workbench {
     }
 
     fn region_arg(&self, a: &Args) -> Result<Region, String> {
-        let nodes = indices(a, "components", self.circuit.nodes.len())?.unwrap_or_default();
-        let wires = indices(a, "wires", self.circuit.wires.len())?.unwrap_or_default();
+        let circuit = self.visible_circuit();
+        let nodes = indices(a, "components", circuit.nodes.len())?.unwrap_or_default();
+        let wires = indices(a, "wires", circuit.wires.len())?.unwrap_or_default();
         if nodes.is_empty() && wires.is_empty() {
             return Err("name at least one item in `components` or `wires`".into());
         }
         Ok(selected_region(nodes, wires))
+    }
+
+    pub(super) fn tool_clipboard(&mut self, a: &Args) -> Reply {
+        let present = |key| a.get(key).is_some_and(|value| !value.is_null());
+        let has_items = present("components") || present("wires");
+        match text(a, "action")? {
+            Some(action @ ("copy" | "cut")) => {
+                if present("fragment") || present("at") {
+                    return Err("`fragment` and `at` apply to paste.".into());
+                }
+                let cut = action == "cut";
+                if cut {
+                    self.root_editable()?;
+                }
+                let region = if has_items {
+                    self.region_arg(a)?
+                } else {
+                    self.selection()
+                };
+                let fragment = self.copy_fragment(&region)?;
+                if cut {
+                    self.select_region(region);
+                    self.delete();
+                    self.settle();
+                }
+                Ok(json!({"fragment": fragment}))
+            }
+            Some("paste") => {
+                self.root_editable()?;
+                if has_items {
+                    return Err("`components` and `wires` apply to copy and cut.".into());
+                }
+                let fragment =
+                    text(a, "fragment")?.ok_or("Paste needs a `fragment` from copy or cut.")?;
+                let at = a
+                    .get("at")
+                    .filter(|at| !at.is_null())
+                    .map(point)
+                    .transpose()?
+                    .map(|Point(x, y)| eframe::egui::pos2(x as f32, y as f32));
+                self.paste_fragment(fragment, at)?;
+                self.settle();
+                let pasted = self.selection();
+                Ok(json!({"components": pasted.nodes, "wires": pasted.wires}))
+            }
+            _ => Err("`action` must be copy, cut or paste.".into()),
+        }
     }
 
     pub(super) fn tool_move_items(&mut self, a: &Args) -> Reply {
@@ -406,11 +454,9 @@ impl Workbench {
                 .map_or(Ok(crate::circuit::GRID), super::coordinate)?,
         );
         let fragment = region.fragment(&self.circuit);
-        self.change_tool(Tool::Select);
-        let mut copy = Region::default();
-        self.edit(|circuit| copy = Region::insert(circuit, fragment, delta));
-        self.select_region(copy.clone());
+        self.insert_region(fragment, delta);
         self.settle();
+        let copy = self.selection();
         Ok(json!({"components": copy.nodes, "wires": copy.wires}))
     }
 

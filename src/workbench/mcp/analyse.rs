@@ -1,4 +1,4 @@
-//! Tools for the truth table, the scope, memories, and the instruction trace.
+//! Tools for model curves, the truth table, the scope, memories, and the instruction trace.
 use super::{Args, Env, Reply, flag, index_or, integer, node_index, signal_value, text};
 use crate::analog::{TRACE_CHANNELS, TraceTarget};
 use crate::circuit::{Kind, Signal, mask};
@@ -6,7 +6,7 @@ use crate::rom::RomImage;
 use crate::runtime::{Command, MAX_HISTORY_LENGTH, SimulationFrame};
 use crate::scope::{self, Capture, ScopeView};
 use crate::sim::TruthTable;
-use crate::workbench::{Analysis, Workbench};
+use crate::workbench::{Analysis, Selected, Tool, Workbench, analog_ui::model_curves};
 use logicraft_trace::decode::{self, Spi};
 use logicraft_trace::measurements::{Sampling, measure};
 use serde_json::{Value, json};
@@ -18,26 +18,78 @@ const MAX_SCOPE_ROWS: usize = 4096;
 const MAX_MEMORY_WORDS: usize = 4096;
 const MAX_TEXT_BYTES: usize = 256 << 10;
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum ScopeRange {
+    Capture,
+    Visible,
+    Cursors,
+}
+
 // Advances acquisition in O(R) time and O(1) scratch for R samples in
 // the live and worker frames. The range indexes the frame held by the view.
 fn scope_record<T: Capture>(
     view: &mut ScopeView<T>,
     live: &Arc<T>,
     now: f64,
+    selection: ScopeRange,
 ) -> Result<Range<usize>, String> {
     view.update_capture(live, now);
     if view.waiting_for_trigger() {
         return Err("The scope is waiting for a trigger.".into());
     }
-    Ok(view.export_range(view.frame(live).sample_count()))
+    let length = view.frame(live).sample_count();
+    match selection {
+        ScopeRange::Capture => Ok(view.export_range(length)),
+        ScopeRange::Visible => Ok(view.visible_range(length)),
+        ScopeRange::Cursors => view.cursor_range(length)
+            .ok_or_else(|| "Place cursors A and B before reading their interval.".into()),
+    }
 }
 
-fn last_samples(a: &Args, record: &Range<usize>) -> Result<Range<usize>, String> {
-    let last = index_or(a, "last", 64)?.min(MAX_SCOPE_ROWS);
+fn last_samples(a: &Args, record: &Range<usize>, selection: ScopeRange) -> Result<Range<usize>, String> {
+    let default = if selection == ScopeRange::Capture { 64 } else { MAX_SCOPE_ROWS };
+    let last = index_or(a, "last", default)?.min(MAX_SCOPE_ROWS);
     Ok(record.end.saturating_sub(last).max(record.start)..record.end)
 }
 
 impl Workbench {
+    pub(super) fn tool_model_curve(&mut self, env: &Env<'_>, a: &Args) -> Reply {
+        let show = flag(a, "show");
+        if show && env.headless {
+            return Err("`show` requires a window-attached session.".into());
+        }
+        let circuit = self.visible_circuit();
+        let index = node_index(
+            a.get("component").ok_or("Missing `component`.")?,
+            circuit.nodes.len(),
+        )?;
+        let model = model_curves::model(&circuit.nodes[index])
+            .ok_or_else(|| format!("Component {index} has no configurable model curves."))?;
+        let plot = text(a, "plot")?;
+        let defaults = serde_json::Map::new();
+        let conditions = match a.get("conditions") {
+            None | Some(Value::Null) => &defaults,
+            Some(value) => value.as_object().ok_or("`conditions` must be an object.")?,
+        };
+        let reference = flag(a, "reference");
+        let (preview, mut reply) = model_curves::evaluate(model, plot, conditions, reference)?;
+        if show {
+            self.change_tool(Tool::Select);
+            self.select(Some(Selected::Node(index)));
+            self.finder = None;
+            self.signals_tab = false;
+            self.panels.inspector = true;
+            self.model_curve_request = Some(model_curves::DisplayRequest {
+                ctx: env.ctx.clone(),
+                preview,
+                reference,
+            });
+        }
+        reply["component"] = json!(index);
+        reply["shown"] = json!(show);
+        Ok(reply)
+    }
+
     pub(super) fn tool_truth_table(&mut self, a: &Args) -> Reply {
         if self.circuit.analog.is_some() {
             return Err("Truth tables apply to digital circuits.".into());
@@ -226,8 +278,14 @@ impl Workbench {
         }))
     }
 
-    fn digital_capture(&self, a: &Args, frame: &SimulationFrame, record: Range<usize>) -> Reply {
-        let range = last_samples(a, &record)?;
+    fn digital_capture(
+        &self,
+        a: &Args,
+        frame: &SimulationFrame,
+        record: Range<usize>,
+        selection: ScopeRange,
+    ) -> Reply {
+        let range = last_samples(a, &record, selection)?;
         let first_update = scope::first_update(frame);
         let mut reply = json!({
             "samples": record.len(),
@@ -253,7 +311,10 @@ impl Workbench {
             "measurements" => {
                 reply["measurements"] = frame
                     .channels()
-                    .filter(|(channel, _)| frame.trigger_unit(*channel).is_some())
+                    .filter(|&(channel, _)| {
+                        frame.trigger_unit(channel).is_some()
+                            && (selection == ScopeRange::Capture || self.timing_view.is_visible(channel))
+                    })
                     .map(|(channel, label)| {
                         let stats = measure(
                             range.clone(),
@@ -340,6 +401,15 @@ impl Workbench {
         self.sync_scope_trigger();
         self.settle();
         let format = text(a, "format")?.unwrap_or("rows");
+        let selection = match text(a, "range")? {
+            None | Some("capture") => ScopeRange::Capture,
+            Some("visible") => ScopeRange::Visible,
+            Some("cursors") => ScopeRange::Cursors,
+            _ => return Err("`range` must be capture, visible or cursors.".into()),
+        };
+        if selection != ScopeRange::Capture && matches!(format, "csv" | "vcd") {
+            return Err("CSV and VCD use the full scope capture. Select rows or measurements to read an interval.".into());
+        }
         let path = text(a, "path")?.map(PathBuf::from);
         if path.as_ref().is_some_and(|path| !path.is_absolute()) {
             return Err("path must be absolute".into());
@@ -347,9 +417,9 @@ impl Workbench {
         let analog = self.sample.analog.clone();
         let now = env.scope_time();
         let mut reply = if let Some(sample) = &analog {
-            let record = scope_record(&mut self.analog_timing_view, sample, now)?;
+            let record = scope_record(&mut self.analog_timing_view, sample, now, selection)?;
             let frame = self.analog_timing_view.frame(sample);
-            let range = last_samples(a, &record)?;
+            let range = last_samples(a, &record, selection)?;
             let slots: Vec<usize> = frame.channels().map(|(slot, _)| slot).collect();
             let mut reply = json!({
                 "samples": record.len(),
@@ -372,6 +442,9 @@ impl Workbench {
                 "measurements" => {
                     reply["measurements"] = frame
                         .channels()
+                        .filter(|&(slot, _)| {
+                            selection == ScopeRange::Capture || self.analog_timing_view.is_visible(slot)
+                        })
                         .map(|(slot, label)| {
                             let stats = measure(
                                 range.clone(),
@@ -407,9 +480,9 @@ impl Workbench {
             }
             reply
         } else {
-            let record = scope_record(&mut self.timing_view, &self.sample, now)?;
+            let record = scope_record(&mut self.timing_view, &self.sample, now, selection)?;
             let frame = self.timing_view.frame(&self.sample);
-            self.digital_capture(a, frame, record)?
+            self.digital_capture(a, frame, record, selection)?
         };
         if matches!(format, "csv" | "vcd") {
             let mut bytes = Vec::new();

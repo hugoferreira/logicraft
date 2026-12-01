@@ -208,11 +208,25 @@ struct ComponentFinder {
 }
 
 impl ComponentFinder {
-    fn matches(query: &str, node: &Node) -> bool {
-        let description = format!("{} {}", node.label, node.name()).to_lowercase();
-        query
-            .split_whitespace()
-            .all(|word| description.contains(word))
+    // For a Q-byte query with T terms and N nodes with L total description
+    // bytes, a full scan takes O(Q + N + (T + 1) * L + N * Q) time
+    // assuming linear substring searches. Scratch is O(Q + D) for the
+    // longest description D, excluding results retained by the caller.
+    fn matching<'a>(
+        nodes: &'a [Node],
+        query: &str,
+    ) -> impl Iterator<Item = (usize, &'a Node)> + use<'a> {
+        let query = query.to_lowercase();
+        let blank = query.trim().is_empty();
+        nodes.iter().enumerate().filter(move |(_, node)| {
+            if blank {
+                return true;
+            }
+            let description = format!("{} {}", node.label, node.name()).to_lowercase();
+            query
+                .split_whitespace()
+                .all(|word| description.contains(word))
+        })
     }
 }
 
@@ -309,6 +323,7 @@ pub struct Workbench {
     allow_close: bool,
     simulation_settings: simulation_settings::Panel,
     model_libraries: analog_ui::model_libraries::Panel,
+    model_curve_request: Option<analog_ui::model_curves::DisplayRequest>,
     shot: Option<Snapshot>,
     mcp_inbox: Option<crate::mcp::Inbox>,
 }
@@ -450,6 +465,7 @@ impl Workbench {
             allow_close: false,
             simulation_settings: simulation_settings::Panel::default(),
             model_libraries: analog_ui::model_libraries::Panel::default(),
+            model_curve_request: None,
             shot: screenshot.map(Snapshot::new),
             mcp_inbox: None,
         };
@@ -468,12 +484,21 @@ impl Workbench {
         preview: Option<Arc<SimulationFrame>>,
         action: impl FnOnce(&mut Circuit),
     ) {
+        self.edit_joining_wires(preview, action, None);
+    }
+
+    fn edit_joining_wires(
+        &mut self,
+        preview: Option<Arc<SimulationFrame>>,
+        action: impl FnOnce(&mut Circuit),
+        appended_at: Option<&mut usize>,
+    ) {
         self.release_keyboard();
         self.release_control();
         let previous = self.circuit.clone();
         action(&mut self.circuit);
         // A pin or a wire end that the edit put on a wire connects to it.
-        self.circuit.join_new_contacts(&previous);
+        self.circuit.join_new_contacts_tracking(&previous, appended_at);
         if let Some(edit) = CircuitEdit::between(previous, &self.circuit) {
             self.finish_edit(edit, preview);
         }
@@ -523,6 +548,7 @@ impl Workbench {
         self.sample = preview.unwrap_or_default();
         self.timing_view = TimingView::default();
         self.analog_timing_view = scope::ScopeView::default();
+        self.model_curve_request = None;
         self.command(Command::Replace {
             circuit: self.circuit.clone(),
             preserve,
@@ -549,6 +575,7 @@ impl Workbench {
         {
             self.property = None;
             self.gestures.cancel_resize();
+            self.model_curve_request = None;
         }
         self.selected = sel;
         self.region = Region::default();
@@ -730,11 +757,14 @@ impl Workbench {
         self.center_canvas(center);
     }
 
-    fn next_conflict(&mut self) {
+    // In addition to finding the conflict locations, scans up to W wires
+    // and N nodes with K pins in O(W + N + K) time. At most one node's
+    // pins are materialized at once.
+    fn next_conflict(&mut self) -> Option<Point> {
         let points = self.sample.signals.visible_conflict_points();
         let Some(first) = points.first().copied() else {
             self.notice = Some("No conflicting connection is visible in this circuit.".into());
-            return;
+            return None;
         };
         let point = self
             .conflict_cursor
@@ -766,6 +796,7 @@ impl Workbench {
         self.conflict_cursor = Some(point);
         self.center_canvas(pos2(point.0 as f32, point.1 as f32));
         self.notice = self.sample.signals.issue_at(point).map(str::to_owned);
+        Some(point)
     }
 
     fn highlighted_net(&self) -> Option<usize> {
