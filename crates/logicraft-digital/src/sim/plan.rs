@@ -195,6 +195,81 @@ impl GateOrder {
     pub(super) fn is_compiled(&self, node: usize) -> bool {
         self.compiled[node]
     }
+
+    /// Removes compiled gates from the dirty scheduler in O(N + M + E) time
+    /// and O(1) space for N active nodes, M nets, and E reader edges.
+    pub(super) fn detach_compiled(&self, nets: &mut [Net], active_nodes: &mut Vec<usize>) {
+        for net in nets {
+            net.readers.retain(|&node| !self.is_compiled(node));
+        }
+        active_nodes.retain(|&node| !self.is_compiled(node));
+    }
+}
+
+/// Net subscriptions built in compiled group order.
+#[derive(Default)]
+pub(super) struct BoundaryInputs {
+    readers: Vec<Vec<usize>>,
+}
+
+impl BoundaryInputs {
+    /// Adds each external input once per group in amortized O(G) time and
+    /// O(G) additional space for G gates. The first group also allocates
+    /// the M-net subscription table. Each gate has at most two inputs.
+    pub(super) fn register(
+        &mut self,
+        group: usize,
+        operations: &[Operation],
+        nets: &[Net],
+        internal_driver: impl Fn(usize) -> bool,
+    ) {
+        if self.readers.is_empty() {
+            self.readers.resize_with(nets.len(), Vec::new);
+        }
+        for &input in operations.iter().flat_map(Operation::inputs) {
+            if matches!(nets[input].drivers.as_slice(), [(driver, _)] if internal_driver(*driver)) {
+                continue;
+            }
+            let readers = &mut self.readers[input];
+            if readers.last() != Some(&group) {
+                readers.push(group);
+            }
+        }
+    }
+
+    /// Schedules every compiled group for its initial evaluation in O(G)
+    /// time and space for G groups.
+    pub(super) fn schedule(self, groups: usize) -> CompiledSchedule {
+        let mut pending = Pending::new(groups);
+        pending.reset(0..groups);
+        CompiledSchedule {
+            inputs: self,
+            pending,
+        }
+    }
+}
+
+#[derive(Default)]
+pub(super) struct CompiledSchedule {
+    inputs: BoundaryInputs,
+    pending: Pending,
+}
+
+impl CompiledSchedule {
+    /// Queues the U groups that read a net in amortized O(U) time with at
+    /// most O(U) added queue slots and O(1) scratch.
+    pub(super) fn net_changed(&mut self, net: usize) {
+        if let Some(groups) = self.inputs.readers.get(net) {
+            for &group in groups {
+                self.pending.insert(group);
+            }
+        }
+    }
+
+    /// Borrows the pending queue without allocating.
+    pub(super) fn drain(&mut self) -> std::vec::Drain<'_, usize> {
+        self.pending.drain()
+    }
 }
 
 /// Truth table for a small stateless region with scalar inputs and outputs.
@@ -342,8 +417,7 @@ impl Region {
 #[derive(Default)]
 pub(super) struct Plan {
     regions: Vec<Region>,
-    readers: Vec<Vec<usize>>,
-    pending: Pending,
+    schedule: CompiledSchedule,
 }
 
 impl Plan {
@@ -397,7 +471,7 @@ impl Plan {
         // Keep larger regions intact so their existing specializations survive.
         let mut single_gates = std::collections::HashMap::<_, usize>::new();
         let mut merged = Vec::<Vec<Operation>>::new();
-        let mut readers = vec![Vec::new(); nets.len()];
+        let mut boundaries = BoundaryInputs::default();
         for operations in regions {
             let region = merged.len();
             if let [operation] = operations.as_slice() {
@@ -409,40 +483,24 @@ impl Plan {
                     continue;
                 }
             }
-            for op in &operations {
-                for &input in op.inputs() {
-                    if !matches!(nets[input].drivers.as_slice(), [(driver, _)] if order.is_compiled(*driver))
-                        && readers[input].last() != Some(&region)
-                    {
-                        readers[input].push(region);
-                    }
-                }
-            }
+            boundaries.register(region, &operations, nets, |driver| {
+                order.is_compiled(driver)
+            });
             merged.push(operations);
         }
-        for net in nets.iter_mut() {
-            net.readers.retain(|&node| !order.is_compiled(node));
-        }
-        active_nodes.retain(|&node| !order.is_compiled(node));
-        let mut pending = Pending::new(merged.len());
-        pending.reset(0..merged.len());
+        order.detach_compiled(nets, active_nodes);
         Self {
-            pending,
+            schedule: boundaries.schedule(merged.len()),
             regions: merged.into_iter().map(Region::new).collect(),
-            readers,
         }
     }
 
     pub(super) fn net_changed(&mut self, net: usize) {
-        if let Some(readers) = self.readers.get(net) {
-            for &region in readers {
-                self.pending.insert(region);
-            }
-        }
+        self.schedule.net_changed(net);
     }
 
     pub(super) fn run(&mut self, sim: &mut Simulator) {
-        for region in self.pending.drain() {
+        for region in self.schedule.drain() {
             self.regions[region].run(sim);
         }
     }

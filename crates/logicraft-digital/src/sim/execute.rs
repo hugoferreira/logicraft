@@ -16,8 +16,8 @@
 
 use super::{
     NO_ROUTE, Simulator,
-    dirty::{Net, Pending},
-    plan::{GateOrder, InputTiming, Operation},
+    dirty::Net,
+    plan::{BoundaryInputs, CompiledSchedule, GateOrder, InputTiming, Operation},
 };
 use crate::circuit::{Kind, topology::ROOT_SCOPE};
 
@@ -36,8 +36,7 @@ fn reads_after_settle(kind: Kind) -> bool {
 pub(super) struct ExecutePlan {
     /// Compiled gates in topological order for each instance.
     executors: Vec<Vec<Operation>>,
-    readers: Vec<Vec<usize>>,
-    pending: Pending,
+    schedule: CompiledSchedule,
 }
 
 impl ExecutePlan {
@@ -70,7 +69,7 @@ impl ExecutePlan {
 
         let mut order = GateOrder::new(count);
         let mut executors = Vec::new();
-        let mut readers: Vec<Vec<usize>> = Vec::new();
+        let mut boundaries = BoundaryInputs::default();
         for (offset, &start) in sim.scope_starts.iter().enumerate() {
             let scope = offset + 1;
             if !leaf[scope] {
@@ -103,51 +102,32 @@ impl ExecutePlan {
             if operations.is_empty() {
                 continue;
             }
-            let executor = executors.len();
-            if readers.is_empty() {
-                readers.resize_with(nets.len(), Vec::new);
-            }
-            for operation in &operations {
-                for &input in operation.inputs() {
-                    let internal = matches!(nets[input].drivers.as_slice(),
-                        [(driver, _)] if order.is_compiled(*driver) && sim.nodes[*driver].scope == scope);
-                    if !internal && readers[input].last() != Some(&executor) {
-                        readers[input].push(executor);
-                    }
-                }
-            }
+            boundaries.register(executors.len(), &operations, nets, |driver| {
+                order.is_compiled(driver) && sim.nodes[driver].scope == scope
+            });
             executors.push(operations);
         }
 
         if executors.is_empty() {
             return Self::default();
         }
-        for net in nets.iter_mut() {
-            net.readers.retain(|&node| !order.is_compiled(node));
-        }
-        active_nodes.retain(|&node| !order.is_compiled(node));
-        let mut pending = Pending::new(executors.len());
-        pending.reset(0..executors.len());
+        order.detach_compiled(nets, active_nodes);
         Self {
+            schedule: boundaries.schedule(executors.len()),
             executors,
-            readers,
-            pending,
         }
     }
 
-    /// O(E) time for E executors reading the net; O(1) auxiliary space.
+    /// Queues the E executors that read the net in amortized O(E) time with
+    /// at most O(E) added queue slots and O(1) scratch.
     pub(super) fn net_changed(&mut self, net: usize) {
-        if let Some(readers) = self.readers.get(net) {
-            for &executor in readers {
-                self.pending.insert(executor);
-            }
-        }
+        self.schedule.net_changed(net);
     }
 
     /// Per update: O(G) time for G gates in the pending executors, each
     /// operation evaluating one gate in O(1); O(1) auxiliary space.
     pub(super) fn run(&mut self, sim: &mut Simulator) {
-        for index in self.pending.drain() {
+        for index in self.schedule.drain() {
             // Eligibility keeps all delta-timed readers off compiled outputs.
             // Publish directly in topological order after the scheduler settles.
             for operation in &self.executors[index] {
