@@ -457,6 +457,136 @@ fn attach(circuit: &mut Circuit, candidates: &[Point], targets: &mut Vec<Point>,
     }
 }
 
+/// Computes the extent of the selection, including contacts and component bodies.
+fn selection_bounds(circuit: &Circuit, origin: Point) -> lint::Bounds {
+    let mut extents = contacts(circuit)
+        .into_iter()
+        .map(|at| lint::Bounds { min: at, max: at })
+        .chain(circuit.nodes.iter().filter_map(lint::body));
+    let first = extents.next().unwrap_or(lint::Bounds {
+        min: origin,
+        max: origin,
+    });
+    extents.fold(first, |bounds, next| lint::Bounds {
+        min: Point(bounds.min.0.min(next.min.0), bounds.min.1.min(next.min.1)),
+        max: Point(bounds.max.0.max(next.max.0), bounds.max.1.max(next.max.1)),
+    })
+}
+
+/// Places inputs to the left and outputs to the right in O(P log P + C)
+/// expected time and O(P) auxiliary space, after indexing the pin exits.
+/// P is the number of boundary pins and C is their total fragment contacts.
+fn terminal_positions(
+    circuit: &Circuit,
+    boundary: &[Boundary],
+    bounds: lint::Bounds,
+) -> Result<Vec<Point>, String> {
+    let exits = lint::pin_exits(circuit);
+    let mut columns = [Vec::new(), Vec::new()];
+    for (index, port) in boundary.iter().enumerate() {
+        let output = port.port.direction == PortDirection::Output;
+        let facing = Point(if output { 1 } else { -1 }, 0);
+        let mut joined = port.inside.iter().flatten();
+        let level = joined
+            .clone()
+            .find(|at| exits.get(at) == Some(&facing))
+            .or_else(|| joined.next())
+            .map_or((bounds.min.1 + bounds.max.1) / 2, |at| at.1);
+        columns[usize::from(output)].push((level, index));
+    }
+    let mut positions = vec![Point(0, 0); boundary.len()];
+    let [inputs, outputs] = columns;
+    for (output, mut column) in [(false, inputs), (true, outputs)] {
+        let channel = TERMINAL_CHANNEL + GRID * column.len() as i32;
+        let x = if output {
+            snap(bounds.max.0) + channel
+        } else {
+            snap(bounds.min.0) - channel
+        };
+        column.sort_unstable();
+        let mut next = i32::MIN;
+        for (level, index) in column {
+            let y = snap(level).max(next);
+            let at = Point(x, y);
+            if !on_circuit_grid(at) {
+                return Err(
+                    "There is no room for the inferred pins in the schematic coordinate range."
+                        .into(),
+                );
+            }
+            positions[index] = at;
+            next = y + TERMINAL_PITCH;
+        }
+    }
+    Ok(positions)
+}
+
+fn symbol_width<'a>(ports: impl Iterator<Item = &'a ExtractionPort>, names: &[String]) -> u16 {
+    let mut longest = [0; 2];
+    for (port, name) in ports.zip(names) {
+        let side = usize::from(port.direction == PortDirection::Output);
+        longest[side] = longest[side].max(name.trim().chars().count());
+    }
+    let width =
+        ((longest[0] + longest[1]) * PIN_NAME_ADVANCE + 2 * GRID as usize).div_ceil(GRID as usize);
+    width.clamp(
+        usize::from(Symbol::DEFAULT_WIDTH),
+        usize::from(BLOCK_WIDTH_LIMIT),
+    ) as u16
+}
+
+fn place_instance(
+    circuit: &Circuit,
+    module: &Arc<Module>,
+    bounds: lint::Bounds,
+) -> Result<Node, String> {
+    let occupied = contacts(circuit);
+    let bodies: Vec<_> = circuit.nodes.iter().filter_map(lint::body).collect();
+    let mut block = component(module.clone(), Point(0, 0));
+    // Centre the block on the selection, then take the nearest position
+    // where it covers no body and no wire and its pins touch nothing.
+    let size = lint::body(&block).map_or(Point(0, 0), |body| body.max - body.min);
+    let centre = Point(
+        snap((bounds.min.0 + bounds.max.0 - size.0) / 2),
+        snap((bounds.min.1 + bounds.max.1 - size.1) / 2),
+    );
+    let mut offsets: Vec<_> = (-BLOCK_SEARCH..=BLOCK_SEARCH)
+        .flat_map(|dx| (-BLOCK_SEARCH..=BLOCK_SEARCH).map(move |dy| Point(dx * GRID, dy * GRID)))
+        .collect();
+    offsets.sort_by_key(|offset| (offset.0.abs() + offset.1.abs(), offset.1, offset.0));
+    let position = offsets
+        .into_iter()
+        .map(|offset| centre + offset)
+        .find(|&position| {
+            block.pos = position;
+            let Some(body) = lint::body(&block) else {
+                return false;
+            };
+            // A pin and the point in front of it, where its stub ends.
+            let centre = (body.min.0 + body.max.0) / 2;
+            let free = |at: Point| {
+                on_circuit_grid(at)
+                    && !occupied.contains(&at)
+                    && !circuit.wires.iter().any(|wire| wire.contains(at))
+            };
+            on_circuit_grid(position)
+                && block.positioned_pins().all(|(_, at)| {
+                    let front = Point(if at.0 < centre { -GRID } else { GRID }, 0);
+                    free(at) && free(at + front)
+                })
+                && !bodies
+                    .iter()
+                    .any(|other| other.intersects(body.grow(GRID / 2)))
+                && !circuit
+                    .wires
+                    .iter()
+                    .any(|wire| body.grow(GRID / 2).blocks(wire.0, wire.1))
+        })
+        .ok_or("There is no room near the selection for the block.")?;
+    block.pos = position;
+    Ok(block)
+}
+
 impl Extraction {
     pub(in crate::workbench) fn prepare(
         circuit: &Circuit,
@@ -582,6 +712,56 @@ impl Extraction {
         Ok(())
     }
 
+    fn place_terminals(
+        &mut self,
+        bounds: lint::Bounds,
+        names: &[String],
+    ) -> Result<Vec<String>, String> {
+        let positions = terminal_positions(&self.inner, &self.boundary, bounds)?;
+        let mut tunnels: BTreeSet<_> = self
+            .inner
+            .nodes
+            .iter()
+            .chain(&self.outer.nodes)
+            .filter(|node| node.kind == Kind::Tunnel)
+            .map(|node| node.label.clone())
+            .collect();
+
+        let mut labels = Vec::with_capacity(positions.len());
+        // Place all terminals first so routing one net cannot use the site
+        // of a terminal that is still to be added.
+        for (i, ((boundary, name), &at)) in
+            self.boundary.iter().zip(names).zip(&positions).enumerate()
+        {
+            let direction = boundary.port.direction;
+            let mut terminal = Node::new(
+                if direction == PortDirection::Output {
+                    Kind::Output
+                } else {
+                    Kind::Input
+                },
+                at,
+                name.trim(),
+            );
+            terminal.module_setting = Some(Arc::new(ModuleSetting::Port(i as u64 + 1)));
+            terminal.bits = boundary.port.bits;
+            if direction == PortDirection::Bidirectional {
+                terminal.bidirectional = Some(true);
+                terminal.three_state = true;
+                terminal.high_z = true;
+            }
+            labels.push(unique_name(&mut tunnels, name.trim()));
+            self.inner.nodes.push(terminal);
+        }
+        for ((boundary, at), label) in self.boundary.iter().zip(positions).zip(&labels) {
+            let mut targets = vec![at];
+            for points in &boundary.inside {
+                attach(&mut self.inner, points, &mut targets, label);
+            }
+        }
+        Ok(labels)
+    }
+
     pub(in crate::workbench) fn finish(
         mut self,
         name: &str,
@@ -605,184 +785,14 @@ impl Extraction {
             .map(|module| module.path.to_string_lossy().into_owned())
             .collect();
         let name = unique_name(&mut used_names, name.trim());
-        // The extent of the selection, with tunnel labels and bodies.
-        let mut extent = contacts(&self.inner)
-            .into_iter()
-            .map(|at| (at, at))
-            .chain(
-                self.inner
-                    .nodes
-                    .iter()
-                    .filter_map(lint::body)
-                    .map(|body| (body.min, body.max)),
-            )
-            .peekable();
-        let (mut low, mut high) = *extent.peek().unwrap_or(&(self.origin, self.origin));
-        for (min, max) in extent {
-            low = Point(low.0.min(min.0), low.1.min(min.1));
-            high = Point(high.0.max(max.0), high.1.max(max.1));
-        }
-        let mut tunnels: BTreeSet<_> = self
-            .inner
-            .nodes
-            .iter()
-            .chain(&self.outer.nodes)
-            .filter(|node| node.kind == Kind::Tunnel)
-            .map(|node| node.label.clone())
-            .collect();
-        // Inputs stand in a column left of the selection and outputs right of
-        // it. Each terminal is level with a pin it joins that faces its
-        // column, so the wire between them is straight, and moves down only
-        // to keep the pitch. The channel beside the column leaves tracks for
-        // the other routes.
-        let exits = lint::pin_exits(&self.inner);
-        let level: Vec<i32> = self
-            .boundary
-            .iter()
-            .map(|port| {
-                let facing = Point(
-                    if port.port.direction == PortDirection::Output {
-                        1
-                    } else {
-                        -1
-                    },
-                    0,
-                );
-                let mut joined = port.inside.iter().flatten();
-                joined
-                    .clone()
-                    .find(|at| exits.get(at) == Some(&facing))
-                    .or_else(|| joined.next())
-                    .map_or((low.1 + high.1) / 2, |at| at.1)
-            })
-            .collect();
-        let mut rows = vec![0; self.boundary.len()];
-        for output in [false, true] {
-            let mut column: Vec<_> = (0..rows.len())
-                .filter(|&index| {
-                    (self.boundary[index].port.direction == PortDirection::Output) == output
-                })
-                .collect();
-            column.sort_by_key(|&index| (level[index], index));
-            let mut next = i32::MIN;
-            for index in column {
-                rows[index] = snap(level[index]).max(next);
-                next = rows[index] + TERMINAL_PITCH;
-            }
-        }
-        // Every terminal is in place before any is wired, so a route cannot
-        // run over the pin of a terminal that is added after it.
-        let mut terminals = Vec::new();
-        for (i, (port, label)) in self.boundary.iter().zip(names).enumerate() {
-            let output = port.port.direction == PortDirection::Output;
-            let channel = TERMINAL_CHANNEL
-                + GRID
-                    * self
-                        .boundary
-                        .iter()
-                        .filter(|other| (other.port.direction == PortDirection::Output) == output)
-                        .count() as i32;
-            let at = Point(
-                if output {
-                    snap(high.0) + channel
-                } else {
-                    snap(low.0) - channel
-                },
-                rows[i],
-            );
-            if !on_circuit_grid(at) {
-                return Err(
-                    "There is no room for the inferred pins in the schematic coordinate range."
-                        .into(),
-                );
-            }
-            let mut terminal = Node::new(
-                if output { Kind::Output } else { Kind::Input },
-                at,
-                label.trim(),
-            );
-            terminal.module_setting = Some(Arc::new(ModuleSetting::Port(i as u64 + 1)));
-            terminal.bits = port.port.bits;
-            if port.port.direction == PortDirection::Bidirectional {
-                terminal.bidirectional = Some(true);
-                terminal.three_state = true;
-                terminal.high_z = true;
-            }
-            let tunnel = unique_name(&mut tunnels, label.trim());
-            self.inner.nodes.push(terminal);
-            terminals.push((at, tunnel));
-        }
-        for (port, (at, tunnel)) in self.boundary.iter().zip(&terminals) {
-            let mut targets = vec![*at];
-            for points in &port.inside {
-                attach(&mut self.inner, points, &mut targets, tunnel);
-            }
-        }
-        let labels: Vec<_> = terminals.into_iter().map(|(_, tunnel)| tunnel).collect();
+        let bounds = selection_bounds(&self.inner, self.origin);
+        let labels = self.place_terminals(bounds, names)?;
         self.inner.symbol.explicit_ports = true;
-        // Wide enough for the longest pin name on each side.
-        let longest = |output: bool| {
-            self.boundary
-                .iter()
-                .zip(names)
-                .filter(|(port, _)| (port.port.direction == PortDirection::Output) == output)
-                .map(|(_, name)| name.trim().chars().count())
-                .max()
-                .unwrap_or(0)
-        };
-        let width = ((longest(false) + longest(true)) * PIN_NAME_ADVANCE + 2 * GRID as usize)
-            .div_ceil(GRID as usize);
-        self.inner.symbol.width = (width as u16).clamp(Symbol::DEFAULT_WIDTH, BLOCK_WIDTH_LIMIT);
+        self.inner.symbol.width = symbol_width(self.ports(), names);
         let mut module = Module::from_circuit(PathBuf::from(&name), self.inner)?;
         module.embedded = true;
         let module = Arc::new(module);
-        let occupied = contacts(&self.outer);
-        let bodies: Vec<_> = self.outer.nodes.iter().filter_map(lint::body).collect();
-        let mut block = component(module.clone(), Point(0, 0));
-        // Centre the block on the selection, then take the nearest position
-        // where it covers no body and no wire and its pins touch nothing.
-        let size = lint::body(&block).map_or(Point(0, 0), |body| body.max - body.min);
-        let centre = Point(
-            snap((low.0 + high.0 - size.0) / 2),
-            snap((low.1 + high.1 - size.1) / 2),
-        );
-        let mut offsets: Vec<_> = (-BLOCK_SEARCH..=BLOCK_SEARCH)
-            .flat_map(|dx| {
-                (-BLOCK_SEARCH..=BLOCK_SEARCH).map(move |dy| Point(dx * GRID, dy * GRID))
-            })
-            .collect();
-        offsets.sort_by_key(|offset| (offset.0.abs() + offset.1.abs(), offset.1, offset.0));
-        let position = offsets
-            .into_iter()
-            .map(|offset| centre + offset)
-            .find(|&position| {
-                block.pos = position;
-                let Some(body) = lint::body(&block) else {
-                    return false;
-                };
-                // A pin and the point in front of it, where its stub ends.
-                let centre = (body.min.0 + body.max.0) / 2;
-                let free = |at: Point| {
-                    on_circuit_grid(at)
-                        && !occupied.contains(&at)
-                        && !self.outer.wires.iter().any(|wire| wire.contains(at))
-                };
-                on_circuit_grid(position)
-                    && block.positioned_pins().all(|(_, at)| {
-                        let front = Point(if at.0 < centre { -GRID } else { GRID }, 0);
-                        free(at) && free(at + front)
-                    })
-                    && !bodies
-                        .iter()
-                        .any(|other| other.intersects(body.grow(GRID / 2)))
-                    && !self
-                        .outer
-                        .wires
-                        .iter()
-                        .any(|wire| body.grow(GRID / 2).blocks(wire.0, wire.1))
-            })
-            .ok_or("There is no room near the selection for the block.")?;
-        block.pos = position;
+        let block = place_instance(&self.outer, &module, bounds)?;
         // The block is in place before its pins are wired, so a route to one
         // pin cannot run over another.
         let pins: Vec<_> = block.positioned_pins().map(|(_, at)| at).collect();
@@ -801,4 +811,19 @@ impl Extraction {
         }
         Ok((self.outer, index))
     }
+}
+
+#[cfg(test)]
+#[test]
+fn very_long_pin_names_clamp_to_the_widest_block_before_narrowing() {
+    let port = ExtractionPort {
+        name: String::new(),
+        bits: 1,
+        direction: PortDirection::Input,
+    };
+    let label = "A".repeat(usize::from(u16::MAX) * GRID as usize / PIN_NAME_ADVANCE);
+    assert_eq!(
+        symbol_width(std::iter::once(&port), &[label]),
+        BLOCK_WIDTH_LIMIT
+    );
 }
