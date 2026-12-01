@@ -829,6 +829,40 @@ mod tests {
     }
 
     #[test]
+    fn lm101a_large_signal_swing_compares_with_ti_figure_23() {
+        let conditions = FrequencyConditions {
+            positive_rail_v: 15.0,
+            negative_rail_v: -15.0,
+            temperature_c: 25.0,
+            load_ohms: 2000.0,
+            closed_loop_gain: 1.0,
+            output_bias_v: 0.0,
+        };
+        // Read from TI SNOSBS0D Figure 23, single-pole C1 = 30 pF at ±15 V
+        // and 25 °C. The plotted swing is peak voltage (±V).
+        let anchors = [
+            (1_000.0, 14.4, 1.55),
+            (10_000.0, 6.6, 1.55),
+            (20_000.0, 3.7, 0.50),
+            (100_000.0, 0.8, 0.20),
+        ];
+        let frequencies = anchors.map(|(frequency, _, _)| frequency);
+        let samples = maximum_undistorted_swing(&lm101a(), conditions, &frequencies);
+        for (sample, (frequency, reference_peak, tolerance)) in samples.into_iter().zip(anchors) {
+            assert_eq!(sample.status, SwingStatus::Bounded);
+            let model_peak = sample.output_peak_to_peak_v.unwrap() / 2.0;
+            let error = (model_peak - reference_peak).abs();
+            assert!(
+                error <= tolerance,
+                "{frequency} Hz: {model_peak:.2} V peak, TI Figure 23 about {reference_peak:.1} V"
+            );
+            println!(
+                "LM101A {frequency:>6.0} Hz: {model_peak:.2} V peak, TI {reference_peak:.1} V, error {error:.2} V"
+            );
+        }
+    }
+
+    #[test]
     fn lm101a_large_signal_response_follows_the_30pf_slew_rate() {
         let settings = lm101a();
         let conditions = FrequencyConditions {

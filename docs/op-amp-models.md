@@ -26,12 +26,29 @@ single-pole compensation values: gain 160,000 V/V, 0.8 V swing headroom
 on each rail, 25 mA source and sink limits, an input common-mode range of
 +15 V to −13 V, and 1 MHz unity-gain bandwidth with a 0.5 V/µs slew rate.
 At ±15 V and 25 °C its output swing matches the TI Figure 11 typical
-points with a maximum error of 0.8 V over 1 mA to 13 mA; past that the
-reference folds back toward the 25 mA short-circuit limit while the
-model's rectangular envelope holds 14.2 V, so the modeled operating
-range ends at 13 mA. Its large-signal response is 26 Vpp at low frequency,
-limited by the −13 V common-mode floor, with a full-power bandwidth of
-8.0 kHz at 20 Vpp. [TI LM101A, SNOSBS0D](https://www.ti.com/lit/ds/symlink/lm101a-n.pdf) ·
+points in both polarities with a maximum error of 0.8 V over 1 mA to
+13 mA. The reference voltage droops as current approaches the 25 mA
+short-circuit limit. The model holds 14.2 V up to its current limit,
+with a 3.1 V error at 24 mA. Use 1 mA to 13 mA for the documented swing
+fit. [TI LM101A, SNOSBS0D](https://www.ti.com/lit/ds/symlink/lm101a-n.pdf) ·
+[Fit tests](../crates/logicraft-analog/src/analog/op_amp.rs)
+
+The large-signal comparison uses the 30 pF single-pole curve in TI
+Figure 23 at ±15 V and 25 °C. The curve gives peak voltage. The model
+uses unity closed-loop gain, zero output bias and a 2 kΩ load. Figure 23
+does not specify those fixture settings.
+
+| Frequency | TI Figure 23, approximate V peak | Model V peak |
+| --- | ---: | ---: |
+| 1 kHz | 14.4 | 13.00 |
+| 10 kHz | 6.6 | 7.96 |
+| 20 kHz | 3.7 | 3.98 |
+| 100 kHz | 0.8 | 0.80 |
+
+The maximum sampled error is 1.4 V peak. In the model fixture, the
+−13 V input common-mode floor caps the low-frequency swing at 26 Vpp,
+and the slew rate gives approximately 8.0 kHz full-power bandwidth
+at 20 Vpp. [TI Figure 23](https://www.ti.com/lit/ds/symlink/lm101a-n.pdf#page=9) ·
 [Fit tests](../crates/logicraft-analog/src/analog/op_amp.rs)
 
 ## Electrical behavior
