@@ -64,6 +64,51 @@ python3 benches/compare.py --baseline v0.1.0-alpha.4 --candidate v0.1.0-alpha.5 
   --isolated-targets --rounds 3 --json
 ```
 
+### UART loopback recheck
+
+A paired replay on Linux x86_64 with rustc 1.100.1 confirms the
+slowdown. It compares Alpha 4 (`7ab098c`) against the Alpha 5 release
+(`e71d1224`, not the `658eea2` development snapshot above), both release
+builds, three alternating pairs of runs on separate target directories
+with nine samples per fixture (`python3 benches/compare.py --baseline
+7ab098c --candidate e71d1224 --suite digital --rounds 3
+--isolated-targets`). The decoded output is identical on both
+revisions: the loopback delivers all 204 bytes to the terminal screen.
+
+| UART loopback | Alpha 4 | Alpha 5 | Time change |
+| --- | ---: | ---: | ---: |
+| Changed signals | 76.2 ns/update [74.5, 76.9] | 80.1 ns/update [79.1, 81.8] | +5.1% |
+| Full scan | 94.0 ns/update [93.4, 94.7] | 115.4 ns/update [110.8, 178.8] | +22.8% |
+| Combinational plan | 81.3 ns/update [79.1, 121.7] | 84.1 ns/update [81.8, 84.3] | +3.4% |
+
+The figures are medians of the three round medians; the bracket is the
+lowest and highest round median. One Full scan candidate round ran at
+178.8 ns/update, a cold start after the build; the other two were 110.8
+and 115.4, still above every Alpha 4 round. The Combinational plan
+change is within noise: its ranges overlap and one candidate round
+(81.8) matches the Alpha 4 median.
+
+The slowdown is not UART-specific. Full scan is also slower on the
+clocked counter (445 → 562 ns/update, +26%) and the shared ROM bus
+(381 → 474 ns/update, +24%), which never touch the UART or any
+peripheral, while Changed signals is faster on every other digital
+fixture (−11% to −36%). The responsible path is the shared Full scan
+settle/delta path: Alpha 5 represents nets as bit-plane `Lanes`, and
+each delta converts every driven output with `Lanes::of`, records it
+in the `driven` scratch array, and resolves the wiring routes, where
+Alpha 4 drove the `Signal` enum straight onto the nets. This is a
+code change, not a build-profile effect: the same ThinLTO release
+profile made the other two kernels faster on the same fixtures.
+Simulator setup is also more expensive — the wiring, `driven`, and
+output-start tables are built for every kernel — but setup is timed
+separately and is not in the figures above.
+
+Trade-off: the bit-plane representation is what the Changed signals
+and Combinational plan speedups are built on — cheaper dirty
+scheduling, net publication, and the feed-forward executor — and Full
+scan pays its conversion and route-resolution cost on every delta
+without using those structures.
+
 ## Digital kernel changes since the bit-plane merge
 
 This comparison uses the same installed Digital fixtures (build `5e3e6e4`)
