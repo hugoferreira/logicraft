@@ -221,7 +221,24 @@ fn subcircuit_tools_share_extraction_definition_edits_and_undo() {
         "subcircuit",
         json!({"action":"extract","components":[2,3],"preview":true}),
     );
-    assert_eq!(preview["ports"].as_array().unwrap().len(), 4);
+    let ports = preview["ports"].as_array().unwrap();
+    assert_eq!(ports.len(), 4);
+    for (direction, count) in [("input", 2), ("output", 2)] {
+        assert_eq!(
+            ports
+                .iter()
+                .filter(|port| port["direction"] == direction)
+                .count(),
+            count
+        );
+    }
+    let undo_len = session.editor.history.undo_len();
+    let error = session.error(
+        "subcircuit",
+        json!({"action": "extract", "components": [2, 3], "port_names": ["A", " A ", "C", "D"]}),
+    );
+    assert!(error.contains("need distinct labels"), "{error}");
+    assert_eq!(session.editor.history.undo_len(), undo_len);
     assert_eq!(session.editor.mcp_document(), original);
     let block = session.call(
         "subcircuit",
