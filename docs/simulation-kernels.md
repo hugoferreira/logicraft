@@ -1,6 +1,6 @@
 # Simulation kernels
 
-Logicraft uses three digital kernels to propagate signals between runtime events.
+Logicraft ships three digital kernels to propagate signals between runtime events.
 
 | Label in Simulation settings | Benchmark name | Use |
 | --- | --- | --- |
@@ -152,10 +152,29 @@ its gates in order. Each table stores at most 64 rows.
 The proposed whole-subcircuit design defines observability at the box boundary.
 [Subcircuit execution design](execute-mode.md)
 
+## Whole-subcircuit execution (prototype)
+
+A headless prototype kernel compiles the gates of one subcircuit instance
+into a single executor. Only leaf scopes get an executor, and only gates whose
+outputs are read by another compiled gate in the same instance, by a terminal,
+or by the instance's own ports compile; a gate feeding a stateful component,
+a clock pin, a gate in another scope, or any other delta-timed reader stays
+on the dirty scheduler. Executors do not chain across scope boundaries, so a
+parent and a child instance each run their own executor in scope order.
+
+When a boundary net changes, the dirty scheduler queues the executor. After
+delta propagation finishes, the executor runs once in topological order,
+reading boundary inputs from the settled nets and publishing every gate's
+output, so the settled values are visible to the trace, the UI and readers
+that sample after the circuit settles. Internal nets keep no stored value
+between runs. The kernel is not listed in the UI or the MCP kernel names.
+[Executor](../crates/logicraft-digital/src/sim/execute.rs)
+
 ## Verification
 
-From the repository root, run `cargo bench --locked --bench execution` to compare all
-three kernels. The harness checks expected outputs before timing, measures
+From the repository root, run `cargo bench --locked --bench execution` to compare the three shipped
+kernels. Pass `-- --subcircuit-execute` to compare all four kernels on a
+subcircuit with a stateful feedback loop and a long gate chain inside. The harness checks expected outputs before timing, measures
 startup separately, and includes a deadline-driven UART replay. Simulator tests
 also compare settled nets and state across kernels and exercise a derived clock
 pulse alongside a planned branch.

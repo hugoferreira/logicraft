@@ -683,6 +683,7 @@ fn kernel_id(kernel: Kernel) -> &'static str {
         Kernel::Dirty => "changedSignals",
         Kernel::Planned => "combinationalPlan",
         Kernel::FullScan => "fullScan",
+        Kernel::Execute => "execute",
     }
 }
 

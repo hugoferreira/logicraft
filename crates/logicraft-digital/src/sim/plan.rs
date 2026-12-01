@@ -5,24 +5,24 @@ use super::{
 use crate::circuit::connections::NetGroups;
 use crate::circuit::{Kind, OSCILLATION_GRACE, mask};
 
-struct Operation {
-    node: usize,
-    slot: usize,
-    inputs: [usize; 2],
-    output: usize,
-    kind: Kind,
-    width: u8,
-    fold: GateFold,
-    inverted: bool,
-    mask: u64,
+pub(super) struct Operation {
+    pub(super) node: usize,
+    pub(super) slot: usize,
+    pub(super) inputs: [usize; 2],
+    pub(super) output: usize,
+    pub(super) kind: Kind,
+    pub(super) width: u8,
+    pub(super) fold: GateFold,
+    pub(super) inverted: bool,
+    pub(super) mask: u64,
 }
 
 impl Operation {
-    fn inputs(&self) -> &[usize] {
+    pub(super) fn inputs(&self) -> &[usize] {
         &self.inputs[..if self.kind == Kind::Not { 1 } else { 2 }]
     }
 
-    fn evaluate(&self, nets: &[Lanes]) -> Signal {
+    pub(super) fn evaluate(&self, nets: &[Lanes]) -> Signal {
         let left = nets[self.inputs[0]].known();
         let result = if self.kind == Kind::Not {
             let Some(value) = left else {
@@ -45,7 +45,7 @@ impl Operation {
         self.publish(sim, value);
     }
 
-    fn publish(&self, sim: &mut Simulator, value: Signal) {
+    pub(super) fn publish(&self, sim: &mut Simulator, value: Signal) {
         let lanes = Lanes::of(value, self.mask);
         sim.view.nets[self.output] = lanes;
         sim.driven[self.slot] = lanes;

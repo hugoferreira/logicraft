@@ -1736,6 +1736,112 @@ mod tests {
         let expected = replay(Kernel::FullScan);
         assert_eq!(replay(Kernel::Dirty), expected);
         assert_eq!(replay(Kernel::Planned), expected);
+        assert_eq!(replay(Kernel::Execute), expected);
+    }
+
+    #[test]
+    fn keyboard_to_stateful_subcircuit_to_terminal_has_identical_timed_transitions() {
+        use crate::subcircuit;
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("stateful-box.dig");
+        // A T flip-flop (Q feeds back through a NOT to D) gates the serial
+        // line: the AND is the only gate the executor may compile, the NOT
+        // feeds flip-flop state and the flip-flop itself stay dirty.
+        let mut clock = Node::new(Kind::Clock, Point(0, 0), "CLK");
+        clock.frequency = 1000;
+        let mut dff = Node::new(Kind::Dff, Point(140, 40), "");
+        dff.initial = 1;
+        let mut inner = Circuit {
+            nodes: vec![
+                Node::new(Kind::Input, Point(0, 120), "RX"),
+                clock,
+                dff,
+                Node::new(Kind::Not, Point(140, 120), ""),
+                Node::new(Kind::And, Point(280, 100), ""),
+                Node::new(Kind::Output, Point(420, 120), "TX"),
+            ],
+            ..Circuit::default()
+        };
+        inner.wire_path(&[Point(0, 0), Point(0, 60), Point(140, 60)]);
+        inner.wire_path(&[
+            Point(200, 40),
+            Point(260, 40),
+            Point(260, 100),
+            Point(280, 100),
+        ]);
+        inner.wire_path(&[
+            Point(200, 40),
+            Point(220, 40),
+            Point(220, 160),
+            Point(140, 160),
+            Point(140, 120),
+        ]);
+        inner.wire_path(&[
+            Point(180, 120),
+            Point(180, 180),
+            Point(120, 180),
+            Point(120, 40),
+            Point(140, 40),
+        ]);
+        inner.wire_path(&[
+            Point(0, 120),
+            Point(0, 200),
+            Point(280, 200),
+            Point(280, 140),
+        ]);
+        inner.wire_path(&[Point(340, 120), Point(420, 120)]);
+        inner.save(&path).unwrap();
+        let module = crate::import::module(&path).unwrap();
+        let box_node = subcircuit::component(module, Point(170, 0));
+        let mut circuit = Example::TerminalKeyboard.circuit();
+        let keyboard = circuit.nodes[0].transform(circuit.nodes[0].pins()[0].offset);
+        let terminal = circuit.nodes[1].pos;
+        let pins = box_node.pins();
+        circuit.wires.clear();
+        circuit.wire_path(&[keyboard, box_node.transform(pins[0].offset)]);
+        circuit.wire_path(&[box_node.transform(pins[2].offset), terminal]);
+        circuit.nodes.push(box_node);
+
+        let replay = |kernel| {
+            let mut runtime = Runtime::manual(circuit.clone());
+            runtime.send(Command::SetKernel(kernel));
+            runtime.send(Command::ShowTrace(true));
+            runtime.send(Command::TraceNet {
+                instance: vec![2],
+                point: Point(420, 120),
+                label: "stateful box TX".into(),
+            });
+            runtime.send(Command::PeripheralBytes(0, b"A".to_vec()));
+            runtime.advance(0.0);
+            runtime.advance(0.01);
+            let frame = current(&runtime);
+            let rows: Vec<_> = frame
+                .trace_times
+                .iter()
+                .copied()
+                .zip(frame.trace.iter().map(|row| *row.last().unwrap()))
+                .collect();
+            assert!(
+                rows.windows(2)
+                    .filter(|pair| pair[0].1 != pair[1].1)
+                    .count()
+                    >= 5
+            );
+            let bytes: Vec<_> = frame
+                .signals
+                .terminal(0, 1)
+                .unwrap()
+                .screen
+                .cells
+                .iter()
+                .map(|cell| cell.byte)
+                .collect();
+            (rows, bytes)
+        };
+        let expected = replay(Kernel::FullScan);
+        assert_eq!(replay(Kernel::Dirty), expected);
+        assert_eq!(replay(Kernel::Planned), expected);
+        assert_eq!(replay(Kernel::Execute), expected);
     }
 
     #[test]

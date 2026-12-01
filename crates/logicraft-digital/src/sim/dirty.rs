@@ -1,6 +1,6 @@
 use super::{
     GateFold, Kernel, Lanes, NetBias, NetDrivers, OSCILLATION_LIMIT, Piece, Signal, Simulator,
-    plan::Plan,
+    execute::ExecutePlan, plan::Plan,
 };
 use crate::circuit::{Kind, OSCILLATION_GRACE, mask, ram};
 
@@ -251,6 +251,7 @@ struct Fanout {
     changed_kept: Vec<u64>,
     pending: Pending,
     plan: Option<Plan>,
+    execute: Option<ExecutePlan>,
 }
 
 impl Fanout {
@@ -329,6 +330,9 @@ impl Fanout {
         let old = std::mem::replace(&mut sim.view.nets[net], value);
         if let Some(plan) = &mut self.plan {
             plan.net_changed(net);
+        }
+        if let Some(execute) = &mut self.execute {
+            execute.net_changed(net);
         }
         let fan = self.fans[net];
         if !matches!(fan.readers, Readers::None) {
@@ -656,6 +660,8 @@ impl DirtyScheduler {
         }
         let plan =
             (kernel == Kernel::Planned).then(|| Plan::build(sim, &mut nets, &mut active_nodes));
+        let execute = (kernel == Kernel::Execute)
+            .then(|| ExecutePlan::build(sim, &mut nets, &mut active_nodes));
         // The plan needs every reader to keep delta timing. Scheduling needs
         // only the readers that a change of the net can affect.
         for (index, net) in nets.iter_mut().enumerate() {
@@ -868,6 +874,7 @@ impl DirtyScheduler {
                 changed_kept: vec![0; kept.len().div_ceil(64)],
                 kept,
                 plan,
+                execute,
             },
             drivers: Drivers {
                 parts,
@@ -886,7 +893,9 @@ impl DirtyScheduler {
     }
 
     pub(super) fn kernel(&self) -> Kernel {
-        if self.fanout.plan.is_some() {
+        if self.fanout.execute.is_some() {
+            Kernel::Execute
+        } else if self.fanout.plan.is_some() {
             Kernel::Planned
         } else {
             Kernel::Dirty
@@ -1097,6 +1106,9 @@ impl DirtyScheduler {
                 }
                 if let Some(plan) = &mut self.fanout.plan {
                     plan.run(sim);
+                }
+                if let Some(execute) = &mut self.fanout.execute {
+                    execute.run(sim);
                 }
                 return;
             }
