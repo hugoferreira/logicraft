@@ -1,10 +1,10 @@
 //! Document lifecycle, save confirmation, and the File menu.
-use crate::format::CircuitDocument as _;
 use super::{
     AnalogTraceTarget, ChipEditor, Circuit, Command, Context, Example, History, Icon, MINT, MUTED,
     PathBuf, RichText, Selected, Tabs, Tool, Ui, Workbench, analog_ui, bar_button, divider, egui,
     icon, simulation_settings, toolbar_button, vec2,
 };
+use crate::format::CircuitDocument as _;
 use std::io::{self, BufWriter, Write};
 use std::path::Path;
 
@@ -67,6 +67,7 @@ impl Workbench {
         self.history = History::default();
         self.fit = true;
         self.rebuild(false, None);
+        self.observe_active_scope();
         let unsupported = self.circuit.unsupported();
         self.notice = (unsupported > 0).then(|| {
             format!("{unsupported} unsupported part(s) or settings. Results may be incomplete.")
@@ -135,6 +136,11 @@ impl Workbench {
     }
 
     pub(super) fn action(&mut self, action: Action, ctx: &Context) {
+        if self.editing_definition {
+            self.notice =
+                Some("Apply or cancel the definition edit before opening another document.".into());
+            return;
+        }
         if self.dirty() {
             self.pending = Some(action);
         } else {
@@ -246,6 +252,11 @@ impl Workbench {
     }
 
     pub(super) fn save(&mut self, as_new: bool) -> bool {
+        if self.editing_definition {
+            self.notice =
+                Some("Use Apply definition to save changes to the parent circuit.".into());
+            return false;
+        }
         let (format, extension) = ("Logicraft circuit", crate::format::EXTENSION);
         let path = if as_new || self.path.is_none() {
             pick_save_path(&self.title, format, extension)

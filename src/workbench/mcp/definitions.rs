@@ -187,7 +187,7 @@ pub fn definitions() -> Vec<Value> {
             "Place components as one undoable edit. Each is a native component object: `kind`, `at` [x, y], and any \
              properties, for example {\"kind\": \"and\", \"at\": [200, 0], \"inputs\": 3}, \
              {\"kind\": \"subcircuit\", \"at\": [0, 0], \"builtin\": \"7400\"}, or \
-             {\"kind\": \"subcircuit\", \"at\": [0, 0], \"file\": absolute path}. A part without `label` gets the \
+             {\"kind\": \"subcircuit\", \"at\": [0, 0], \"file\": absolute path}. Use `definition` with a name from `subcircuit` for an embedded definition. A part without `label` gets the \
              label the library gives it, such as I1 for the first input. Returns each new index with its pin positions.",
             object(
                 json!({"components": list("Component objects", json!({"type": "object"}))}),
@@ -325,6 +325,27 @@ pub fn definitions() -> Vec<Value> {
                             "required": ["component", "number"],
                         }),
                     ),
+                }),
+                &[],
+            ),
+            Effect::Edits,
+        ),
+        tool(
+            "subcircuit",
+            "Create, inspect, or edit subcircuit definitions",
+            "List embedded definitions and parameters, or extract components and wires into a block. `preview` shows the inferred ports before extraction. Edit opens a definition draft for the ordinary workbench tools. Apply saves it to the shared definition in one edit. Cancel drops the draft. Make unique embeds a separate definition for one instance. Set library remembers a folder of native circuits and library searches it for files to place.",
+            object(
+                json!({
+                    "action": choice("Default: list", &["list", "extract", "edit", "apply", "cancel", "make_unique", "library", "set_library"]),
+                    "components": indices("For extract, component indices. Omitting both lists uses the selection."),
+                    "wires": indices("For extract, wire indices"),
+                    "preview": boolean("Preview extraction without changing the document"),
+                    "name": string("Name of the extracted definition"),
+                    "port_names": list("Optional replacement names in the order returned by preview", json!({"type": "string"})),
+                    "component": integer("Subcircuit instance for edit or make_unique"),
+                    "definition": string("An embedded definition name for edit, in place of a component index"),
+                    "folder": string("Absolute local folder for set_library"),
+                    "query": string("File name search for library"),
                 }),
                 &[],
             ),

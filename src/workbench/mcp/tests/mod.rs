@@ -106,6 +106,70 @@ fn session() -> Session {
     Session::new()
 }
 
+#[test]
+fn subcircuit_tools_share_extraction_definition_edits_and_undo() {
+    let mut session = Session::new();
+    session.half_adder();
+    let original = session.editor.mcp_document();
+    let preview = session.call(
+        "subcircuit",
+        json!({"action":"extract","components":[2,3],"preview":true}),
+    );
+    assert_eq!(preview["ports"].as_array().unwrap().len(), 4);
+    assert_eq!(session.editor.mcp_document(), original);
+    let block = session.call(
+        "subcircuit",
+        json!({"action":"extract","components":[2,3],"name":"Half adder"}),
+    );
+    let instance = block["index"].as_u64().unwrap();
+    let placed = session.call(
+        "add_components",
+        json!({"components":[{"kind":"subcircuit","definition":"Half adder","at":[480,400]}]}),
+    );
+    assert!(placed["added"].as_array().is_some());
+    let before_edit = session.editor.mcp_document();
+    session.call("subcircuit", json!({"action":"edit","component":instance}));
+    session.draw();
+    let draft: Value = serde_json::from_str(&session.editor.mcp_document()).unwrap();
+    let port = draft["components"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .position(|node| node["kind"] == "output" && node["portId"].is_number())
+        .unwrap();
+    session.call(
+        "update_component",
+        json!({"component":port,"set":{"label":"SUM renamed"}}),
+    );
+    session.call("subcircuit", json!({"action":"apply"}));
+    assert!(session.editor.mcp_document().contains("SUM renamed"));
+    session.call("undo", json!({}));
+    assert_eq!(session.editor.mcp_document(), before_edit);
+    let placements: Vec<_> = session
+        .editor
+        .circuit
+        .nodes
+        .iter()
+        .enumerate()
+        .filter_map(|(index, node)| node.module.is_some().then_some(index))
+        .collect();
+    session.call("remove_items", json!({"components":placements}));
+    let saved = session.editor.mcp_document();
+    assert!(saved.contains("\"version\": 4"));
+    session.call("replace_circuit", json!({"document":saved}));
+    let library = session.call("subcircuit", json!({}));
+    assert_eq!(library["definitions"][0]["definition"], "Half adder");
+    session.call(
+        "subcircuit",
+        json!({"action":"edit","definition":"Half adder"}),
+    );
+    session.call("subcircuit", json!({"action":"cancel"}));
+    session.call(
+        "add_components",
+        json!({"components":[{"kind":"subcircuit","definition":"Half adder","at":[480,400]}]}),
+    );
+}
+
 #[rstest]
 fn every_listed_tool_runs_and_the_instructions_name_listed_tools(mut session: Session) {
     let tools = definitions();

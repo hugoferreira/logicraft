@@ -1,5 +1,6 @@
 //! Reads a native document into a circuit.
 use super::*;
+use crate::subcircuit::ModuleSetting;
 use std::fmt;
 
 #[derive(Clone, Copy)]
@@ -737,6 +738,40 @@ impl Scope<'_> {
         }
         flag!("unsupportedOptions", node.unsupported_options);
         node.test_data = members.text("testData")?.map(Arc::from);
+        let port = members.unsigned("portId")?;
+        let parameter = members.unsigned("parameterId")?;
+        let overrides = members.object("parameters")?;
+        node.module_setting = match (port, parameter, overrides) {
+            (None, None, None) => None,
+            (Some(id), None, None)
+                if id != 0 && matches!(kind, Kind::Input | Kind::Output | Kind::Clock) =>
+            {
+                Some(Arc::new(ModuleSetting::Port(id)))
+            }
+            (None, Some(id), None) if id != 0 && kind == Kind::Constant => {
+                Some(Arc::new(ModuleSetting::Parameter(id)))
+            }
+            (None, None, Some(map)) if kind == Kind::Subcircuit => {
+                let mut values = std::collections::BTreeMap::new();
+                let mut encoded = Members { map, owner };
+                for key in encoded.map.keys().cloned().collect::<Vec<_>>() {
+                    let id = key
+                        .parse::<u64>()
+                        .ok()
+                        .filter(|&id| id != 0)
+                        .ok_or_else(|| format!("Invalid parameter ID on {owner}: {key}."))?;
+                    let value = encoded.unsigned(&key)?.unwrap();
+                    if values.insert(id, value).is_some() {
+                        return Err(format!("Duplicate parameter ID on {owner}: {key}."));
+                    }
+                }
+                if let Some(module) = &node.module {
+                    module.validate_overrides(&values)?;
+                }
+                Some(Arc::new(ModuleSetting::Overrides(values)))
+            }
+            _ => return members.fail("subcircuit setting", "valid for this type of component"),
+        };
         members.finish()?;
         Ok(node)
     }
@@ -790,6 +825,9 @@ impl Scope<'_> {
             if let Some(generic) = symbol.boolean("generic")? {
                 target.generic = generic;
             }
+            if let Some(explicit_ports) = symbol.boolean("explicitPorts")? {
+                target.explicit_ports = explicit_ports;
+            }
             if let Some(layout) = symbol.text("layout")? {
                 target.layout = SymbolLayout::from_id(&layout);
             }
@@ -815,6 +853,20 @@ impl Scope<'_> {
                 }
             }
             symbol.finish()?;
+        }
+        match members.take("subcircuits") {
+            Some(Value::Array(names)) if circuit.analog.is_none() => {
+                let mut seen = std::collections::HashSet::new();
+                for name in names {
+                    let Some(name) = name.as_str().filter(|name| seen.insert(name.to_string()))
+                    else {
+                        return members.fail("subcircuits", "a list of distinct definition names");
+                    };
+                    circuit.subcircuits.push(self.definition(name, references)?);
+                }
+            }
+            None => {}
+            Some(_) => return members.fail("subcircuits", "a list of digital definition names"),
         }
         match members.take("components") {
             Some(Value::Array(components)) => {

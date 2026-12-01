@@ -463,6 +463,29 @@ impl Workbench {
             return;
         }
         ui.separator();
+        if ui.button("Subcircuit library…").clicked() {
+            self.open_subcircuit_library();
+        }
+        let definitions = self.embedded_modules();
+        if !definitions.is_empty() {
+            ui.menu_button("Document subcircuits", |ui| {
+                for definition in definitions {
+                    ui.horizontal(|ui| {
+                        if ui.button(definition.path.to_string_lossy()).clicked() {
+                            self.change_tool(Tool::Place(Kind::Subcircuit));
+                            self.placing_module = Some(definition.clone());
+                            ui.close();
+                        }
+                        if ui.button("Edit").clicked() {
+                            if let Err(error) = self.open_definition_editor(ui.ctx(), definition) {
+                                self.notice = Some(error);
+                            }
+                            ui.close();
+                        }
+                    });
+                }
+            });
+        }
         if bar_button(
             ui,
             Icon::Plus,
@@ -492,7 +515,11 @@ impl Workbench {
         let Some(path) = dialog.pick_file() else {
             return;
         };
-        match crate::import::module(&path) {
+        self.place_subcircuit_file(&path);
+    }
+
+    pub(super) fn place_subcircuit_file(&mut self, path: &std::path::Path) {
+        match crate::import::module(path) {
             Ok(module) => {
                 if let Some(parent) = self.path.as_ref().and_then(|path| path.canonicalize().ok())
                     && module.depends_on(&parent)
@@ -598,11 +625,11 @@ mod tests {
             .copied()
             .collect();
         assert_eq!(analog.len(), AnalogPart::ALL.len() + 3);
-        let expected = AnalogPart::ALL
-            .iter()
-            .copied()
-            .map(Kind::Analog)
-            .chain([Kind::Tunnel, Kind::Note, Kind::Rectangle]);
+        let expected = AnalogPart::ALL.iter().copied().map(Kind::Analog).chain([
+            Kind::Tunnel,
+            Kind::Note,
+            Kind::Rectangle,
+        ]);
         for kind in expected {
             assert_eq!(
                 analog.iter().filter(|&&entry| entry == kind).count(),

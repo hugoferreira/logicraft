@@ -29,6 +29,10 @@ impl eframe::App for Workbench {
 
 impl Workbench {
     pub(super) fn draw(&mut self, ui: &mut Ui) {
+        if self.definition_edit.is_some() {
+            self.draw_definition_editor(ui);
+            return;
+        }
         let ctx = ui.ctx().clone();
         if self.held_control.is_some() && !ctx.input(|input| input.focused) {
             self.release_control();
@@ -147,6 +151,8 @@ impl Workbench {
             }
             self.live_input_dialog(&ctx);
             self.chip_layout_dialog(&ctx);
+            self.extraction_dialog(&ctx);
+            self.subcircuit_library_dialog(&ctx);
             self.finder_dialog(&ctx);
             self.import_report_dialog(&ctx);
             self.memory_dialog(&ctx);

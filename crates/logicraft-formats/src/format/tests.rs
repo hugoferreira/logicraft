@@ -97,6 +97,7 @@ fn explicit_defaults() -> Vec<String> {
         destination: paths::Destination::Memory,
         explicit: true,
         definitions: Vec::new(),
+        subcircuit_settings: false,
     };
     all_kinds()
         .filter(|&kind| kind != Kind::Subcircuit)
@@ -317,6 +318,7 @@ fn symbol_and_simulation_settings_round_trip() {
     let mut circuit = Circuit {
         symbol: Symbol {
             generic: true,
+            explicit_ports: true,
             layout: SymbolLayout::Custom,
             width: 7,
             pin_count: 16,

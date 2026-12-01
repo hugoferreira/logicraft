@@ -69,6 +69,8 @@ use canvas::region::{self, Region, Transform};
 mod screenshot;
 use screenshot::Snapshot;
 mod simulation_settings;
+mod subcircuit_library;
+mod subcircuits;
 mod tabs;
 use tabs::Tabs;
 
@@ -111,6 +113,7 @@ struct PropertyDraft {
     rom_text: Option<String>,
     rom_error: Option<&'static str>,
     inferred_inout: bool,
+    module_values: std::collections::BTreeMap<u64, String>,
 }
 
 struct ChipPort {
@@ -258,6 +261,11 @@ pub struct Workbench {
     component_library: library::Panel,
     property: Option<PropertyDraft>,
     placing_module: Option<Arc<Module>>,
+    extraction: Option<subcircuits::ExtractionDialog>,
+    definition_edit: Option<subcircuits::DefinitionEdit>,
+    subcircuit_library: subcircuit_library::Library,
+    editing_definition: bool,
+    last_definition_id: u64,
     placement_rotation: u8,
     wire_start: Option<Point>,
     wire_flip: bool,
@@ -367,9 +375,7 @@ impl Workbench {
         #[cfg(not(test))]
         let runtime = {
             let repaint = ctx.clone();
-            Runtime::spawn(circuit.clone(), audio, move || {
-                repaint.request_repaint()
-            })
+            Runtime::spawn(circuit.clone(), audio, move || repaint.request_repaint())
         };
         #[cfg(test)]
         let runtime = {
@@ -396,6 +402,11 @@ impl Workbench {
             component_library: library::Panel::default(),
             property: None,
             placing_module: None,
+            extraction: None,
+            definition_edit: None,
+            subcircuit_library: subcircuit_library::Library::default(),
+            editing_definition: false,
+            last_definition_id: 0,
             placement_rotation: 0,
             wire_start: None,
             wire_flip: false,
