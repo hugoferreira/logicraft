@@ -208,7 +208,7 @@ fn beside(a: Point, b: Point, base: Point, offset: i32) -> Point {
 /// Saturation current of a diode with the default emission coefficient and
 /// the given forward drop at 1 A.
 fn leakage(forward_drop: f64) -> f64 {
-    1.0 / ((forward_drop / (2.0 * THERMAL_VOLTAGE)).exp() - 1.0)
+    1.0 / (forward_drop / (2.0 * THERMAL_VOLTAGE)).exp_m1()
 }
 
 /// The second terminal and the gate of an SCR or triac, in CircuitJS1

@@ -75,6 +75,9 @@ fn the_guide_lists_exactly_the_served_tools() {
         .iter()
         .map(|tool| tool["name"].as_str().unwrap())
         .collect();
+    // The guide comes from the checkout, so its line endings are `\n` on
+    // Unix and `\r\n` on Windows; normalize once so the searches below
+    // work on both.
     let guide = GUIDE.replace("\r\n", "\n");
     let section = |heading: &str| {
         let start = guide
