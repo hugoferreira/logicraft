@@ -159,6 +159,25 @@ fn file_workflows_share_the_catalog_and_refuse_stale_or_invalid_writes() {
 }
 
 #[test]
+fn export_rejects_relative_paths_without_replacing_the_destination() {
+    let installed = tempfile::tempdir().unwrap();
+    let exchange = tempfile::tempdir_in(".").unwrap();
+    let path = Path::new(exchange.path().file_name().unwrap()).join("device.json");
+    std::fs::write(&path, "existing contents").unwrap();
+    let mut session = session_with_catalog(installed.path());
+    session.call(TOOL, json!({"action":"create", "library":"Device models"}));
+
+    assert_eq!(
+        session.error(
+            TOOL,
+            json!({"action":"export", "library":"Device models", "path":path}),
+        ),
+        "path must be absolute"
+    );
+    assert_eq!(std::fs::read_to_string(path).unwrap(), "existing contents");
+}
+
+#[test]
 fn showing_a_library_requires_a_window_and_displays_the_selected_library() {
     let directory = tempfile::tempdir().unwrap();
     let mut session = session_with_catalog(directory.path());

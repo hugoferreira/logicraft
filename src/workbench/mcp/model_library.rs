@@ -144,8 +144,12 @@ impl Workbench {
                     .named(required_text(args, "library")?)
                     .map_err(|error| error.to_string())?;
                 let path = required_text(args, "path")?;
+                let destination = Path::new(path);
+                if !destination.is_absolute() {
+                    return Err("path must be absolute".into());
+                }
                 catalog
-                    .export(index, Path::new(path))
+                    .export(index, destination)
                     .map_err(|error| error.to_string())?;
                 (
                     json!({"library": library_info(index, library), "path": path}),

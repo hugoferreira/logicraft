@@ -76,7 +76,7 @@ pub fn definitions() -> Vec<Value> {
             object(json!({
                 "action": choice("List by default", &["list", "create", "import", "export", "reload", "save_preset", "apply_preset"]),
                 "library": string("Library name, case-insensitive. Omit for the catalog listing"),
-                "path": string("Path for import or export. Export replaces the destination file"),
+                "path": string("Path for import or export. Export requires an absolute path and replaces the destination file"),
                 "name": string("Name of the saved preset"),
                 "family": choice("Model family for filtering, applying, or revising. Also selects the default model for a new preset", &["opAmp", "diode", "bjt", "mosfet"]),
                 "preset_id": integer("ID to apply or revise, as returned by the library listing"),
