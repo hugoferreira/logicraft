@@ -15,20 +15,20 @@
 //! settles.
 
 use super::{
-    NO_ROUTE, OSCILLATION_LIMIT, Simulator,
+    NO_ROUTE, Simulator,
     dirty::{Net, Pending},
-    plan::Operation,
+    plan::{GateOrder, InputTiming, Operation},
 };
-use crate::circuit::topology::ROOT_SCOPE;
-use crate::circuit::{Kind, OSCILLATION_GRACE};
+use crate::circuit::{Kind, topology::ROOT_SCOPE};
 
-/// A gate reader that samples its input only after the circuit settles.
+/// A reader that never needs a value during delta propagation.
 ///
 /// A terminal drives its transmit line from its sources and receives through
-/// the runtime, which samples the settled net after each update. Every other
-/// reader samples during propagation, so a gate feeding one stays dirty.
-fn settle_safe(kind: Kind) -> bool {
-    kind == Kind::Terminal
+/// the runtime, which samples the settled net after each update. A subcircuit
+/// is structural. Its internal nodes are listed as separate readers and must
+/// pass the eligibility check in their own right.
+fn reads_after_settle(kind: Kind) -> bool {
+    matches!(kind, Kind::Terminal | Kind::Subcircuit)
 }
 
 /// One executor per compiled subcircuit instance, in scope order.
@@ -41,11 +41,10 @@ pub(super) struct ExecutePlan {
 }
 
 impl ExecutePlan {
-    /// Setup: O(N + G*R) time for N nodes, G compiled gates and at most R
-    /// readers per output net — one topological pass plus the backward
-    /// eligibility pass, with compiling one gate O(1). O(N) auxiliary space,
-    /// freed on return. Retains one operation per compiled gate plus one
-    /// reader entry per external input per executor.
+    /// Setup takes O(N + E + M) time for N flat nodes, E reader edges, and M
+    /// nets. Gate ordering uses O(N) auxiliary space. The plan retains one
+    /// operation per compiled gate, a table of M nets if any gate compiles,
+    /// and one reader entry per external input net per executor.
     pub(super) fn build(sim: &Simulator, nets: &mut [Net], active_nodes: &mut Vec<usize>) -> Self {
         let count = sim.nodes.len();
         // A scope is a leaf when it holds no usable subcircuit instance.
@@ -69,8 +68,7 @@ impl ExecutePlan {
             })
             .collect();
 
-        let mut compiled = vec![false; count];
-        let mut waiting: Vec<Option<(usize, usize)>> = vec![None; count];
+        let mut order = GateOrder::new(count);
         let mut executors = Vec::new();
         let mut readers: Vec<Vec<usize>> = Vec::new();
         for (offset, &start) in sim.scope_starts.iter().enumerate() {
@@ -79,81 +77,29 @@ impl ExecutePlan {
                 continue;
             }
             let end = sim.scope_starts.get(scope).copied().unwrap_or(count);
-            // Only admit clean single-driver dependencies and stable
-            // boundary sources. Any unsupported dependency keeps this gate
-            // and its descendants in delta scheduling.
-            let mut ready = Vec::new();
-            for op in operations[start..end].iter().flatten() {
-                let mut dependencies = 0;
-                let mut depth = 0;
-                let valid = op.inputs().iter().all(|&input| {
-                    let net = &nets[input];
-                    if !net.direct() || sim.view.wiring.alias[input] != NO_ROUTE {
-                        return false;
+            let ordered = order.select(
+                start..end,
+                &operations,
+                nets,
+                |input, net| {
+                    if sim.view.wiring.alias[input] != NO_ROUTE {
+                        return None;
                     }
-                    match net.drivers.as_slice() {
+                    Some(match net.drivers.as_slice() {
                         &[(driver, _)]
                             if operations[driver].is_some() && sim.nodes[driver].scope == scope =>
                         {
-                            dependencies += 1;
-                            true
+                            InputTiming::Compiled
                         }
-                        _ => {
-                            depth = 1;
-                            true
-                        }
-                    }
-                });
-                if valid {
-                    waiting[op.node] = Some((dependencies, depth));
-                    if dependencies == 0 {
-                        ready.push(op.node);
-                    }
-                }
-            }
-            let mut ordered = Vec::new();
-            while let Some(index) = ready.pop() {
-                let (_, input_depth) = waiting[index].unwrap();
-                let depth = input_depth + 1;
-                if depth > OSCILLATION_LIMIT + OSCILLATION_GRACE {
-                    continue;
-                }
-                let op = operations[index].as_ref().unwrap();
-                compiled[index] = true;
-                ordered.push(index);
-                for &reader in &nets[op.output].readers {
-                    if sim.nodes[reader].scope != scope {
-                        continue;
-                    }
-                    if let Some((remaining, reader_depth)) = &mut waiting[reader] {
-                        *reader_depth = (*reader_depth).max(depth);
-                        *remaining -= 1;
-                        if *remaining == 0 {
-                            ready.push(reader);
-                        }
-                    }
-                }
-            }
-            // Retain delta timing on every path to a reader outside the
-            // executor. A gate that feeds a terminal is the exception: the
-            // terminal samples the settled net after the runtime settles.
-            // A subcircuit component reads nothing itself; the gates inside
-            // it are separate readers. Executors do not chain across scope
-            // boundaries, so a gate read by a gate in another scope stays
-            // dirty too.
-            for &index in ordered.iter().rev() {
-                let op = operations[index].as_ref().unwrap();
-                compiled[index] = nets[op.output].readers.iter().all(|&reader| {
-                    (compiled[reader] && sim.nodes[reader].scope == scope)
-                        || settle_safe(sim.nodes[reader].node.kind)
-                        || sim.nodes[reader].node.kind == Kind::Subcircuit
-                });
-            }
-            let operations = ordered
+                        _ => InputTiming::Delta,
+                    })
+                },
+                |reader| reads_after_settle(sim.nodes[reader].node.kind),
+            );
+            let operations: Vec<_> = ordered
                 .into_iter()
-                .filter(|&index| compiled[index])
                 .map(|index| operations[index].take().unwrap())
-                .collect::<Vec<_>>();
+                .collect();
             if operations.is_empty() {
                 continue;
             }
@@ -164,7 +110,7 @@ impl ExecutePlan {
             for operation in &operations {
                 for &input in operation.inputs() {
                     let internal = matches!(nets[input].drivers.as_slice(),
-                        [(driver, _)] if compiled[*driver] && sim.nodes[*driver].scope == scope);
+                        [(driver, _)] if order.is_compiled(*driver) && sim.nodes[*driver].scope == scope);
                     if !internal && readers[input].last() != Some(&executor) {
                         readers[input].push(executor);
                     }
@@ -177,9 +123,9 @@ impl ExecutePlan {
             return Self::default();
         }
         for net in nets.iter_mut() {
-            net.readers.retain(|&node| !compiled[node]);
+            net.readers.retain(|&node| !order.is_compiled(node));
         }
-        active_nodes.retain(|&node| !compiled[node]);
+        active_nodes.retain(|&node| !order.is_compiled(node));
         let mut pending = Pending::new(executors.len());
         pending.reset(0..executors.len());
         Self {
