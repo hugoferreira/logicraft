@@ -4,7 +4,9 @@ Use [Logicraft’s GitHub issues](https://github.com/hugoferreira/logicraft/issu
 
 ## Identify agent activity
 
-End agent-authored issue and PR descriptions, comments, and reviews with `<!-- is_bot="true" -->` on its own line. When adding a section to someone else’s text, put the marker at the end of that section. Put `is_bot="true"` in the body of new agent-authored commit messages. GitHub assigns the account type. The marker records who wrote the text when agents and people share a login. Include an agent name, session, or branch when others need to know who is acting.
+For GitHub issues and PRs, the authenticated identity determines the author shown by GitHub. Use a GitHub App installation token when posting as the app’s bot. [GitHub App authentication](https://docs.github.com/en/apps/oauth-apps/building-oauth-apps/differences-between-github-apps-and-oauth-apps)
+
+When posting through a shared user login, identify the agent once in the visible text. A heading such as **Codex review** or a signature such as **— Codex** is enough. Include a session or branch when someone needs it to coordinate. Keep commit messages focused on the change and preserve existing commit authorship.
 
 ## Find and file follow-ups
 
