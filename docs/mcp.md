@@ -42,7 +42,7 @@ Set `LOGICRAFT_MCP_TOKEN` to at least 16 printable characters to keep one token 
 | --- | --- |
 | Document | `get_status`, `new_circuit`, `open_circuit`, `save_circuit`, `list_examples`, `open_example` |
 | Read | `get_circuit`, `list_components`, `describe_component`, `list_issues` |
-| Edit | `add_components`, `update_component`, `move_items`, `remove_items`, `duplicate_items`, `connect`, `add_wires`, `replace_circuit`, `set_chip_layout`, `subcircuit`, `undo`, `redo` |
+| Edit | `add_components`, `update_component`, `move_items`, `remove_items`, `duplicate_items`, `clipboard`, `connect`, `add_wires`, `replace_circuit`, `set_chip_layout`, `subcircuit`, `undo`, `redo` |
 | Simulate | `set_simulation`, `step`, `wait`, `set_inputs`, `press`, `type_text`, `read_signals`, `read_display` |
 | Analyse | `truth_table`, `scope_configure`, `scope_read`, `memory_read`, `memory_write`, `cpu_trace` |
 | View | `set_view`, `screenshot` |
@@ -56,7 +56,8 @@ The resource `logicraft://circuit` is the open circuit as a native document.
 | **File → New**, **Open…**, **Import…**, **Save**, **Save as…**, **Browse examples** | `new_circuit`, `open_circuit`, `save_circuit`, `list_examples`, `open_example` |
 | Component library and its search | `list_components`, `describe_component`, `add_components` |
 | Wire tool | `connect`, `add_wires` |
-| Drag, arrow keys, rotate, delete, duplicate, copy and paste | `move_items`, `remove_items`, `duplicate_items` |
+| Drag, arrow keys, rotate, delete, duplicate | `move_items`, `remove_items`, `duplicate_items` |
+| Copy, cut, and paste a selection | `clipboard` |
 | Inspector properties, model presets, ROM editor | `update_component`, `memory_write` |
 | **File → Chip pin layout…** | `set_chip_layout` |
 | **Create subcircuit**, **Edit definition**, **Make unique**, **Document subcircuits** | `subcircuit`, `add_components`, `update_component` |
@@ -90,7 +91,6 @@ The tables list what a person can do in the window that no tool does, and the li
 | Audio | A session without a window runs with audio off. No tool reads speaker output. | Record the speaker's net with `scope_configure`. |
 | Wire current in an analog circuit | `read_signals` gives the voltage at a point and the branch current of a component, not the current in a wire segment. | Read the current of the component the wire feeds. |
 | **Voltage colour** or **Moving electrons** display, canvas background, **Keyboard shortcuts** | None | None |
-| Clipboard copy and paste between circuits | None | `duplicate_items` within a circuit. Across circuits, `get_circuit {"document": true}` and `replace_circuit`. |
 | **Choose folder…** for an installed Digital or CircuitJS1 library | None | Set `DIGITAL_EXAMPLES` or `CIRCUITJS_EXAMPLES` before starting. |
 | Truth table CSV and memory range export to a file | None | `truth_table` and `memory_read` return the data. |
 | Quitting the application | None | Close the window, or close stdin of a session without one. |
@@ -129,6 +129,12 @@ The tables list what a person can do in the window that no tool does, and the li
 ### Not yet exercised
 
 No automated test or manual run covers these paths: the installed Digital and CircuitJS1 example libraries, and the stdio session on Linux and Windows. The window endpoint is tested with a thread in place of the interface thread and was run once by hand against a real window. [MCP tests](testing.md#mcp-server)
+
+## Clipboard
+
+Use `clipboard {"action":"copy","components":[0,1],"wires":[0]}` to get a portable `fragment`. Omit both lists to use the current selection. The fragment uses the same text as the window clipboard and includes any resolved subcircuit definitions needed by the selection. Select `cut` to remove the copied items in one undo step.
+
+In another circuit of the same domain, call `clipboard {"action":"paste","fragment":...,"at":[200,120]}`. The fragment is centred near that world point and its translation snaps to the grid. Without `at`, paste shifts the source coordinates one grid cell right and down. The reply identifies the resulting selection. The edit keeps the destination document and its settings and adds one undo step.
 
 ## Files
 

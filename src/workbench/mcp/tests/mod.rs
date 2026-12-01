@@ -6,6 +6,7 @@ use rstest::{fixture, rstest};
 use serde_json::{Value, json};
 use solidcraft_mcp_server::check_arguments;
 
+mod clipboard;
 mod coverage;
 mod equivalence;
 mod properties;

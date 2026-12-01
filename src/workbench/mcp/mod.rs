@@ -105,6 +105,7 @@ impl Workbench {
             "move_items" => self.tool_move_items(a),
             "remove_items" => self.tool_remove_items(a),
             "duplicate_items" => self.tool_duplicate_items(a),
+            "clipboard" => self.tool_clipboard(a),
             "add_wires" => self.tool_add_wires(a),
             "connect" => self.tool_connect(a),
             "replace_circuit" => self.tool_replace_circuit(a),

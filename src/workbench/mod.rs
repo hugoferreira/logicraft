@@ -468,12 +468,21 @@ impl Workbench {
         preview: Option<Arc<SimulationFrame>>,
         action: impl FnOnce(&mut Circuit),
     ) {
+        self.edit_joining_wires(preview, action, None);
+    }
+
+    fn edit_joining_wires(
+        &mut self,
+        preview: Option<Arc<SimulationFrame>>,
+        action: impl FnOnce(&mut Circuit),
+        appended_at: Option<&mut usize>,
+    ) {
         self.release_keyboard();
         self.release_control();
         let previous = self.circuit.clone();
         action(&mut self.circuit);
         // A pin or a wire end that the edit put on a wire connects to it.
-        self.circuit.join_new_contacts(&previous);
+        self.circuit.join_new_contacts_tracking(&previous, appended_at);
         if let Some(edit) = CircuitEdit::between(previous, &self.circuit) {
             self.finish_edit(edit, preview);
         }

@@ -256,6 +256,25 @@ pub fn definitions() -> Vec<Value> {
             Effect::Edits,
         ),
         tool(
+            "clipboard",
+            "Copy, cut, or paste a circuit selection",
+            "Copy or cut component and wire indices, or use the current selection. Copy and cut return a portable \
+             fragment with resolved subcircuit definitions embedded. Paste it into a circuit of the same domain, \
+             optionally centred near a world point, and receive the inserted component and wire indices. Cut and \
+             paste are each one undoable edit.",
+            object(
+                json!({
+                    "action": choice("Clipboard operation", &["copy", "cut", "paste"]),
+                    "components": indices("Copy or cut these component indices"),
+                    "wires": indices("Copy or cut these wire indices"),
+                    "fragment": string("Paste this fragment returned by copy or cut"),
+                    "at": list("Paste near this world point [x, y]. Omit to offset by one grid cell", json!({"type": "integer"})),
+                }),
+                &["action"],
+            ),
+            Effect::Edits,
+        ),
+        tool(
             "connect",
             "Wire pins together",
             "Draw a wire for each link between two endpoints, routed with one bend as the wire tool does. An endpoint \

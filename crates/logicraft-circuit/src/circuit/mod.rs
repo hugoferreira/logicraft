@@ -2369,13 +2369,26 @@ impl Circuit {
     /// this is what connects a part or a wire that touches the middle of
     /// another wire. Returns whether a wire was split.
     pub fn join_contacts(&mut self) -> bool {
-        self.join_contacts_where(|_, _| true)
+        self.join_contacts_where(|_, _| true, None)
     }
 
     /// [`Self::join_contacts`] for the contacts an edit made: those of a pin
     /// or a wire that `previous` does not have at the same place. A contact
     /// that was already there stays as it was.
     pub fn join_new_contacts(&mut self, previous: &Self) -> bool {
+        self.join_new_contacts_tracking(previous, None)
+    }
+
+    /// Like `join_new_contacts`, but can update the index where appended
+    /// wires begin after earlier wires split or overlapping pieces are merged.
+    /// Building the previous point and wire sets takes expected O(P + W)
+    /// time and space for P previous pin/end contacts and W previous wires,
+    /// in addition to the contact-splitting pass.
+    pub fn join_new_contacts_tracking(
+        &mut self,
+        previous: &Self,
+        appended_at: Option<&mut usize>,
+    ) -> bool {
         use std::collections::HashSet;
         let old_points: HashSet<Point> = previous.contact_points().collect();
         let old_wires: HashSet<(Point, Point)> = previous
@@ -2383,10 +2396,13 @@ impl Circuit {
             .iter()
             .map(|wire| (wire.0.min(wire.1), wire.0.max(wire.1)))
             .collect();
-        self.join_contacts_where(|wire, point| {
-            !old_points.contains(&point)
-                || !old_wires.contains(&(wire.0.min(wire.1), wire.0.max(wire.1)))
-        })
+        self.join_contacts_where(
+            |wire, point| {
+                !old_points.contains(&point)
+                    || !old_wires.contains(&(wire.0.min(wire.1), wire.0.max(wire.1)))
+            },
+            appended_at,
+        )
     }
 
     /// The points that connect: every pin and both ends of every wire.
@@ -2397,7 +2413,14 @@ impl Circuit {
             .chain(self.wires.iter().flat_map(|wire| [wire.0, wire.1]))
     }
 
-    fn join_contacts_where(&mut self, joins: impl Fn(Wire, Point) -> bool) -> bool {
+    // For C pin/end contacts before deduplication, W wires and S output
+    // pieces, worst-case time is O(C log(C + 1) + W * C log(C + 1)), with
+    // expected constant-time hash lookups, and scratch space is O(C + S).
+    fn join_contacts_where(
+        &mut self,
+        joins: impl Fn(Wire, Point) -> bool,
+        appended_at: Option<&mut usize>,
+    ) -> bool {
         let mut points: Vec<Point> = self.contact_points().collect();
         points.sort_unstable();
         points.dedup();
@@ -2420,7 +2443,12 @@ impl Circuit {
         };
         let mut split = false;
         let mut wires = Vec::with_capacity(self.wires.len());
-        for &wire in &self.wires {
+        let first_appended = appended_at.as_deref().copied();
+        let mut split_boundary = None;
+        for (index, &wire) in self.wires.iter().enumerate() {
+            if first_appended == Some(index) {
+                split_boundary = Some(wires.len());
+            }
             let Wire(a, b) = wire;
             let mut cuts: Vec<Point> = if a.1 == b.1 {
                 between(rows.get(&a.1), a.0, b.0)
@@ -2458,7 +2486,20 @@ impl Circuit {
         if split {
             // Overlapping wires split into equal pieces.
             let mut seen = std::collections::HashSet::new();
-            wires.retain(|wire| seen.insert((wire.0.min(wire.1), wire.0.max(wire.1))));
+            let key = |wire: &Wire| (wire.0.min(wire.1), wire.0.max(wire.1));
+            if let Some(appended_at) = appended_at {
+                let boundary = split_boundary.unwrap_or(wires.len());
+                let mut index = 0;
+                *appended_at = 0;
+                wires.retain(|wire| {
+                    let keep = seen.insert(key(wire));
+                    *appended_at += usize::from(index < boundary && keep);
+                    index += 1;
+                    keep
+                });
+            } else {
+                wires.retain(|wire| seen.insert(key(wire)));
+            }
             self.wires = wires;
         }
         split
