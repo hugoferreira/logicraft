@@ -7,6 +7,31 @@ use logicraft_test_support::driven_component;
 use proptest::prelude::*;
 use rstest::rstest;
 
+#[rstest]
+fn peripheral_input_level_requires_a_known_bit(
+    #[values(Kernel::FullScan, Kernel::Dirty, Kernel::Planned)] kernel: Kernel,
+) {
+    let mut terminal = Node::new(Kind::Terminal, Point(0, 0), "");
+    terminal.terminal.rx = true;
+    let mut circuit = driven_component(terminal, &[0]);
+    let mut sim = Simulator::with_kernel(&circuit, kernel);
+    for signal in [
+        bits(0, 1),
+        bits(1, 1),
+        Signal::Z,
+        Signal::Unknown,
+        Signal::Conflict,
+    ] {
+        sim.set_source(0, signal);
+        sim.settle();
+        assert_eq!(sim.peripheral_input_level(1, 0), signal.logic_level());
+    }
+
+    circuit.nodes[0].bits = 8;
+    let sim = Simulator::with_kernel(&circuit, kernel);
+    assert_eq!(sim.peripheral_input_level(1, 0), None);
+}
+
 #[test]
 fn ordered_drivers_match_a_scalar_reference_on_each_lane() {
     let states = [

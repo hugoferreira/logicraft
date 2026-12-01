@@ -19,7 +19,7 @@ struct Port {
 
 impl Port {
     fn receive_level(&self, sim: &Simulator) -> Option<bool> {
-        sim.peripheral_input(self.index, 0).logic_level()
+        sim.peripheral_input_level(self.index, 0)
     }
 
     fn enqueue(&mut self, sim: &mut Simulator, bytes: &[u8]) -> bool {

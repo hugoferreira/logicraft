@@ -1441,6 +1441,20 @@ impl Simulator {
         (self.view).net(self.view.connections.topology.pins[index].nets[pin])
     }
 
+    /// Read a known logic level from a single-bit peripheral input.
+    #[inline]
+    pub fn peripheral_input_level(&self, index: usize, pin: usize) -> Option<bool> {
+        let view = &self.view;
+        let net = view.connections.topology.pins[index].nets[pin];
+        if view.connections.widths[net] != 1 {
+            return None;
+        }
+        if !view.wiring.routes.is_empty() {
+            return view.net(net).logic_level();
+        }
+        view.nets[net].known().map(|value| value != 0)
+    }
+
     pub fn speaker_taps(&self) -> Vec<SpeakerTap> {
         self.nodes
             .iter()
