@@ -7,7 +7,7 @@ use crate::widgets::Property;
 
 #[derive(Default)]
 pub(in crate::workbench) struct Panel {
-    catalog: Catalog,
+    pub(in crate::workbench) catalog: Catalog,
     open: bool,
     library: usize,
     family: Option<Family>,
@@ -29,6 +29,23 @@ impl Panel {
         self.open = true;
         self.component = None;
         self.family = None;
+        self.draft = None;
+        self.notice = None;
+    }
+
+    pub(in crate::workbench) fn show_library(&mut self, library: Option<usize>) {
+        if !self.open {
+            self.open();
+        }
+        if let Some(library) = library.filter(|&library| library != self.library) {
+            self.library = library;
+            self.draft = None;
+        }
+    }
+
+    pub(in crate::workbench) fn reload(&mut self) {
+        self.catalog.reload();
+        self.library = 0;
         self.draft = None;
         self.notice = None;
     }
@@ -151,10 +168,7 @@ impl Panel {
                     .map(|error| error.to_string());
             }
             if ui.button("Reload JSON").clicked() {
-                self.catalog.reload();
-                self.library = 0;
-                self.draft = None;
-                self.notice = None;
+                self.reload();
             }
         });
         if previous != self.library {
@@ -341,7 +355,7 @@ impl Panel {
                     &draft.name,
                     draft.model,
                 ) {
-                    Ok(()) => {
+                    Ok(_) => {
                         self.library = draft.library;
                         self.notice = None;
                         keep = false;

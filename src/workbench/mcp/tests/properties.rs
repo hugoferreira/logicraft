@@ -339,6 +339,10 @@ fn hostile_call() -> impl Strategy<Value = (String, Value)> {
                         // A memory write takes words or a file, and no file exists here.
                         ("memory_write", "words") => 0.9,
                         ("memory_write", "file") => 0.05,
+                        // Listing the catalog needs no fields. The other
+                        // actions take different sets of arguments.
+                        ("model_library", "action") => 0.25,
+                        ("model_library", _) => 0.1,
                         _ if required.contains(&key.as_str()) => 0.95,
                         _ => 0.4,
                     };
@@ -612,6 +616,7 @@ fn generated_calls_complete_every_tool_that_needs_no_file_or_device() {
     for round in 0..600 {
         let mut session = Session::new();
         open_start(&mut session, round % STARTS.len());
+        session.call("scope_configure", json!({"open": true}));
         for _ in 0..4 {
             let (name, arguments) = hostile_call().new_tree(&mut runner).unwrap().current();
             let result = session.unchecked(&name, &arguments);

@@ -103,6 +103,13 @@ impl Catalog {
         self.iter().nth(index)
     }
 
+    pub(crate) fn named(&self, name: &str) -> Result<(usize, &Library), LibraryError> {
+        self.iter()
+            .enumerate()
+            .find(|(_, library)| library.name.eq_ignore_ascii_case(name))
+            .ok_or_else(|| format!("No model library named ‘{name}’.").into())
+    }
+
     pub(crate) fn is_bundled(index: usize) -> bool {
         index < BUILTIN.len()
     }
@@ -185,7 +192,7 @@ impl Catalog {
         existing: Option<Model>,
         name: &str,
         model: Model,
-    ) -> Result<(), LibraryError> {
+    ) -> Result<Model, LibraryError> {
         let name = valid_name(name)?;
         let user = index
             .checked_sub(BUILTIN.len())
@@ -199,7 +206,7 @@ impl Catalog {
         let mut next = file.library.clone();
         let editing = existing.map(Model::id);
         check_preset_name(&next.presets, model.family(), name, editing)?;
-        if let Some(existing) = existing {
+        let saved = if let Some(existing) = existing {
             let preset = next
                 .presets
                 .iter_mut()
@@ -215,22 +222,25 @@ impl Catalog {
                 .ok_or("The preset revision limit was reached. Save a copy.")?;
             preset.name = name.into();
             preset.model = model.as_preset(existing.id(), revision);
+            preset.model
         } else {
             let current = Self::load(self.directory.clone());
             let id = std::iter::repeat_with(nonce)
                 .find(|&id| current.find(model.as_preset(id, 1)).is_none())
                 .unwrap();
+            let model = model.as_preset(id, 1);
             next.presets.push(Preset {
                 name: name.into(),
-                model: model.as_preset(id, 1),
+                model,
             });
-        }
+            model
+        };
         let bytes = next.write();
         write_file(&file.path, &bytes, Publish::Replace)?;
         let file = &mut self.user[user];
         file.bytes = bytes;
         file.library = next;
-        Ok(())
+        Ok(saved)
     }
 
     pub(crate) fn export(&self, index: usize, path: &Path) -> Result<(), LibraryError> {

@@ -15,6 +15,7 @@ use std::time::{Duration, Instant};
 mod analyse;
 mod definitions;
 mod edit;
+mod model_library;
 mod scope_control;
 mod simulate;
 mod view;
@@ -87,6 +88,11 @@ impl Workbench {
     }
 
     fn mcp_dispatch(&mut self, env: &Env<'_>, name: &str, a: &Args) -> Result<Outcome, String> {
+        // Model libraries belong to the window, including while a digital
+        // definition draft is open in the window's embedded editor.
+        if name == "model_library" {
+            return self.tool_model_library(env, a).map(Outcome::Json);
+        }
         let closing_definition = name == "subcircuit"
             && matches!(
                 a.get("action").and_then(Value::as_str),

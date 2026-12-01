@@ -117,7 +117,8 @@ fn every_declared_argument_is_read_by_a_tool() {
         for name in names {
             let quoted = format!("\"{name}\"");
             assert!(
-                TOOL_SOURCES.iter().any(|source| source.contains(&quoted)),
+                TOOL_SOURCES.into_iter().chain([include_str!("../model_library.rs")])
+                    .any(|source| source.contains(&quoted)),
                 "{} declares `{name}`, which no tool reads",
                 tool["name"]
             );

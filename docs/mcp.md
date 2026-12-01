@@ -40,6 +40,7 @@ Set `LOGICRAFT_MCP_TOKEN` to at least 16 printable characters to keep one token 
 
 | Area | Tools |
 | --- | --- |
+| Presets | `model_library` |
 | Document | `get_status`, `new_circuit`, `open_circuit`, `save_circuit`, `list_examples`, `open_example` |
 | Read | `get_circuit`, `list_components`, `describe_component`, `list_issues` |
 | Edit | `add_components`, `update_component`, `move_items`, `remove_items`, `duplicate_items`, `connect`, `add_wires`, `replace_circuit`, `set_chip_layout`, `subcircuit`, `undo`, `redo` |
@@ -53,6 +54,7 @@ The resource `logicraft://circuit` is the open circuit as a native document.
 
 | In the window | Tool |
 | --- | --- |
+| **Model libraries…** and the Inspector’s **Model preset** menu | `model_library` |
 | **File → New**, **Open…**, **Import…**, **Save**, **Save as…**, **Browse examples** | `new_circuit`, `open_circuit`, `save_circuit`, `list_examples`, `open_example` |
 | Component library and its search | `list_components`, `describe_component`, `add_components` |
 | Wire tool | `connect`, `add_wires` |
@@ -83,7 +85,6 @@ The tables list what a person can do in the window that no tool does, and the li
 | Feature | Status | Alternative |
 | --- | --- | --- |
 | Scope cursors and markers, zoom and pan, hiding a channel, the floating scope window, the digital time axis choice | None | `scope_read` with `last` selects the latest samples of the current capture. |
-| **Model libraries…**: creating, importing, reloading and saving preset libraries | None | Set a part's model with the `opAmp` or `semiconductor` property. |
 | Characteristic curves and plot conditions in the model Inspector | None | None |
 | **Insert image** for an SD card | None. `sdImage` and `sdSizeMiB` can be set, but the image is never mounted. | None |
 | Tone-mode digit keypad keys | `press` refuses them. | Bus-mode keypads work with `press` and `bit`. |
@@ -136,6 +137,14 @@ For example, `scope_control {"mode":"single","channel":0,"edge":"rising","sample
 - With a window, the selection in each reply is the current one, including a selection a tool made.
 - File tools are not confined to a folder. See [Files](#files).
 - Test-case components keep their `testData`. Neither the window nor a tool runs them.
+
+### Model libraries and presets
+
+Call `model_library {}` to list installed libraries and their load errors. Pass `library` by name to list its presets with effective model settings, IDs, and revisions. An optional `family` filters that library. Both listings support `offset` and `limit`.
+
+Use `create` with a `library` name, `import` with a JSON `path`, `export` with both, or `reload` to read external changes. Bundled libraries are read-only. `save_preset` takes a destination `library` and preset `name`. Start with a default `family`, copy effective settings from a `component`, or pass a `model` object with the same fields returned by the listing. To revise a preset, include its `family`, `preset_id`, and expected `revision`. If settings are omitted, a revision retains the previous settings. Catalog changes are saved independently of the circuit.
+
+Use `apply_preset` with `library`, `family`, `preset_id`, and `component` to copy the current revision into a compatible component as one undoable edit. Existing components retain their chosen revision when a library changes. Set `show: true` in a window-attached session to display the target library in **Model Libraries**.
 
 ### Not yet exercised
 
