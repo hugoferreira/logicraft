@@ -56,9 +56,101 @@ pub(super) enum Value {
 enum Expression<'a> {
     Integer(i64),
     Variable(&'a str),
-    Unary(&'a str, Box<Self>),
-    Binary(&'a str, Box<Self>, Box<Self>),
+    Unary(Prefix, Box<Self>),
+    Binary(Infix, Box<Self>, Box<Self>),
     Call(Function, Vec<Self>),
+}
+
+#[derive(Clone, Copy, Debug)]
+enum Prefix {
+    Negate,
+    Complement,
+    Not,
+}
+
+impl Prefix {
+    fn parse(token: &str) -> Option<Self> {
+        match token {
+            "-" => Some(Self::Negate),
+            "~" => Some(Self::Complement),
+            "!" => Some(Self::Not),
+            _ => None,
+        }
+    }
+
+    fn apply(self, value: i64) -> i64 {
+        match self {
+            Self::Negate => value.wrapping_neg(),
+            Self::Complement => !value,
+            Self::Not => i64::from(value == 0),
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug)]
+enum Infix {
+    Or,
+    Xor,
+    And,
+    Equal,
+    NotEqual,
+    Less,
+    LessEqual,
+    Greater,
+    GreaterEqual,
+    ShiftLeft,
+    ShiftRight,
+    Add,
+    Subtract,
+    Multiply,
+    Divide,
+    Remainder,
+}
+
+impl Infix {
+    fn parse(token: &str) -> Option<(Self, u8)> {
+        Some(match token {
+            "|" => (Self::Or, 1),
+            "^" => (Self::Xor, 2),
+            "&" => (Self::And, 3),
+            "=" | "==" => (Self::Equal, 4),
+            "!=" => (Self::NotEqual, 4),
+            "<" => (Self::Less, 5),
+            "<=" => (Self::LessEqual, 5),
+            ">" => (Self::Greater, 5),
+            ">=" => (Self::GreaterEqual, 5),
+            "<<" => (Self::ShiftLeft, 6),
+            ">>" => (Self::ShiftRight, 6),
+            "+" => (Self::Add, 7),
+            "-" => (Self::Subtract, 7),
+            "*" => (Self::Multiply, 8),
+            "/" => (Self::Divide, 8),
+            "%" => (Self::Remainder, 8),
+            _ => return None,
+        })
+    }
+
+    fn apply(self, left: i64, right: i64) -> Result<i64, String> {
+        Ok(match self {
+            Self::Or => left | right,
+            Self::Xor => left ^ right,
+            Self::And => left & right,
+            Self::Equal => i64::from(left == right),
+            Self::NotEqual => i64::from(left != right),
+            Self::Less => i64::from(left < right),
+            Self::LessEqual => i64::from(left <= right),
+            Self::Greater => i64::from(left > right),
+            Self::GreaterEqual => i64::from(left >= right),
+            Self::ShiftLeft => left.wrapping_shl(right as u32),
+            Self::ShiftRight => left.wrapping_shr(right as u32),
+            Self::Add => left.wrapping_add(right),
+            Self::Subtract => left.wrapping_sub(right),
+            Self::Multiply => left.wrapping_mul(right),
+            Self::Divide if right != 0 => left.wrapping_div(right),
+            Self::Remainder if right != 0 => left.wrapping_rem(right),
+            Self::Divide | Self::Remainder => return Err("division by zero".into()),
+        })
+    }
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -100,37 +192,12 @@ impl Expression<'_> {
                 .find_map(|scope| scope.get(name).copied())
                 .map_or_else(|| read_output(name), Ok)?,
             Self::Unary(operator, value) => {
-                let value = value.eval(variables, random, read_output)?;
-                match *operator {
-                    "-" => value.wrapping_neg(),
-                    "~" => !value,
-                    "!" => i64::from(value == 0),
-                    _ => unreachable!(),
-                }
+                operator.apply(value.eval(variables, random, read_output)?)
             }
-            Self::Binary(operator, a, b) => {
-                let a = a.eval(variables, random, read_output)?;
-                let b = b.eval(variables, random, read_output)?;
-                match *operator {
-                    "+" => a.wrapping_add(b),
-                    "-" => a.wrapping_sub(b),
-                    "*" => a.wrapping_mul(b),
-                    "/" if b != 0 => a.wrapping_div(b),
-                    "%" if b != 0 => a.wrapping_rem(b),
-                    "/" | "%" => return Err("division by zero".into()),
-                    "<<" => a.wrapping_shl(b as u32),
-                    ">>" => a.wrapping_shr(b as u32),
-                    "<" => i64::from(a < b),
-                    "<=" => i64::from(a <= b),
-                    ">" => i64::from(a > b),
-                    ">=" => i64::from(a >= b),
-                    "=" | "==" => i64::from(a == b),
-                    "!=" => i64::from(a != b),
-                    "&" => a & b,
-                    "^" => a ^ b,
-                    "|" => a | b,
-                    _ => unreachable!(),
-                }
+            Self::Binary(operator, left, right) => {
+                let left = left.eval(variables, random, read_output)?;
+                let right = right.eval(variables, random, read_output)?;
+                operator.apply(left, right)?
             }
             Self::Call(function, arguments) => match function {
                 Function::If => {
@@ -164,20 +231,6 @@ impl Expression<'_> {
                 }
             },
         })
-    }
-}
-
-fn precedence(operator: &str) -> u8 {
-    match operator {
-        "|" => 1,
-        "^" => 2,
-        "&" => 3,
-        "=" | "==" | "!=" => 4,
-        "<" | "<=" | ">" | ">=" => 5,
-        "<<" | ">>" => 6,
-        "+" | "-" => 7,
-        "*" | "/" | "%" => 8,
-        _ => 0,
     }
 }
 
@@ -295,9 +348,9 @@ impl<'a> Parser<'a, '_> {
                 self.expect(")")?;
                 expression
             }
-            "-" | "~" | "!" => {
+            token if let Some(operator) = Prefix::parse(token) => {
                 let expression = self.expression_at(9, end)?;
-                Expression::Unary(token, Box::new(expression))
+                Expression::Unary(operator, Box::new(expression))
             }
             token => match digital_number(token) {
                 Some(value) => Expression::Integer(value as i64),
@@ -307,8 +360,9 @@ impl<'a> Parser<'a, '_> {
             },
         };
         loop {
-            let operator = self.peek();
-            let binding = precedence(operator);
+            let Some((operator, binding)) = Infix::parse(self.peek()) else {
+                return Ok(left);
+            };
             if binding < minimum {
                 return Ok(left);
             }
