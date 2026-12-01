@@ -515,13 +515,7 @@ impl Workbench {
             if std::mem::take(&mut finder.focus) {
                 field.request_focus();
             }
-            let query = finder.query.to_lowercase();
-            let matches: Vec<_> = circuit
-                .nodes
-                .iter()
-                .enumerate()
-                .filter(|(_, node)| ComponentFinder::matches(&query, node))
-                .collect();
+            let matches: Vec<_> = ComponentFinder::matching(&circuit.nodes, &finder.query).collect();
             if matches.is_empty() {
                 text(ui, "No matching components.", 12.0, MUTED);
             } else {

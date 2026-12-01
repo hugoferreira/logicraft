@@ -636,6 +636,31 @@ pub fn definitions() -> Vec<Value> {
             Effect::Edits,
         ),
         tool(
+            "find_component",
+            "Find components in the active view",
+            "Search component labels and types in the active circuit or read-only subcircuit view. All \
+             case-insensitive words must match. Returns matching indices in circuit order. Use `set_view` \
+             with `focus_component` to select and centre a match.",
+            object(
+                json!({
+                    "query": string("Words to match. Empty returns all components"),
+                    "offset": integer("Skip this many matches (default 0)"),
+                    "limit": integer("Most matches to return (default 64, maximum 4096)"),
+                }),
+                &[],
+            ),
+            Effect::ReadOnly,
+        ),
+        tool(
+            "next_conflict",
+            "Jump to the next conflicting net",
+            "Select, centre, and highlight the next conflicting net in a top-level digital circuit view. \
+             Uses the window’s conflict cursor and wraps after the last conflict. Returns a null point when \
+             the circuit has no conflicting nets.",
+            object(json!({}), &[]),
+            Effect::Edits,
+        ),
+        tool(
             "set_view",
             "Change the view",
             "What the window shows: the selection, the active tab (0 is the circuit; `open_subcircuit` opens a \
@@ -652,6 +677,7 @@ pub fn definitions() -> Vec<Value> {
                         },
                     }),
                     "tab": integer("Tab to switch to"),
+                    "focus_component": integer("Select and centre this component in the active tab after any other view changes"),
                     "open_subcircuit": integer("Component whose definition opens in a tab"),
                     "close_tab": boolean("Close the active tab"),
                     "fit": boolean("Fit the circuit in the canvas"),

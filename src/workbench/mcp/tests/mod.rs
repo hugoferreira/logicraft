@@ -8,6 +8,7 @@ use solidcraft_mcp_server::check_arguments;
 
 mod coverage;
 mod equivalence;
+mod navigation;
 mod properties;
 mod scope_control;
 

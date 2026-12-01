@@ -46,6 +46,7 @@ Set `LOGICRAFT_MCP_TOKEN` to at least 16 printable characters to keep one token 
 | Simulate | `set_simulation`, `step`, `wait`, `set_inputs`, `press`, `type_text`, `read_signals`, `read_display` |
 | Analyse | `truth_table`, `scope_configure`, `scope_control`, `scope_read`, `memory_read`, `memory_write`, `cpu_trace` |
 | View | `set_view`, `screenshot` |
+| Navigate | `find_component`, `next_conflict` |
 
 The resource `logicraft://circuit` is the open circuit as a native document.
 
@@ -67,12 +68,13 @@ The resource `logicraft://circuit` is the open circuit as a native document.
 | Keyboard capture | `type_text` |
 | Signals tab, wire and pin tooltips, analog readings | `read_signals` |
 | Terminal, matrix, and analog CRT displays | `read_display`, `screenshot` |
-| Conflict navigation and warnings | `list_issues` |
+| Conflict navigation and warnings | `next_conflict`, `list_issues` |
 | Truth table (**F9**) and its CSV export | `truth_table` |
 | Scope (**F6**): traces, depth, measurements, decoding, CSV and VCD export | `scope_configure`, `scope_read` |
 | Scope acquisition mode, trigger settings, **Arm trigger**, **Freeze**, persistence | `scope_control` |
 | **Browse memory…** and **Instruction trace…** | `memory_read`, `memory_write`, `cpu_trace` |
-| Tabs, subcircuit views, zoom, panels, selection, **Find component…** | `set_view`, `get_circuit` |
+| Tabs, subcircuit views, zoom, panels, selection | `set_view`, `get_circuit` |
+| **Find component…** and centre a result | `find_component`, `set_view` |
 
 ## Not covered
 
@@ -101,6 +103,8 @@ The tables list what a person can do in the window that no tool does, and the li
 | --- | --- |
 | `add_components` | To place a subcircuit, choose one of `builtin`, `file`, or a `definition` from `subcircuit`. |
 | `update_component` | Refuses `file`. Remove the part and place it again to change the file it refers to. |
+| `find_component` | Searches the active view. Use `offset` and `limit` to page through matches, then pass the index as `focus_component` to `set_view`. |
+| `next_conflict` | Uses the current cursor in a top-level digital view. The point is null when there are no conflicts. |
 | `replace_circuit` | Reads the document in memory. A `file` reference resolves only when the circuit already holds a component with the same reference. A new one is marked unusable. The domain must match the open circuit. |
 | `remove_items` | Leaves the wires that were attached to a removed component, as **Delete** does. |
 | Editing tools | Live instance tabs are read-only. Use `subcircuit` with `{"action":"edit","component":0}` to open a definition draft, then `apply` or `cancel` through the same tool. |

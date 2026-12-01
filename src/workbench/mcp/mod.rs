@@ -142,6 +142,8 @@ impl Workbench {
             "memory_read" => self.tool_memory_read(a),
             "memory_write" => self.tool_memory_write(a),
             "cpu_trace" => self.tool_cpu_trace(a),
+            "find_component" => self.tool_find_component(a),
+            "next_conflict" => self.tool_next_conflict(),
             "set_view" => self.tool_set_view(a),
             "screenshot" => return self.tool_screenshot(env, a),
             _ => Err(format!("unknown tool `{name}`")),
