@@ -1,10 +1,10 @@
 //! Selection geometry and connection routing shared by drag previews and edits.
-use crate::format::CircuitDocument as _;
 use super::{
     Arc, Circuit, Context, GRID, HashMap, Module, Point, Rect, Scene, Selected, TEXT, Tool, Ui,
     View, Workbench, paint, section, text,
 };
 use crate::circuit::Wire;
+use crate::format::CircuitDocument as _;
 use std::collections::BTreeSet;
 
 pub(in crate::workbench) const CLIPBOARD_PREFIX: &str = "Logicraft selection\n";
@@ -151,7 +151,7 @@ impl Workbench {
         self.selected.is_some() || !self.region.is_empty()
     }
 
-    pub(in crate::workbench) fn region_inspector(&self, ui: &mut Ui) {
+    pub(in crate::workbench) fn region_inspector(&mut self, ui: &mut Ui) {
         section(ui, "SELECTION");
         let nodes = self.region.nodes.len();
         let wires = self.region.wires.len();
@@ -165,6 +165,13 @@ impl Workbench {
             13.0,
             TEXT,
         );
+        if self.module_view().is_none()
+            && self.circuit.analog.is_none()
+            && nodes > 0
+            && ui.button("Create subcircuit…").clicked()
+        {
+            self.start_extraction();
+        }
     }
 
     pub(in crate::workbench) fn transform_region(&mut self, transform: Transform) {
@@ -382,7 +389,12 @@ impl Motion {
         }
     }
 
-    pub(crate) fn apply(&self, circuit: &mut Circuit, mut region: Region, transform: Transform) -> Region {
+    pub(crate) fn apply(
+        &self,
+        circuit: &mut Circuit,
+        mut region: Region,
+        transform: Transform,
+    ) -> Region {
         for &index in &region.nodes {
             let node = &mut circuit.nodes[index];
             node.pos = transform.point(node.pos);

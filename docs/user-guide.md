@@ -60,6 +60,14 @@ Open the [VGA ghosting example](../examples/vga-crt-ghosting.logicraft) to see
 a delayed reflection on the analog CRT raster. The [VGA termination fixture](../examples/vga-termination.logicraft)
 compares matched and mismatched cable loads on the scope.
 
+## Build a reusable block
+
+Drag-select a digital region and choose **Create subcircuit…** in the Inspector. Name the block and review the names, directions, and widths of the inferred pins. The block replaces the selection and keeps the boundary connected. Place another copy from **Document subcircuits** in the component library.
+
+Double-click a block to see that placement's live signals. Use **Edit definition** to change the shared schematic in a separate editing view. **Apply definition** updates the placements in one undoable edit. Use **Make unique** on a selected block to edit just that placement's definition. In the definition editor, mark terminals as **Public pin** and mark labeled constants with **Expose value as parameter**. The parent Inspector shows each placement's parameter values.
+
+For circuits saved separately, open **Subcircuit library…** and choose a folder of native `.logicraft` files. Search by filename and click the result to place it. The folder is remembered across launches. [Subcircuit design and execution](subcircuits.md)
+
 ## Bring in an existing design
 
 | Source | File to import |

@@ -904,6 +904,7 @@ pub struct Node {
     pub terminal: TerminalSettings,
     pub number_format: NumberFormat,
     pub module: Option<Arc<Module>>,
+    pub module_setting: Option<Arc<crate::subcircuit::ModuleSetting>>,
     pub module_error: Option<String>,
     /// Overrides the symbol layout that the definition asks for.
     pub module_layout: Option<SymbolLayout>,
@@ -1053,6 +1054,7 @@ impl Node {
             terminal: TerminalSettings::default(),
             number_format: NumberFormat::Automatic,
             module: None,
+            module_setting: None,
             module_error: None,
             module_layout: None,
             chip_view: false,
@@ -2114,6 +2116,8 @@ pub struct Circuit {
     pub nodes: Vec<Node>,
     pub wires: Vec<Wire>,
     pub symbol: Symbol,
+    /// Reusable definitions kept in this document even with no placements.
+    pub subcircuits: Vec<Arc<Module>>,
 }
 
 /// An inverse edit stores only the portions of a design that changed.
@@ -2122,6 +2126,7 @@ pub struct CircuitEdit {
     wires: Option<Splice<Wire>>,
     symbol: Option<Symbol>,
     analog: Option<Option<AnalogSettings>>,
+    subcircuits: Option<Vec<Arc<Module>>>,
 }
 
 /// Unchanged ends of a contiguous sequence edit. Same-length edits keep
@@ -2236,14 +2241,20 @@ impl CircuitEdit {
         let wires = Splice::between(previous.wires, &current.wires);
         let symbol = (previous.symbol != current.symbol).then_some(previous.symbol);
         let analog = (previous.analog != current.analog).then_some(previous.analog);
-        (nodes.is_some() || wires.is_some() || symbol.is_some() || analog.is_some()).then_some(
-            Self {
-                nodes,
-                wires,
-                symbol,
-                analog,
-            },
-        )
+        let subcircuits =
+            (previous.subcircuits != current.subcircuits).then_some(previous.subcircuits);
+        (nodes.is_some()
+            || wires.is_some()
+            || symbol.is_some()
+            || analog.is_some()
+            || subcircuits.is_some())
+        .then_some(Self {
+            nodes,
+            wires,
+            symbol,
+            analog,
+            subcircuits,
+        })
     }
 
     pub fn node(index: usize, previous: Node) -> Self {
@@ -2256,6 +2267,7 @@ impl CircuitEdit {
             wires: None,
             symbol: None,
             analog: None,
+            subcircuits: None,
         }
     }
 
@@ -2269,6 +2281,9 @@ impl CircuitEdit {
             analog: self
                 .analog
                 .map(|previous| std::mem::replace(&mut circuit.analog, previous)),
+            subcircuits: self
+                .subcircuits
+                .map(|previous| std::mem::replace(&mut circuit.subcircuits, previous)),
         }
     }
 
@@ -2318,8 +2333,7 @@ impl Circuit {
         Self {
             nodes,
             wires,
-            analog: None,
-            symbol: Symbol::default(),
+            ..Self::default()
         }
     }
 
@@ -2479,7 +2493,16 @@ impl Circuit {
         let mut remap = HashMap::new();
         for (i, pin) in old.pins().into_iter().enumerate() {
             let old_point = old.transform(pin.offset);
-            let same = if old.kind.fan_in() && !pin.output {
+            let same = if let (Some(old_module), Some(new_module), Some(channel)) =
+                (&old.module, &replacement.module, pin.channel)
+                && let Some(port) = old_module.ports.get(usize::from(channel))
+            {
+                new_pins.iter().find(|next| {
+                    next.channel
+                        .and_then(|id| new_module.ports.get(usize::from(id)))
+                        .is_some_and(|next_port| port.matches(next_port))
+                })
+            } else if old.kind.fan_in() && !pin.output {
                 new_pins.get(i).filter(|p| !p.output)
             } else {
                 new_pins
@@ -2822,7 +2845,9 @@ mod contact_tests {
         assert!(!unchanged.join_new_contacts(&before));
 
         let mut edited = before.clone();
-        edited.nodes.push(Node::new(Kind::Output, Point(80, 0), "Y"));
+        edited
+            .nodes
+            .push(Node::new(Kind::Output, Point(80, 0), "Y"));
         edited.wires.push(wire((40, 30), (90, 30)));
         assert!(edited.join_new_contacts(&before));
         assert_eq!(

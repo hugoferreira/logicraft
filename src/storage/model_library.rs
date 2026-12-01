@@ -1,8 +1,8 @@
 //! File-backed catalog of editable model presets.
 use crate::atomic_file::{self, Operation, Publish, parent_directory};
 use crate::bounded_file;
-pub(crate) use logicraft_circuit::model_library::{Family, Library, LibraryError, Model, Preset};
 use logicraft_circuit::model_library::{BUILTIN, check_preset_name, valid_name};
+pub(crate) use logicraft_circuit::model_library::{Family, Library, LibraryError, Model, Preset};
 use std::collections::hash_map::RandomState;
 use std::fs::{self, OpenOptions};
 use std::hash::BuildHasher;
@@ -294,30 +294,16 @@ fn nonce() -> u32 {
 }
 
 fn user_directory() -> Option<PathBuf> {
-    let env_path = |key| {
-        std::env::var_os(key)
-            .filter(|value| !value.is_empty())
-            .map(PathBuf::from)
-    };
-    let base = if cfg!(target_os = "macos") {
-        env_path("HOME")?.join("Library/Application Support/Logicraft")
-    } else if cfg!(target_os = "windows") {
-        env_path("APPDATA")?.join("Logicraft")
-    } else {
-        env_path("XDG_DATA_HOME")
-            .or_else(|| env_path("HOME").map(|path| path.join(".local/share")))?
-            .join("logicraft")
-    };
-    Some(base.join("Model Libraries"))
+    Some(super::application_data_directory()?.join("Model Libraries"))
 }
 
 #[cfg(test)]
 mod tests {
-    use std::{collections::HashSet, io};
+    use super::*;
     use crate::analog::op_amp as op;
     use logicraft_circuit::model_library::{BUNDLED_JSON, FORMAT};
     use serde_json::{Value, json};
-    use super::*;
+    use std::{collections::HashSet, io};
 
     #[test]
     fn bundled_libraries_round_trip_and_cover_every_family() {

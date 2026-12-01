@@ -42,7 +42,7 @@ Set `LOGICRAFT_MCP_TOKEN` to at least 16 printable characters to keep one token 
 | --- | --- |
 | Document | `get_status`, `new_circuit`, `open_circuit`, `save_circuit`, `list_examples`, `open_example` |
 | Read | `get_circuit`, `list_components`, `describe_component`, `list_issues` |
-| Edit | `add_components`, `update_component`, `move_items`, `remove_items`, `duplicate_items`, `connect`, `add_wires`, `replace_circuit`, `set_chip_layout`, `undo`, `redo` |
+| Edit | `add_components`, `update_component`, `move_items`, `remove_items`, `duplicate_items`, `connect`, `add_wires`, `replace_circuit`, `set_chip_layout`, `subcircuit`, `undo`, `redo` |
 | Simulate | `set_simulation`, `step`, `wait`, `set_inputs`, `press`, `type_text`, `read_signals`, `read_display` |
 | Analyse | `truth_table`, `scope_configure`, `scope_read`, `memory_read`, `memory_write`, `cpu_trace` |
 | View | `set_view`, `screenshot` |
@@ -59,6 +59,8 @@ The resource `logicraft://circuit` is the open circuit as a native document.
 | Drag, arrow keys, rotate, delete, duplicate, copy and paste | `move_items`, `remove_items`, `duplicate_items` |
 | Inspector properties, model presets, ROM editor | `update_component`, `memory_write` |
 | **File → Chip pin layout…** | `set_chip_layout` |
+| **Create subcircuit**, **Edit definition**, **Make unique**, **Document subcircuits** | `subcircuit`, `add_components`, `update_component` |
+| **Subcircuit library…** | `subcircuit`, `add_components` |
 | Undo and redo | `undo`, `redo` |
 | Run, pause, step, **Solver** settings | `set_simulation`, `step`, `wait` |
 | Clicking inputs, buttons, DIP switches, keypads, clocks and analog switches | `set_inputs`, `press` |
@@ -90,7 +92,6 @@ The tables list what a person can do in the window that no tool does, and the li
 | Wire current in an analog circuit | `read_signals` gives the voltage at a point and the branch current of a component, not the current in a wire segment. | Read the current of the component the wire feeds. |
 | **Voltage colour** or **Moving electrons** display, canvas background, **Keyboard shortcuts** | None | None |
 | Clipboard copy and paste between circuits | None | `duplicate_items` within a circuit. Across circuits, `get_circuit {"document": true}` and `replace_circuit`. |
-| Opening an embedded subcircuit definition for editing | None. `set_view {"open_subcircuit"}` opens a read-only tab. | `open_circuit` on the file of a file-based subcircuit. |
 | **Choose folder…** for an installed Digital or CircuitJS1 library | None | Set `DIGITAL_EXAMPLES` or `CIRCUITJS_EXAMPLES` before starting. |
 | Truth table CSV and memory range export to a file | None | `truth_table` and `memory_read` return the data. |
 | Quitting the application | None | Close the window, or close stdin of a session without one. |
@@ -99,11 +100,11 @@ The tables list what a person can do in the window that no tool does, and the li
 
 | Tool | Limit |
 | --- | --- |
-| `add_components` | A subcircuit needs `builtin` or `file`. A `definition` name is unknown to a single component, so embedded definitions enter through `replace_circuit`. |
+| `add_components` | To place a subcircuit, choose one of `builtin`, `file`, or a `definition` from `subcircuit`. |
 | `update_component` | Refuses `file`. Remove the part and place it again to change the file it refers to. |
 | `replace_circuit` | Reads the document in memory. A `file` reference resolves only when the circuit already holds a component with the same reference. A new one is marked unusable. The domain must match the open circuit. |
 | `remove_items` | Leaves the wires that were attached to a removed component, as **Delete** does. |
-| Editing tools | Refuse while a subcircuit tab is active. A subcircuit view is read-only in the window too. |
+| Editing tools | Live instance tabs are read-only. Use `subcircuit` with `{"action":"edit","component":0}` to open a definition draft, then `apply` or `cancel` through the same tool. |
 | `set_inputs` | Takes inputs and DIP switch banks. A constant changes with `update_component`. |
 | `type_text` | A PS/2 or matrix keyboard accepts letters, digits and the punctuation of an unshifted US layout. A UART keyboard or terminal accepts any ASCII text. |
 | `read_signals` | Component readings come from the main circuit. Inside a subcircuit tab, probe with `points`. |
@@ -128,7 +129,7 @@ The tables list what a person can do in the window that no tool does, and the li
 
 ### Not yet exercised
 
-No automated test or manual run covers these paths: the installed Digital and CircuitJS1 example libraries, I²C and SPI decoding in `scope_read` beyond its argument checks, and the stdio session on Linux and Windows. The window endpoint is tested with a thread in place of the interface thread and was run once by hand against a real window. [MCP tests](testing.md#mcp-server)
+No automated test or manual run covers these paths: the installed Digital and CircuitJS1 example libraries, and the stdio session on Linux and Windows. The window endpoint is tested with a thread in place of the interface thread and was run once by hand against a real window. [MCP tests](testing.md#mcp-server)
 
 ## Files
 

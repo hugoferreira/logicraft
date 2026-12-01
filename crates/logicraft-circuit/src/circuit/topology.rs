@@ -2,7 +2,7 @@
 use super::connections::NetPoints;
 use super::{Circuit, GRID, Kind, Node, Point};
 use crate::subcircuit::Port;
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 
 pub const ROOT_SCOPE: usize = 0;
 const MAX_EXPANDED_NODES: usize = 100_000;
@@ -21,6 +21,10 @@ impl ExpandedNode {
     pub fn scoped_index(&self) -> ScopedNode {
         (self.scope, self.index)
     }
+
+    pub fn driven_in_parent(&self) -> bool {
+        self.driven_in_parent
+    }
 }
 
 #[derive(Default)]
@@ -36,28 +40,37 @@ pub struct ExpandedCircuit {
 impl ExpandedCircuit {
     pub fn new(circuit: &Circuit) -> Self {
         let mut expanded = Self::default();
-        expanded.append(circuit, ROOT_SCOPE, &[], &[]);
+        expanded.append(circuit, ROOT_SCOPE, &[], &[], None);
         expanded
     }
 
-    fn append(&mut self, circuit: &Circuit, scope: usize, path: &[usize], ports: &[Port]) {
+    fn append(
+        &mut self,
+        circuit: &Circuit,
+        scope: usize,
+        path: &[usize],
+        ports: &[Port],
+        overrides: Option<&BTreeMap<u64, u64>>,
+    ) {
         if scope != ROOT_SCOPE {
             self.scopes.insert(path.to_vec(), scope);
             // Non-root scope IDs follow the expansion order.
             self.scope_starts.push(self.nodes.len());
         }
-        self.nodes.extend(
-            circuit
-                .nodes
-                .iter()
-                .enumerate()
-                .map(|(i, node)| ExpandedNode {
-                    node: node.clone(),
+        self.nodes
+            .extend(circuit.nodes.iter().enumerate().map(|(i, node)| {
+                let mut node = node.clone();
+                if let Some(value) = overrides.and_then(|values| values.get(&node.parameter_id()?))
+                {
+                    node.initial = *value;
+                }
+                ExpandedNode {
+                    node,
                     scope,
                     index: i,
                     driven_in_parent: ports.iter().any(|port| !port.output && port.node == i),
-                }),
-        );
+                }
+            }));
         self.links.extend(
             circuit
                 .wires
@@ -94,7 +107,13 @@ impl ExpandedCircuit {
             }
             let mut child_path = path.to_vec();
             child_path.push(index);
-            self.append(&module.circuit, child_scope, &child_path, &module.ports);
+            self.append(
+                &module.circuit,
+                child_scope,
+                &child_path,
+                &module.ports,
+                node.parameter_overrides(),
+            );
         }
     }
 }
@@ -158,7 +177,7 @@ impl Connectivity {
                 (points, input_count, primary)
             })
             .collect();
-        let (indices, mut groups) = points.finish();
+        let (mut points, mut groups) = points.finish();
         for (a, b) in wires {
             groups.join_into(a, b);
         }
@@ -183,10 +202,9 @@ impl Connectivity {
                 }
             })
             .collect();
-        let points = indices
-            .into_iter()
-            .map(|(point, n)| (point, groups.root(n)))
-            .collect();
+        for index in points.values_mut() {
+            *index = groups.root(*index);
+        }
         Self {
             points,
             pins,

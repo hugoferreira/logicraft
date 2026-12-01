@@ -124,6 +124,7 @@ the Alpha 5 boot replay went from **1,075 to 322 ns per edge**.
 - [User guide](docs/user-guide.md) for editing, examples, and imports.
 - [Digital component reference](MECHANICS.md) for gates, buses, processors, and peripherals.
 - [Documentation index](docs/README.md) for the file format, solver references, performance records, and development guides.
+- [Contributing guide](CONTRIBUTING.md) for reporting issues, running checks, and opening pull requests.
 
 ## License and attribution
 
