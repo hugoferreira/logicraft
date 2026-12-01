@@ -10,6 +10,7 @@ mod coverage;
 mod equivalence;
 mod properties;
 mod scope_control;
+mod scope_view;
 
 struct Session {
     ctx: Context,

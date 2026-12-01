@@ -557,6 +557,26 @@ pub fn definitions() -> Vec<Value> {
             Effect::Edits,
         ),
         tool(
+            "scope_view",
+            "Navigate the scope",
+            "Read or change the visible sample interval, signal visibility, A/B cursors, digital axis and docking. \
+             Sample indices start at zero in the current stored frame. Panning and placing cursors can freeze it.",
+            object(
+                json!({
+                    "zoom": choice("Zoom once, or fit the full capture", &["in", "out", "fit"]),
+                    "pan": integer("Samples to pan after zooming. Negative pans earlier, positive pans later"),
+                    "visible_channels": indices("Exactly the channels to display, using scope_configure IDs"),
+                    "cursor_a": integer("Frame sample index for cursor A"),
+                    "cursor_b": integer("Frame sample index for cursor B"),
+                    "clear_cursors": boolean("Clear A and B before placing any requested cursors"),
+                    "axis": choice("Digital horizontal axis", &["auto", "time", "updates"]),
+                    "floating": boolean("Float or dock the scope in a window-attached session"),
+                }),
+                &[],
+            ),
+            Effect::Edits,
+        ),
+        tool(
             "scope_read",
             "Read the scope capture",
             "The scope's current live, frozen or triggered recording: the latest rows, per-channel measurements \
@@ -566,7 +586,8 @@ pub fn definitions() -> Vec<Value> {
             object(
                 json!({
                     "format": choice("Default rows", &["rows", "measurements", "csv", "vcd"]),
-                    "last": integer("Latest samples to return or measure (default 64)"),
+                    "last": integer("Latest samples to return or measure (default 64 for the capture, all for a visible or cursor interval)"),
+                    "range": choice("Read the capture (default), the visible interval, or the inclusive A/B interval", &["capture", "visible", "cursors"]),
                     "path": string("Absolute path to write a csv or vcd export to"),
                     "decode": json!({
                         "type": "object",

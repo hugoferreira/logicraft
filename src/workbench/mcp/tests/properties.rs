@@ -614,6 +614,11 @@ fn generated_calls_complete_every_tool_that_needs_no_file_or_device() {
         open_start(&mut session, round % STARTS.len());
         for _ in 0..4 {
             let (name, arguments) = hostile_call().new_tree(&mut runner).unwrap().current();
+            // Capture controls require an open scope. Exercise valid scope
+            // workflows without relying on an earlier random call to open it.
+            if matches!(name.as_str(), "scope_control" | "scope_view") {
+                session.call("scope_configure", json!({"open": true}));
+            }
             let result = session.unchecked(&name, &arguments);
             *completed.entry(name).or_default() += u32::from(result["isError"] != true);
         }

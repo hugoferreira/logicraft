@@ -44,7 +44,7 @@ Set `LOGICRAFT_MCP_TOKEN` to at least 16 printable characters to keep one token 
 | Read | `get_circuit`, `list_components`, `describe_component`, `list_issues` |
 | Edit | `add_components`, `update_component`, `move_items`, `remove_items`, `duplicate_items`, `connect`, `add_wires`, `replace_circuit`, `set_chip_layout`, `subcircuit`, `undo`, `redo` |
 | Simulate | `set_simulation`, `step`, `wait`, `set_inputs`, `press`, `type_text`, `read_signals`, `read_display` |
-| Analyse | `truth_table`, `scope_configure`, `scope_control`, `scope_read`, `memory_read`, `memory_write`, `cpu_trace` |
+| Analyse | `truth_table`, `scope_configure`, `scope_control`, `scope_view`, `scope_read`, `memory_read`, `memory_write`, `cpu_trace` |
 | View | `set_view`, `screenshot` |
 
 The resource `logicraft://circuit` is the open circuit as a native document.
@@ -71,6 +71,7 @@ The resource `logicraft://circuit` is the open circuit as a native document.
 | Truth table (**F9**) and its CSV export | `truth_table` |
 | Scope (**F6**): traces, depth, measurements, decoding, CSV and VCD export | `scope_configure`, `scope_read` |
 | Scope acquisition mode, trigger settings, **Arm trigger**, **Freeze**, persistence | `scope_control` |
+| Scope zoom, pan, fit, signal visibility, A/B cursors, horizontal axis and docking | `scope_view`, `scope_read` |
 | **Browse memory…** and **Instruction trace…** | `memory_read`, `memory_write`, `cpu_trace` |
 | Tabs, subcircuit views, zoom, panels, selection, **Find component…** | `set_view`, `get_circuit` |
 
@@ -82,7 +83,6 @@ The tables list what a person can do in the window that no tool does, and the li
 
 | Feature | Status | Alternative |
 | --- | --- | --- |
-| Scope cursors and markers, zoom and pan, hiding a channel, the floating scope window, the digital time axis choice | None | `scope_read` with `last` selects the latest samples of the current capture. |
 | **Model libraries…**: creating, importing, reloading and saving preset libraries | None | Set a part's model with the `opAmp` or `semiconductor` property. |
 | Characteristic curves and plot conditions in the model Inspector | None | None |
 | **Insert image** for an SD card | None. `sdImage` and `sdSizeMiB` can be set, but the image is never mounted. | None |
@@ -127,6 +127,12 @@ For example, `scope_control {"mode":"single","channel":0,"edge":"rising","sample
 `frozen: true` holds the current capture while the simulation continues. Set it to false to resume. Use `persistence` to select `off`, `fade`, or `hold` and `clear_persistence: true` to clear earlier sweeps. These controls change the scope session only and leave circuit history and saved files untouched.
 
 `scope_read` reads the live, frozen, or triggered capture. In Normal and Single modes it reports when the trigger is still waiting. On a completed sweep, rows, measurements, exports, and decoded events use the triggered record. `last` limits rows and measurements within that record.
+
+### Navigate and measure the scope
+
+With the scope open, `scope_view {}` reports the visible interval as a zero-based start and an exclusive end in the stored frame. Set `zoom` to `in`, `out`, or `fit`. The signed `pan` offset moves by samples, and a pan that moves the view freezes its frame. Use `visible_channels` to set exactly which channel IDs are shown. Set the digital `axis` to `auto`, `time`, or `updates`. A window-attached session can set `floating` to undock or dock the scope.
+
+Set `cursor_a` and `cursor_b` to zero-based sample indices in the frame. Placing a cursor freezes that frame. Use `clear_cursors: true` to remove both. Read the visible interval with `scope_read {"format":"measurements","range":"visible"}`, or use `"range":"cursors"` for the inclusive A/B interval. Both ranges measure visible channels only and use the entire interval by default. Pass `last` to limit the interval's tail. CSV and VCD exports use the full capture.
 
 ### Protocol and session
 

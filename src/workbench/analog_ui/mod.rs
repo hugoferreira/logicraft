@@ -739,7 +739,7 @@ impl Workbench {
 
     pub(super) fn remove_analog_trace(&mut self, slot: usize) {
         self.analog_timing_view.channels_changed();
-        self.analog_timing_view.show_signal(slot);
+        self.analog_timing_view.set_signal_visibility(slot, true);
         self.command(Command::RemoveAnalogTrace(slot));
     }
 

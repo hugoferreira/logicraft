@@ -16,6 +16,7 @@ mod analyse;
 mod definitions;
 mod edit;
 mod scope_control;
+mod scope_view;
 mod simulate;
 mod view;
 
@@ -138,6 +139,7 @@ impl Workbench {
             "truth_table" => self.tool_truth_table(a),
             "scope_configure" => self.tool_scope_configure(a),
             "scope_control" => self.tool_scope_control(env, a),
+            "scope_view" => self.tool_scope_view(env, a),
             "scope_read" => self.tool_scope_read(env, a),
             "memory_read" => self.tool_memory_read(a),
             "memory_write" => self.tool_memory_write(a),

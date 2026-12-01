@@ -239,8 +239,7 @@ impl Workbench {
         match action {
             Some(ScopeAction::Close) => self.set_analysis_mode(None),
             Some(ScopeAction::ToggleDock) => {
-                self.scope_floating = !self.scope_floating;
-                ui.ctx().request_repaint_of(egui::ViewportId::ROOT);
+                self.set_scope_floating(ui.ctx(), !self.scope_floating);
             }
             Some(ScopeAction::BrowseSignals) => self.show_analog_signals(),
             Some(ScopeAction::ExportCsv) if analog => self.save_analog_scope_csv(),
@@ -254,6 +253,11 @@ impl Workbench {
             Some(ScopeAction::RemoveDigitalTrace(_)) => {}
             None => {}
         }
+    }
+
+    pub(super) fn set_scope_floating(&mut self, ctx: &Context, floating: bool) {
+        self.scope_floating = floating;
+        ctx.request_repaint_of(egui::ViewportId::ROOT);
     }
 
     /// Removes one custom digital trace, through the same operation the
