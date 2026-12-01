@@ -159,22 +159,21 @@ into a single executor. Only leaf scopes get an executor, and only gates whose
 outputs are read by another compiled gate in the same instance, by a terminal,
 or by the instance's own ports compile; a gate feeding a stateful component,
 a clock pin, a gate in another scope, or any other delta-timed reader stays
-on the dirty scheduler. Executors do not chain across scope boundaries, so a
-parent and a child instance each run their own executor in scope order.
+on the dirty scheduler. Executors run only in leaf scopes.
 
 When a boundary net changes, the dirty scheduler queues the executor. After
 delta propagation finishes, the executor runs once in topological order,
-reading boundary inputs from the settled nets and publishing every gate's
-output, so the settled values are visible to the trace, the UI and readers
-that sample after the circuit settles. Internal nets keep no stored value
-between runs. The kernel is not listed in the UI or the MCP kernel names.
+reading and publishing in the simulator's net array. The settled values are
+visible to the trace, the UI and readers that sample after the circuit settles.
+The prototype is available through the simulator API.
 [Executor](../crates/logicraft-digital/src/sim/execute.rs)
 
 ## Verification
 
 From the repository root, run `cargo bench --locked --bench execution` to compare the three shipped
-kernels. Pass `-- --subcircuit-execute` to compare all four kernels on a
-subcircuit with a stateful feedback loop and a long gate chain inside. The harness checks expected outputs before timing, measures
+kernels. Pass `-- --subcircuit-execute` to compare all four kernels on one
+instance and many instances under sparse input changes. The harness checks
+expected outputs before timing, measures
 startup separately, and includes a deadline-driven UART replay. Simulator tests
 also compare settled nets and state across kernels and exercise a derived clock
 pulse alongside a planned branch.

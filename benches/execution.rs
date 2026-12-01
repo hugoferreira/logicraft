@@ -212,10 +212,14 @@ fn clocked_counter() -> Workload {
 /// A subcircuit with a stateful feedback loop and a long gate chain inside,
 /// driving a top-level output. The chain compiles under Execute but stays
 /// dirty under Planned, so the workload separates the two kernels.
-fn subcircuit_execute_workload() -> Workload {
-    const CHAIN: usize = 64;
+fn subcircuit_execute_workload(
+    name: &'static str,
+    chain: usize,
+    instances: usize,
+    updates: usize,
+) -> Workload {
     let directory = tempfile::tempdir().expect("tempdir for subcircuit fixture");
-    let path = directory.path().join("execute-box.dig");
+    let path = directory.path().join("execute-box.logicraft");
     let mut clock = Node::new(Kind::Clock, Point(0, 0), "CLK");
     clock.frequency = 1000;
     let mut dff = Node::new(Kind::Dff, Point(140, 40), "");
@@ -227,11 +231,11 @@ fn subcircuit_execute_workload() -> Workload {
             dff,
             Node::new(Kind::Not, Point(140, 120), ""),
             Node::new(Kind::And, Point(280, 100), ""),
-            Node::new(Kind::Output, Point(6840, 100), "TX"),
+            Node::new(Kind::Output, Point(440 + chain as i32 * 100, 100), "TX"),
         ],
         ..Circuit::default()
     };
-    for index in 0..CHAIN {
+    for index in 0..chain {
         inner.nodes.push(Node::new(
             Kind::Not,
             Point(400 + index as i32 * 100, 100),
@@ -266,38 +270,40 @@ fn subcircuit_execute_workload() -> Workload {
         Point(280, 140),
     ]);
     inner.wire_path(&[Point(340, 120), Point(400, 100)]);
-    for index in 0..CHAIN - 1 {
+    for index in 0..chain - 1 {
         let left = Point(440 + index as i32 * 100, 100);
         let right = Point(400 + (index + 1) as i32 * 100, 100);
         inner.wires.push(Wire(left, right));
     }
-    inner.wire_path(&[Point(440 + (CHAIN - 1) as i32 * 100, 100), Point(6840, 100)]);
+    inner.wire_path(&[
+        Point(440 + (chain - 1) as i32 * 100, 100),
+        inner.nodes[5].pos,
+    ]);
     inner.save(&path).expect("save subcircuit fixture");
     let module = import::module(&path).expect("load subcircuit fixture");
-    let box_node = subcircuit::component(module, Point(0, 0));
     let mut circuit = Circuit::default();
-    let input = part(Kind::Input, Point(0, 0), 1);
-    let output = part(Kind::Output, Point(170, 0), 1);
-    let endpoint = pin(&output, 0);
-    let pins = box_node.pins();
-    circuit.wires.extend([
-        Wire(pin(&input, 0), box_node.transform(pins[0].offset)),
-        Wire(box_node.transform(pins[2].offset), pin(&output, 0)),
-    ]);
-    circuit.nodes.extend([input, output, box_node]);
-    let (source, _) = circuit
-        .nodes
-        .iter()
-        .enumerate()
-        .find(|(_, node)| node.kind == Kind::Input)
-        .expect("input source");
+    for index in 0..instances {
+        let y = index as i32 * 200;
+        let box_node = subcircuit::component(Arc::clone(&module), Point(0, y));
+        let input = part(Kind::Input, Point(0, y), 1);
+        let output = part(Kind::Output, Point(170, y), 1);
+        let pins = box_node.pins();
+        circuit.wires.extend([
+            Wire(pin(&input, 0), box_node.transform(pins[0].offset)),
+            Wire(box_node.transform(pins[2].offset), pin(&output, 0)),
+        ]);
+        circuit.nodes.extend([input, output, box_node]);
+    }
+    // Only the first instance changes. The other instances are present at
+    // construction, then remain idle during the sparse replay.
+    let endpoint = pin(&circuit.nodes[1], 0);
     Workload {
-        name: "subcircuit-execute",
+        name,
         circuit,
         endpoints: vec![Endpoint::Net(endpoint)],
-        events: (0..UPDATES)
+        events: (0..updates)
             .map(|update| Event {
-                writes: vec![(source, bits((update & 1) as u64, 1))],
+                writes: vec![(0, bits((update & 1) as u64, 1))],
                 expected: vec![bits((update & 1) as u64, 1)],
             })
             .collect(),
@@ -2668,7 +2674,10 @@ fn print_columns() {
 /// chain inside, in each shipped kernel and under whole-subcircuit
 /// execution.
 fn subcircuit_execute() {
-    let workload = subcircuit_execute_workload();
+    let workloads = [
+        subcircuit_execute_workload("subcircuit-execute", 64, 1, UPDATES),
+        subcircuit_execute_workload("subcircuit-execute-many", 16, 64, 1024),
+    ];
     for kernel in [
         Kernel::FullScan,
         Kernel::Dirty,
@@ -2677,7 +2686,9 @@ fn subcircuit_execute() {
     ] {
         println!("\n{kernel:?}");
         print_columns();
-        workload.measure(kernel);
+        for workload in &workloads {
+            workload.measure(kernel);
+        }
     }
 }
 

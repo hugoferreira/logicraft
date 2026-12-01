@@ -3,7 +3,7 @@
 //!
 //! An executor preserves the values, ordering and simulation timing
 //! observable at its instance's external ports. It evaluates its gates in
-//! topological order into scratch nets and publishes every gate's output,
+//! topological order and publishes every gate's output,
 //! so the settled values are visible to the trace, the UI and readers that
 //! sample after the circuit settles. No reader on the dirty scheduler can
 //! observe a published value: the backward pass keeps a compiled gate's
@@ -15,12 +15,12 @@
 //! settles.
 
 use super::{
-    GateFold, Lanes, NO_ROUTE, OSCILLATION_LIMIT, Signal, Simulator,
+    NO_ROUTE, OSCILLATION_LIMIT, Simulator,
     dirty::{Net, Pending},
     plan::Operation,
 };
 use crate::circuit::topology::ROOT_SCOPE;
-use crate::circuit::{Kind, OSCILLATION_GRACE, mask};
+use crate::circuit::{Kind, OSCILLATION_GRACE};
 
 /// A gate reader that samples its input only after the circuit settles.
 ///
@@ -31,45 +31,17 @@ fn settle_safe(kind: Kind) -> bool {
     kind == Kind::Terminal
 }
 
-/// The compiled gates of one subcircuit instance, in topological order.
-struct Executor {
-    operations: Vec<Operation>,
-    /// Boundary nets, refreshed from the settled net array on every run.
-    inputs: Vec<usize>,
-    /// Scratch nets, indexed by net. Only boundary inputs and compiled
-    /// outputs are written; the rest stay unknown.
-    scratch: Vec<Lanes>,
-    /// Evaluated output of each operation, for publication.
-    values: Vec<Signal>,
-}
-
-impl Executor {
-    fn run(&mut self, sim: &mut Simulator) {
-        for &net in &self.inputs {
-            self.scratch[net] = sim.view.nets[net];
-        }
-        for (index, operation) in self.operations.iter().enumerate() {
-            let value = operation.evaluate(&self.scratch);
-            self.values[index] = value;
-            self.scratch[operation.output] = Lanes::of(value, operation.mask);
-        }
-        for (index, operation) in self.operations.iter().enumerate() {
-            operation.publish(sim, self.values[index]);
-        }
-    }
-}
-
 /// One executor per compiled subcircuit instance, in scope order.
 #[derive(Default)]
 pub(super) struct ExecutePlan {
-    executors: Vec<Executor>,
+    /// Compiled gates in topological order for each instance.
+    executors: Vec<Vec<Operation>>,
     readers: Vec<Vec<usize>>,
     pending: Pending,
 }
 
 impl ExecutePlan {
     pub(super) fn build(sim: &Simulator, nets: &mut [Net], active_nodes: &mut Vec<usize>) -> Self {
-        let connections = &sim.view.connections;
         let count = sim.nodes.len();
         let scope_count = sim.scope_starts.len();
         // A scope is a leaf when it holds no usable subcircuit instance.
@@ -86,61 +58,29 @@ impl ExecutePlan {
             .iter()
             .enumerate()
             .map(|(index, entry)| {
-                let node = &entry.node;
-                if entry.scope == ROOT_SCOPE
-                    || !leaf[entry.scope]
-                    || !Kind::GATES.contains(&node.kind)
-                    || node.async_invert != 0
-                    || node.library_options_unsupported()
-                {
+                if entry.scope == ROOT_SCOPE || !leaf[entry.scope] {
                     return None;
                 }
-                let pins = &connections.topology.pins[index];
-                let inputs = pins.inputs();
-                let outputs = pins.outputs();
-                let [output] = *outputs else {
-                    return None;
-                };
-                if !nets[output].direct()
-                    || nets[output].drivers.len() != 1
-                    || sim.view.wiring.alias[output] != NO_ROUTE
-                {
-                    return None;
-                }
-                let inputs = match (node.kind, inputs) {
-                    (Kind::Not, &[input]) => [input, input],
-                    (_, &[left, right]) if node.kind != Kind::Not => [left, right],
-                    _ => return None,
-                };
-                Some(Operation {
-                    node: index,
-                    slot: sim.output_starts[index],
-                    inputs,
-                    output,
-                    kind: node.kind,
-                    width: node.bits,
-                    fold: GateFold::of(node.kind),
-                    inverted: node.kind.inverted(),
-                    mask: mask(node.bits),
-                })
+                Operation::compile(sim, nets, index)
+                    .filter(|op| sim.view.wiring.alias[op.output] == NO_ROUTE)
             })
             .collect();
 
         let mut compiled = vec![false; count];
         let mut waiting: Vec<Option<(usize, usize)>> = vec![None; count];
         let mut executors = Vec::new();
-        for (scope, &is_leaf) in leaf.iter().enumerate().skip(1) {
-            if !is_leaf {
+        let mut readers: Vec<Vec<usize>> = Vec::new();
+        for (offset, &start) in sim.scope_starts.iter().enumerate() {
+            let scope = offset + 1;
+            if !leaf[scope] {
                 continue;
             }
+            let end = sim.scope_starts.get(scope).copied().unwrap_or(count);
             // Only admit clean single-driver dependencies and stable
             // boundary sources. Any unsupported dependency keeps this gate
             // and its descendants in delta scheduling.
             let mut ready = Vec::new();
-            for op in operations.iter().flatten() {
-                if sim.nodes[op.node].scope != scope {
-                    continue;
-                }
+            for op in operations[start..end].iter().flatten() {
                 let mut dependencies = 0;
                 let mut depth = 0;
                 let valid = op.inputs().iter().all(|&input| {
@@ -214,37 +154,24 @@ impl ExecutePlan {
             if operations.is_empty() {
                 continue;
             }
-            let mut inputs = Vec::new();
+            let executor = executors.len();
+            if readers.is_empty() {
+                readers.resize_with(nets.len(), Vec::new);
+            }
             for operation in &operations {
                 for &input in operation.inputs() {
                     let internal = matches!(nets[input].drivers.as_slice(),
                         [(driver, _)] if compiled[*driver] && sim.nodes[*driver].scope == scope);
-                    if !internal && !inputs.contains(&input) {
-                        inputs.push(input);
+                    if !internal && readers[input].last() != Some(&executor) {
+                        readers[input].push(executor);
                     }
                 }
             }
-            let operation_count = operations.len();
-            executors.push(Executor {
-                operations,
-                inputs,
-                scratch: (0..nets.len())
-                    .map(|net| Lanes::unknown(connections.masks[net]))
-                    .collect(),
-                values: vec![Signal::Unknown; operation_count],
-            });
+            executors.push(operations);
         }
 
         if executors.is_empty() {
             return Self::default();
-        }
-        let mut readers = vec![Vec::new(); nets.len()];
-        for (index, executor) in executors.iter().enumerate() {
-            for &input in &executor.inputs {
-                if readers[input].last() != Some(&index) {
-                    readers[input].push(index);
-                }
-            }
         }
         for net in nets.iter_mut() {
             net.readers.retain(|&node| !compiled[node]);
@@ -269,7 +196,11 @@ impl ExecutePlan {
 
     pub(super) fn run(&mut self, sim: &mut Simulator) {
         for index in self.pending.drain() {
-            self.executors[index].run(sim);
+            // Eligibility keeps all delta-timed readers off compiled outputs.
+            // Publish directly in topological order after the scheduler settles.
+            for operation in &self.executors[index] {
+                operation.run(sim);
+            }
         }
     }
 }

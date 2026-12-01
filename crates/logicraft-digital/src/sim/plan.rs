@@ -7,22 +7,55 @@ use crate::circuit::{Kind, OSCILLATION_GRACE, mask};
 
 pub(super) struct Operation {
     pub(super) node: usize,
-    pub(super) slot: usize,
-    pub(super) inputs: [usize; 2],
+    slot: usize,
+    inputs: [usize; 2],
     pub(super) output: usize,
-    pub(super) kind: Kind,
-    pub(super) width: u8,
-    pub(super) fold: GateFold,
-    pub(super) inverted: bool,
-    pub(super) mask: u64,
+    kind: Kind,
+    width: u8,
+    fold: GateFold,
+    inverted: bool,
+    mask: u64,
 }
 
 impl Operation {
+    pub(super) fn compile(sim: &Simulator, nets: &[Net], index: usize) -> Option<Self> {
+        let node = &sim.nodes[index].node;
+        if !Kind::GATES.contains(&node.kind)
+            || node.async_invert != 0
+            || node.library_options_unsupported()
+        {
+            return None;
+        }
+        let pins = &sim.view.connections.topology.pins[index];
+        let [output] = *pins.outputs() else {
+            return None;
+        };
+        if !nets[output].direct() || nets[output].drivers.len() != 1 {
+            return None;
+        }
+        let inputs = match (node.kind, pins.inputs()) {
+            (Kind::Not, &[input]) => [input, input],
+            (_, &[left, right]) if node.kind != Kind::Not => [left, right],
+            _ => return None,
+        };
+        Some(Self {
+            node: index,
+            slot: sim.output_starts[index],
+            inputs,
+            output,
+            kind: node.kind,
+            width: node.bits,
+            fold: GateFold::of(node.kind),
+            inverted: node.kind.inverted(),
+            mask: mask(node.bits),
+        })
+    }
+
     pub(super) fn inputs(&self) -> &[usize] {
         &self.inputs[..if self.kind == Kind::Not { 1 } else { 2 }]
     }
 
-    pub(super) fn evaluate(&self, nets: &[Lanes]) -> Signal {
+    fn evaluate(&self, nets: &[Lanes]) -> Signal {
         let left = nets[self.inputs[0]].known();
         let result = if self.kind == Kind::Not {
             let Some(value) = left else {
@@ -40,12 +73,12 @@ impl Operation {
         Signal::Bits(result & self.mask, self.width)
     }
 
-    fn run(&self, sim: &mut Simulator) {
+    pub(super) fn run(&self, sim: &mut Simulator) {
         let value = self.evaluate(&sim.view.nets);
         self.publish(sim, value);
     }
 
-    pub(super) fn publish(&self, sim: &mut Simulator, value: Signal) {
+    fn publish(&self, sim: &mut Simulator, value: Signal) {
         let lanes = Lanes::of(value, self.mask);
         sim.view.nets[self.output] = lanes;
         sim.driven[self.slot] = lanes;
@@ -203,46 +236,9 @@ pub(super) struct Plan {
 
 impl Plan {
     pub(super) fn build(sim: &Simulator, nets: &mut [Net], active_nodes: &mut Vec<usize>) -> Self {
-        let connections = &sim.view.connections;
         let count = sim.nodes.len();
-        let mut operations: Vec<_> = sim
-            .nodes
-            .iter()
-            .enumerate()
-            .map(|(index, entry)| {
-                let node = &entry.node;
-                if !Kind::GATES.contains(&node.kind)
-                    || node.async_invert != 0
-                    || node.library_options_unsupported()
-                {
-                    return None;
-                }
-                let pins = &connections.topology.pins[index];
-                let inputs = pins.inputs();
-                let outputs = pins.outputs();
-                let [output] = *outputs else {
-                    return None;
-                };
-                if !nets[output].direct() || nets[output].drivers.len() != 1 {
-                    return None;
-                }
-                let inputs = match (node.kind, inputs) {
-                    (Kind::Not, &[input]) => [input, input],
-                    (_, &[left, right]) if node.kind != Kind::Not => [left, right],
-                    _ => return None,
-                };
-                Some(Operation {
-                    node: index,
-                    slot: sim.output_starts[index],
-                    inputs,
-                    output,
-                    kind: node.kind,
-                    width: node.bits,
-                    fold: GateFold::of(node.kind),
-                    inverted: node.kind.inverted(),
-                    mask: mask(node.bits),
-                })
-            })
+        let mut operations: Vec<_> = (0..count)
+            .map(|index| Operation::compile(sim, nets, index))
             .collect();
 
         // Only admit clean single-driver dependencies and stable boundary sources.
