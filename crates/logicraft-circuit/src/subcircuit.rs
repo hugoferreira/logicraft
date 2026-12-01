@@ -52,6 +52,12 @@ pub struct Port {
 }
 
 impl Port {
+    /// The parent supplies the value for an input, including a bidirectional
+    /// terminal. Inside the definition, a direct control may not overwrite it.
+    pub fn driven_from_parent(&self) -> bool {
+        !self.output
+    }
+
     pub fn matches(&self, next: &Self) -> bool {
         match (self.id, next.id) {
             (Some(a), Some(b)) => a == b,

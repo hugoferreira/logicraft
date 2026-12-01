@@ -238,9 +238,7 @@ impl Workbench {
         let public_inputs: HashSet<_> = self
             .module_view()
             .into_iter()
-            .flat_map(|view| &view.module.ports)
-            .filter(|port| !port.output)
-            .map(|port| port.node)
+            .flat_map(|view| view.parent_driven_nodes())
             .collect();
         let mut writes = Vec::with_capacity(values.len());
         for entry in values {
@@ -265,9 +263,7 @@ impl Workbench {
         }
         let mut instance_values = HashMap::new();
         if in_instance {
-            if !self.settle() || self.view_scope().is_none() {
-                return Err("The active subcircuit has no current simulation frame.".into());
-            }
+            self.require_instance_sample()?;
             instance_values.extend(writes.iter().copied());
             self.queue_instance_inputs(
                 writes.iter().map(|&(index, signal)| (index, Some(signal))).collect(),
@@ -308,58 +304,30 @@ impl Workbench {
         Ok(reply)
     }
 
-    pub(super) fn tool_press_visible(&mut self, a: &Args) -> Reply {
-        if self.module_view().is_some() {
-            let circuit = self.visible_circuit();
-            let index = node_index(
-                a.get("component").ok_or("missing `component`")?,
-                circuit.nodes.len(),
-            )?;
-            let node = &circuit.nodes[index];
-            if let Some(limit) = node.toggle_bit_count() {
-                return self.press_instance_bit(a, index, limit);
-            }
+    fn require_instance_sample(&mut self) -> Result<(), String> {
+        if self.settle() && self.view_scope().is_some() {
+            Ok(())
+        } else {
+            Err("The active subcircuit has no current simulation frame.".into())
         }
-        self.tool_press(a)
     }
 
-    fn press_instance_bit(&mut self, a: &Args, index: usize, limit: u8) -> Reply {
-        if text(a, "action")?.unwrap_or("click") != "click" {
-            return Err("Use `click` to toggle a switch or bus keypad key.".into());
-        }
-        let bit = a
-            .get("bit")
-            .filter(|value| !value.is_null())
-            .ok_or("name the switch or key with `bit`")?;
-        let bit = integer(bit, "`bit`")?;
-        if !(0..i64::from(limit)).contains(&bit) {
-            return Err(format!("`bit` must be between 0 and {}.", limit.saturating_sub(1)));
-        }
-        if !self.settle() || self.view_scope().is_none() {
-            return Err("The active subcircuit has no current simulation frame.".into());
-        }
-        let (_, output) = self.visible_circuit().nodes[index]
-            .positioned_pins()
-            .find(|(pin, _)| pin.output)
-            .ok_or("The control has no output pin.")?;
-        self.toggle_visible_bit(index, bit as u8);
-        let sample_current = self.settle();
-        let mut reply = json!({
-            "component": index, "did": "toggle", "action": "click", "sample_current": sample_current,
-        });
-        if sample_current {
-            reply["value"] = signal_value(self.visible_signal(output));
-        }
-        Ok(reply)
-    }
-
-    fn tool_press(&mut self, a: &Args) -> Reply {
+    pub(super) fn tool_press(&mut self, a: &Args) -> Reply {
+        let circuit = self.visible_circuit();
         let index = node_index(
             a.get("component").ok_or("missing `component`")?,
-            self.visible_circuit().nodes.len(),
+            circuit.nodes.len(),
         )?;
+        let node = &circuit.nodes[index];
+        let kind = node.kind;
+        let nested = self.module_view().is_some();
+        let toggle_bits = node.toggle_bit_count();
         let action = text(a, "action")?.unwrap_or("click");
-        if !matches!(action, "click" | "press" | "release") {
+        if nested && toggle_bits.is_some() {
+            if action != "click" {
+                return Err("Use `click` to toggle a switch or bus keypad key.".into());
+            }
+        } else if !matches!(action, "click" | "press" | "release") {
             return Err(format!(
                 "action must be click, press or release, not `{action}`"
             ));
@@ -368,36 +336,27 @@ impl Workbench {
             .get("bit")
             .filter(|value| !value.is_null())
             .map(|value| integer(value, "`bit`"))
-            .transpose()?
-            .map(|bit| u8::try_from(bit).map_err(|_| "`bit` is out of range".to_owned()))
             .transpose()?;
-        let kind = self.visible_circuit().nodes[index].kind;
-        let nested = self.module_view().is_some();
-        if nested && kind == Kind::Clock {
-            return self.press_instance_clock(index, action);
-        }
-        if nested && kind == Kind::Input {
-            return self.press_instance_input(index, action);
-        }
-        if nested
-            && kind == Kind::DigitKeypad
-            && self.visible_circuit().nodes[index].keypad_mode == KeypadMode::Tone
-        {
-            return self.press_instance_tone(index, action, bit);
-        }
-        if nested {
-            if !kind.button() {
-                self.root_editable()?;
+        let bit = if let Some(limit) = toggle_bits.filter(|_| nested) {
+            let bit = bit.ok_or("name the switch or key with `bit`")?;
+            if !(0..i64::from(limit)).contains(&bit) {
+                return Err(format!(
+                    "`bit` must be between 0 and {}.",
+                    limit.saturating_sub(1)
+                ));
             }
-            if !self.settle() || self.view_scope().is_none() {
-                return Err("The active subcircuit has no current simulation frame.".into());
-            }
-        }
-        let node = &self.visible_circuit().nodes[index];
-        let scoped_output = nested
-            .then(|| node.positioned_pins().find(|(pin, _)| pin.output))
-            .flatten()
-            .map(|(_, point)| point);
+            Some(bit as u8)
+        } else {
+            bit.map(|bit| u8::try_from(bit).map_err(|_| "`bit` is out of range".to_owned()))
+                .transpose()?
+        };
+        let scoped_output = if nested {
+            node.positioned_pins()
+                .find(|(pin, _)| pin.output)
+                .map(|(_, point)| point)
+        } else {
+            None
+        };
         let require_click = || {
             if action == "click" {
                 Ok(())
@@ -410,6 +369,7 @@ impl Workbench {
         };
         let did = match kind {
             Kind::Analog(AnalogPart::PushSwitch) => {
+                self.root_editable()?;
                 if action != "release" {
                     self.command(Command::AnalogSwitchPressed(index, true));
                 }
@@ -419,56 +379,83 @@ impl Workbench {
                 "switch"
             }
             Kind::Analog(part) if node.analog.toggle_positions(part) > 0 => {
+                self.root_editable()?;
                 require_click()?;
                 self.command(Command::ToggleAnalogSwitch(index));
                 "switch"
             }
             Kind::Clock => {
-                require_click()?;
-                if node.bits != 1 {
-                    return Err("A clock must be one bit wide to pulse.".into());
+                if nested && action != "click" {
+                    return Err(format!("Use `click` for component {index} (Clock)."));
                 }
-                self.pulse_clock(index);
+                require_click()?;
+                if nested && !self.settle() {
+                    return Err("The active subcircuit has no current simulation frame.".into());
+                }
+                let command = self.visible_clock_command(index)?;
+                if nested {
+                    scoped_output.ok_or("The clock has no output pin.")?;
+                }
+                self.command(command);
                 "clock pulse"
             }
             Kind::DigitKeypad if node.keypad_mode == KeypadMode::Tone => {
-                if bit.is_some_and(|key| key >= KEY_BITS) {
-                    return Err(format!("`bit` must be below {KEY_BITS}"));
+                if nested {
+                    self.require_instance_sample()?;
+                    scoped_output.ok_or("The tone keypad has no output pin.")?;
                 }
-                if action != "release" {
-                    let key = bit.ok_or("name the key with `bit`")?;
-                    self.command(Command::KeypadTone(index, Some(key)));
-                }
-                if action != "press" {
-                    // The runtime gives a short tap its minimum tone duration.
-                    self.command(Command::KeypadTone(index, None));
-                }
+                self.trigger_tone_key(index, action, bit)?;
                 "tone key"
             }
             Kind::DipSwitch | Kind::DigitKeypad => {
                 require_click()?;
-                let bit = bit.ok_or("name the switch or key with `bit`")?;
                 let limit = if kind == Kind::DipSwitch {
                     node.bits
                 } else {
                     KEY_BITS
                 };
+                let bit = bit.ok_or("name the switch or key with `bit`")?;
                 if bit >= limit {
                     return Err(format!("`bit` must be below {limit}"));
+                }
+                if nested {
+                    self.require_instance_sample()?;
+                    scoped_output.ok_or("The control has no output pin.")?;
                 }
                 self.toggle_visible_bit(index, bit);
                 "toggle"
             }
             Kind::Input => {
-                require_click()?;
+                if nested {
+                    if action != "click" {
+                        return Err("Use `click` to toggle a one-bit input.".into());
+                    }
+                    if self
+                        .module_view()
+                        .is_some_and(|view| view.drives_from_parent(index))
+                    {
+                        return Err(format!(
+                            "The parent drives component {index} through its public input."
+                        ));
+                    }
+                } else {
+                    require_click()?;
+                }
                 if node.bits != 1 {
                     return Err("Use `set_inputs` to drive an input wider than one bit.".into());
                 }
-                self.command(Command::ToggleInput(index));
+                if nested {
+                    scoped_output.ok_or("The input has no output pin.")?;
+                    self.require_instance_sample()?;
+                }
+                self.toggle_visible_input(index);
                 "toggle"
             }
             kind if kind.button() => {
                 let hold = node.button.mode == ButtonMode::Hold;
+                if nested {
+                    self.require_instance_sample()?;
+                }
                 let instance = self.module_view().map(|view| view.path.clone());
                 self.command(Self::button_command(
                     instance.clone(),
@@ -482,6 +469,9 @@ impl Workbench {
                 "button"
             }
             other => {
+                if nested {
+                    self.root_editable()?;
+                }
                 return Err(format!(
                     "component {index} is a {}; press works on buttons, clocks, inputs, DIP switches, keypads and analog switches",
                     other.name()
@@ -522,77 +512,6 @@ impl Workbench {
             self.command(Self::tone_key_command(instance, index, None));
         }
         Ok(())
-    }
-
-    fn press_instance_tone(&mut self, index: usize, action: &str, bit: Option<u8>) -> Reply {
-        if !self.settle() || self.view_scope().is_none() {
-            return Err("The active subcircuit has no current simulation frame.".into());
-        }
-        let (_, output) = self.visible_circuit().nodes[index]
-            .positioned_pins()
-            .find(|(pin, _)| pin.output)
-            .ok_or("The tone keypad has no output pin.")?;
-        self.trigger_tone_key(index, action, bit)?;
-        let sample_current = self.settle();
-        let mut reply = json!({
-            "component": index, "did": "tone key", "action": action, "sample_current": sample_current,
-        });
-        if sample_current {
-            reply["value"] = signal_value(self.visible_signal(output));
-        }
-        Ok(reply)
-    }
-
-    fn press_instance_input(&mut self, index: usize, action: &str) -> Reply {
-        if action != "click" {
-            return Err("Use `click` to toggle a one-bit input.".into());
-        }
-        let node = &self.visible_circuit().nodes[index];
-        if self.module_view().is_some_and(|view| view.drives_from_parent(index)) {
-            return Err(format!("The parent drives component {index} through its public input."));
-        }
-        if node.bits != 1 {
-            return Err("Use `set_inputs` to drive an input wider than one bit.".into());
-        }
-        let (_, output) = node
-            .positioned_pins()
-            .find(|(pin, _)| pin.output)
-            .ok_or("The input has no output pin.")?;
-        if !self.settle() || self.view_scope().is_none() {
-            return Err("The active subcircuit has no current simulation frame.".into());
-        }
-        self.queue_instance_inputs(vec![(index, None)]);
-        let sample_current = self.settle();
-        let mut reply = json!({
-            "component": index, "did": "toggle", "action": action, "sample_current": sample_current,
-        });
-        if sample_current {
-            reply["value"] = signal_value(self.visible_signal(output));
-        }
-        Ok(reply)
-    }
-
-    fn press_instance_clock(&mut self, index: usize, action: &str) -> Reply {
-        if action != "click" {
-            return Err(format!("Use `click` for component {index} (Clock)."));
-        }
-        if !self.settle() {
-            return Err("The active subcircuit has no current simulation frame.".into());
-        }
-        let instance = self.instance_clock_path(index)?.to_vec();
-        let (_, output) = self.visible_circuit().nodes[index]
-            .positioned_pins()
-            .next()
-            .ok_or("The clock has no output pin.")?;
-        self.command(Command::InstanceClockPulse { instance, node: index });
-        let sample_current = self.settle();
-        let mut reply = json!({
-            "component": index, "did": "clock pulse", "action": action, "sample_current": sample_current,
-        });
-        if sample_current {
-            reply["value"] = signal_value(self.visible_signal(output));
-        }
-        Ok(reply)
     }
 
     fn keyboard_target(&self, a: &Args, tool: &str) -> Result<(usize, KeyboardMode), String> {

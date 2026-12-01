@@ -1176,7 +1176,13 @@ impl Workbench {
                 value,
                 focus: true,
             });
-        } else if in_instance {
+        } else {
+            self.toggle_visible_input(index);
+        }
+    }
+
+    fn toggle_visible_input(&mut self, index: usize) {
+        if self.module_view().is_some() {
             self.queue_instance_inputs(vec![(index, None)]);
         } else {
             self.command(Command::ToggleInput(index));
@@ -1253,12 +1259,18 @@ impl Workbench {
         self.command(Command::Step);
     }
 
-    fn pulse_clock(&mut self, index: usize) {
+    fn root_clock_command(&self, index: usize) -> Result<Command, &'static str> {
         if self.circuit.nodes[index].bits != 1 {
-            self.notice = Some("Replace this clock with a one-bit clock.".into());
-            return;
+            return Err("A clock must be one bit wide to pulse.");
         }
-        self.command(Command::Pulse(index));
+        Ok(Command::Pulse(index))
+    }
+
+    fn pulse_clock(&mut self, index: usize) {
+        match self.root_clock_command(index) {
+            Ok(command) => self.command(command),
+            Err(_) => self.notice = Some("Replace this clock with a one-bit clock.".into()),
+        }
     }
 
     /// Checks the instance's P public ports and a path of depth D in expected
@@ -1270,12 +1282,7 @@ impl Workbench {
         if view.module.circuit.nodes[index].bits != 1 {
             return Err("A clock must be one bit wide to pulse.");
         }
-        if view
-            .module
-            .ports
-            .iter()
-            .any(|port| port.node == index && !port.output)
-        {
+        if view.drives_from_parent(index) {
             return Err("The parent drives this clock through its public input.");
         }
         self.view_scope()
@@ -1283,15 +1290,24 @@ impl Workbench {
             .ok_or("The active subcircuit is not simulated.")
     }
 
+    /// Resolves and copies an instance path of depth D in O(P + D) time
+    /// and O(D) space for P public ports. A root clock takes constant time and space.
+    fn visible_clock_command(&self, index: usize) -> Result<Command, &'static str> {
+        if self.module_view().is_none() {
+            return self.root_clock_command(index);
+        }
+        Ok(Command::InstanceClockPulse {
+            instance: self.instance_clock_path(index)?.to_vec(),
+            node: index,
+        })
+    }
+
     fn pulse_visible_clock(&mut self, index: usize) {
         if self.module_view().is_none() {
             self.pulse_clock(index);
         } else {
-            match self.instance_clock_path(index) {
-                Ok(instance) => self.command(Command::InstanceClockPulse {
-                    instance: instance.to_vec(),
-                    node: index,
-                }),
+            match self.visible_clock_command(index) {
+                Ok(command) => self.command(command),
                 Err(message) => self.notice = Some(message.into()),
             }
         }

@@ -68,7 +68,9 @@ impl ExpandedCircuit {
                     node,
                     scope,
                     index: i,
-                    driven_in_parent: ports.iter().any(|port| !port.output && port.node == i),
+                    driven_in_parent: ports
+                        .iter()
+                        .any(|port| port.node == i && port.driven_from_parent()),
                 }
             }));
         self.links.extend(

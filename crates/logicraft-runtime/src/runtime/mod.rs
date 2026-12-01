@@ -746,16 +746,14 @@ impl Engine {
                 self.settle(now);
                 self.restart_clock_audio(now, index);
             }
-            Command::ToggleBit(index, bit) => {
-                if self.sim.toggle_control_bit((ROOT_SCOPE, index), bit) {
-                    self.settle(now);
-                }
-            }
-            Command::InstanceToggleBit { instance, node, bit } => {
-                if let Some(scope) = self.sim.scope(&instance)
-                    && self.sim.toggle_control_bit((scope, node), bit)
-                {
-                    self.settle(now);
+            Command::ToggleBit(node, bit) => self.toggle_control_bit(ROOT_SCOPE, node, bit, now),
+            Command::InstanceToggleBit {
+                instance,
+                node,
+                bit,
+            } => {
+                if let Some(scope) = self.sim.scope(&instance) {
+                    self.toggle_control_bit(scope, node, bit, now);
                 }
             }
             Command::SetInput(index, signal) => {
@@ -983,6 +981,14 @@ impl Engine {
         let value = node.next_single_bit_value(self.sim.source_value(index));
         self.sim.set_source(index, value);
         true
+    }
+
+    /// Resolves the scoped control and queues the toggle in amortized O(1)
+    /// time and O(1) scratch, excluding settling the circuit.
+    fn toggle_control_bit(&mut self, scope: usize, node: usize, bit: u8, now: f64) {
+        if self.sim.toggle_control_bit((scope, node), bit) {
+            self.settle(now);
+        }
     }
 
     fn settle(&mut self, now: f64) {
