@@ -936,8 +936,10 @@ impl Engine {
     /// trigger armed on the removed channel is disarmed and its retained
     /// record dropped; a trigger on a later channel follows that channel,
     /// and a retained record keeps its remaining columns.
-    /// With C channels and up to R rows per capture, time is O(C × (R + 1)).
-    /// Extra space is O(1) in place, or O(C × (R + 1)) if a shared frame is cloned.
+    /// With C channels and R rows across both captures, compaction takes
+    /// O(C × (R + 1)) time and O(1) auxiliary space. Copy-on-write can add
+    /// O(B) time and space for B bytes of owned data in shared channel lists
+    /// and the retained frame, including its signals and instruction history.
     fn remove_digital_trace(&mut self, column: usize) {
         if !self
             .timing
