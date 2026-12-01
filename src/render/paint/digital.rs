@@ -1413,14 +1413,33 @@ impl Component<'_> {
         self.label_above(5.0, 11.0);
     }
 
-    /// A box with abbreviated pin names, for arithmetic, memory, plexers and
-    /// flip-flops.
+    /// An advanced component with abbreviated pin names. For P pins and L
+    /// caption characters, drawing takes O(P + L) time and space.
     fn advanced(&self) {
         let (painter, node, bbox, outline) = (self.painter, self.node, self.bbox, self.outline);
         let kind = node.kind;
         let z = self.view.zoom;
         let (Point(left, top), Point(right, bottom)) = local_bounds(node);
-        if kind == Kind::SdCard {
+        let configured = node.pin_layout_columns().is_some();
+        // Taper the single-data-pin side, leaving the body envelope and
+        // every grid contact in place.
+        let (left_inset, right_inset) = match (kind, configured) {
+            (Kind::Mux, false) => (0, 14),
+            (Kind::Demux, false) => (14, 0),
+            _ => (0, 0),
+        };
+        if left_inset + right_inset > 0 {
+            self.polygon(
+                &[
+                    (left, top + left_inset),
+                    (right, top + right_inset),
+                    (right, bottom - right_inset),
+                    (left, bottom - left_inset),
+                ],
+                self.fill,
+                outline,
+            );
+        } else if kind == Kind::SdCard {
             self.polygon(
                 &[
                     (left + 3, top),
@@ -1450,7 +1469,6 @@ impl Component<'_> {
         } else {
             &node.label
         };
-        let configured = node.pin_layout_columns().is_some();
         let (caption_pos, caption_align) = if kind == Kind::Decoder && !configured {
             let align = match node.rotation {
                 1 => Align2::CENTER_TOP,
@@ -1473,9 +1491,14 @@ impl Component<'_> {
         for pin in node.pins() {
             let Point(x, y) = pin.offset;
             if !configured && kind.has_selector() && pin.name == "Select" {
-                // The select pin stands off the top or bottom edge. Its lead
-                // runs to that edge and its name sits just inside it.
-                let (edge, inward) = if y < top { (top, 6) } else { (bottom, -6) };
+                // Select is centered between the columns, so its vertical
+                // lead meets the midpoint of the top or bottom edge.
+                let inset = (left_inset + right_inset) / 2;
+                let (edge, inward) = if y < top {
+                    (top + inset, 6)
+                } else {
+                    (bottom - inset, -6)
+                };
                 self.line((x, y), (x, edge), outline);
                 if z >= 0.7 {
                     painter.text(
@@ -1763,6 +1786,82 @@ fn segment_art(painter: &Painter, node: &Node, view: &View, bits: u16, dot: bool
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn plexer_trapezoids_join_every_grid_pin_to_the_outline() {
+        let ctx = egui::Context::default();
+        let view = View {
+            origin: pos2(160.0, 160.0),
+            zoom: 0.5,
+        };
+        for kind in [Kind::Mux, Kind::Demux] {
+            let mut component = Node::new(kind, Point(120, 180), "");
+            for selector_bits in [1, 2, crate::circuit::MAX_SELECTOR_BITS] {
+                component.selector_bits = selector_bits;
+                let (Point(left, _), Point(right, _)) = local_bounds(&component);
+                for rotation in 0..4 {
+                    component.rotation = rotation;
+                    for (mirrored, flipped) in
+                        [(false, false), (false, true), (true, false), (true, true)]
+                    {
+                        component.mirrored = mirrored;
+                        component.flip_selector = flipped;
+                        let mut frame = ctx.run_ui(egui::RawInput::default(), |ui| {
+                            node(
+                                ui.painter(),
+                                &view,
+                                &component,
+                                Signal::Z,
+                                NodeStyle::default(),
+                                |_| Signal::Z,
+                            );
+                        });
+                        frame.textures_delta.clear();
+                        let outline = frame
+                            .shapes
+                            .iter()
+                            .find_map(|shape| match &shape.shape {
+                                Shape::Path(path) if path.closed && path.points.len() == 4 => {
+                                    Some(&path.points)
+                                }
+                                _ => None,
+                            })
+                            .expect("the body is a filled four-sided path");
+                        let [tl, tr, br, bl] = outline[..] else {
+                            unreachable!()
+                        };
+                        let long_side = if kind == Kind::Mux {
+                            (tl, bl)
+                        } else {
+                            (tr, br)
+                        };
+                        let short_side = if kind == Kind::Mux {
+                            (tr, br)
+                        } else {
+                            (tl, bl)
+                        };
+                        assert!(
+                            long_side.0.distance(long_side.1) > short_side.0.distance(short_side.1)
+                        );
+                        for (pin, contact) in component.positioned_pins() {
+                            assert_eq!((contact.0 % GRID, contact.1 % GRID), (0, 0));
+                            let join = if pin.name == "Select" {
+                                let (a, b) = if flipped { (tl, tr) } else { (bl, br) };
+                                a.lerp(b, 0.5)
+                            } else {
+                                let Point(x, y) = pin.offset;
+                                view.at(component.transform(Point(x.clamp(left, right), y)))
+                            };
+                            let lead = [view.at(contact), join];
+                            assert!(frame.shapes.iter().any(|shape| {
+                                matches!(&shape.shape, Shape::LineSegment { points, .. } if *points == lead)
+                            }), "{kind:?} {selector_bits} bits, rotation {rotation}, mirrored {mirrored}, flipped {flipped}: {pin:?}");
+                        }
+                    }
+                }
+            }
+        }
+    }
 
     #[test]
     fn keyboard_pin_captions_fit_inside_the_body_without_overlaps() {
