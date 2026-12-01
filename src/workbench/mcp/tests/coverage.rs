@@ -213,6 +213,54 @@ fn a_replacement_document_is_one_edit_of_the_same_domain() {
     assert_eq!(session.editor.circuit.nodes.len(), 6);
 }
 
+fn scope_channel(scope: &Value, label: &str) -> u64 {
+    scope["channels"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|channel| channel["label"] == label)
+        .unwrap_or_else(|| panic!("no {label} channel in {scope}"))["channel"]
+        .as_u64()
+        .unwrap()
+}
+
+fn set_input(session: &mut Session, component: u64, high: bool) {
+    session.call(
+        "set_inputs",
+        json!({"values": [{"component": component, "value": u64::from(high)}]}),
+    );
+}
+
+fn clock_rising_bit(session: &mut Session, data: u64, clock: u64, high: bool) {
+    set_input(session, data, high);
+    set_input(session, clock, true);
+    set_input(session, clock, false);
+}
+
+fn assert_decoded(capture: &Value, expected: &[&str]) -> Vec<(u64, u64)> {
+    let events = capture["decoded"].as_array().expect("decoded event list");
+    let labels: Vec<_> = events
+        .iter()
+        .map(|event| event["label"].as_str().unwrap())
+        .collect();
+    assert_eq!(labels, expected);
+    let spans: Vec<_> = events
+        .iter()
+        .map(|event| {
+            let first = event["first_update"].as_u64().unwrap();
+            let last = event["last_update"].as_u64().unwrap();
+            assert_eq!(event["error"], false, "{event}");
+            assert!(first <= last, "reversed event span: {event}");
+            (first, last)
+        })
+        .collect();
+    assert!(
+        spans.windows(2).all(|pair| pair[0].1 < pair[1].0),
+        "overlapping or unordered {labels:?} spans: {spans:?}"
+    );
+    spans
+}
+
 #[test]
 fn typed_text_reaches_a_terminal_and_decodes_from_the_scope() {
     let mut session = Session::new();
@@ -224,13 +272,7 @@ fn typed_text_reaches_a_terminal_and_decodes_from_the_scope() {
         "scope_configure",
         json!({"open": true, "depth": 512, "add": [{"at": {"component": 0, "pin": "TX"}, "label": "TX"}]}),
     );
-    let channel = scope["channels"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .find(|channel| channel["label"] == "TX")
-        .expect("the added net is a channel")["channel"]
-        .clone();
+    let channel = scope_channel(&scope, "TX");
 
     let typed = session.call("type_text", json!({"component": 0, "text": "Ok"}));
     assert_eq!(typed["bytes_sent"], 2);
@@ -269,8 +311,16 @@ fn typed_text_reaches_a_terminal_and_decodes_from_the_scope() {
     );
 }
 
-#[test]
-fn an_i2c_write_decode_from_the_scope() {
+#[rstest]
+#[case::write(false, &["START", "0x50 W ACK", "0x52 NACK", "STOP"])]
+#[case::read_after_restart(
+    true,
+    &["START", "0x50 W ACK", "0x52 ACK", "RESTART", "0x50 R ACK", "0xC3 ACK", "0x96 NACK", "STOP"],
+)]
+fn an_i2c_transaction_decodes_from_the_scope(
+    #[case] read_after_restart: bool,
+    #[case] expected: &[&str],
+) {
     let mut session = Session::new();
     session.call("new_circuit", json!({"discard_changes": true}));
     session.call(
@@ -287,77 +337,48 @@ fn an_i2c_write_decode_from_the_scope() {
             {"at": {"component": 1}, "label": "SCL"},
         ]}),
     );
-    let channel = |label: &str| {
-        scope["channels"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .find(|channel| channel["label"] == label)
-            .unwrap_or_else(|| panic!("no {label} channel in {scope}"))["channel"]
-            .as_u64()
-            .unwrap()
-    };
-    let (sda, scl) = (channel("SDA"), channel("SCL"));
+    let (sda, scl) = (scope_channel(&scope, "SDA"), scope_channel(&scope, "SCL"));
 
-    let set = |session: &mut Session, component: u64, value: u64| {
-        session.call(
-            "set_inputs",
-            json!({"values": [{"component": component, "value": value}]}),
-        );
-    };
-    // One I²C bit: the data line is set while the clock is low, the bit is
-    // sampled on the rising edge, and the clock falls again.
-    let pulse = |session: &mut Session, data: bool| {
-        set(session, 0, u64::from(data));
-        set(session, 1, 1);
-        set(session, 1, 0);
-    };
     let byte = |session: &mut Session, byte: u8, ack: bool| {
-        for shift in (0..8).rev() {
-            pulse(session, byte & (1 << shift) != 0);
+        for shift in (0..u8::BITS).rev() {
+            clock_rising_bit(session, 0, 1, byte & (1 << shift) != 0);
         }
         // The ninth pulse is the acknowledgement: low for ACK, high for NACK.
-        pulse(session, !ack);
+        clock_rising_bit(session, 0, 1, !ack);
     };
 
-    // Idle high, then a start, a write to 0x50 with ACK, a data byte with
-    // NACK, and a stop.
-    set(&mut session, 0, 1);
-    set(&mut session, 1, 1);
-    set(&mut session, 0, 0);
-    set(&mut session, 1, 0);
+    // Idle high, then a START and the address in write mode.
+    set_input(&mut session, 0, true);
+    set_input(&mut session, 1, true);
+    set_input(&mut session, 0, false);
+    set_input(&mut session, 1, false);
     byte(&mut session, 0xA0, true);
-    byte(&mut session, 0x52, false);
-    set(&mut session, 0, 0);
-    set(&mut session, 1, 1);
-    set(&mut session, 0, 1);
+    byte(&mut session, 0x52, read_after_restart);
+    if read_after_restart {
+        // After the register write, hold SCL high while SDA falls again.
+        set_input(&mut session, 0, true);
+        set_input(&mut session, 1, true);
+        set_input(&mut session, 0, false);
+        set_input(&mut session, 1, false);
+        byte(&mut session, 0xA1, true);
+        byte(&mut session, 0xC3, true);
+        byte(&mut session, 0x96, false);
+    }
+    set_input(&mut session, 0, false);
+    set_input(&mut session, 1, true);
+    set_input(&mut session, 0, true);
 
     let decoded = session.call(
         "scope_read",
         json!({"decode": {"protocol": "i2c", "data": sda, "clock": scl}}),
     );
-    let events = decoded["decoded"].as_array().unwrap();
-    let labels: Vec<&str> = events
-        .iter()
-        .map(|event| event["label"].as_str().unwrap())
-        .collect();
-    assert_eq!(
-        labels,
-        ["START", "0x50 W ACK", "0x52 NACK", "STOP"],
-        "{decoded}"
-    );
-    assert!(
-        events.iter().all(|event| event["error"] == false),
-        "{decoded}"
-    );
-    let updates: Vec<u64> = events
-        .iter()
-        .map(|event| event["first_update"].as_u64().unwrap())
-        .collect();
-    assert!(
-        updates.windows(2).all(|pair| pair[0] < pair[1]),
-        "events out of order: {decoded}"
-    );
+    for ((first, last), label) in assert_decoded(&decoded, expected).into_iter().zip(expected) {
+        assert_eq!(
+            first == last,
+            matches!(*label, "START" | "RESTART" | "STOP"),
+            "unexpected width of {label} span {first}..={last}"
+        );
+    }
 }
 
 #[test]
@@ -400,50 +421,23 @@ fn an_spi_command_and_its_reply_decode_from_the_scope() {
             {"at": {"component": 0, "pin": "MISO"}, "label": "MISO"},
         ]}),
     );
-    let channel = |label: &str| {
-        scope["channels"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .find(|channel| channel["label"] == label)
-            .unwrap_or_else(|| panic!("no {label} channel in {scope}"))["channel"]
-            .as_u64()
-            .unwrap()
-    };
-    let (mosi, sck, cs, miso) = (
-        channel("MOSI"),
-        channel("SCK"),
-        channel("CS#"),
-        channel("MISO"),
-    );
+    let [mosi, sck, cs, miso] =
+        ["MOSI", "SCK", "CS#", "MISO"].map(|label| scope_channel(&scope, label));
 
     // With the card selected, MISO is driven high while it has nothing to say.
-    session.call(
-        "set_inputs",
-        json!({"values": [{"component": 3, "value": 0}]}),
-    );
+    set_input(&mut session, 3, false);
     let miso_high = session.call(
         "read_signals",
         json!({"points": [{"component": 0, "pin": "MISO"}]}),
     );
     assert_eq!(miso_high["points"][0]["value"]["value"], 1, "{miso_high}");
 
-    let set = |session: &mut Session, component: u64, value: u64| {
-        session.call(
-            "set_inputs",
-            json!({"values": [{"component": component, "value": value}]}),
-        );
-    };
-    // One SPI bit: the data line is set while the clock is low, the bit is
-    // sampled on the rising edge, and the clock falls again.
     let clock_byte = |session: &mut Session, byte: u8| {
-        for shift in (0..8).rev() {
-            set(session, 2, u64::from(byte & (1 << shift) != 0));
-            set(session, 1, 1);
-            set(session, 1, 0);
+        for shift in (0..u8::BITS).rev() {
+            clock_rising_bit(session, 2, 1, byte & (1 << shift) != 0);
         }
     };
-    // CMD8 (0x48, argument 0x000001AA, CRC 0x87), then six clocks to read
+    // CMD8 (0x48, argument 0x000001AA, CRC 0x87), then six dummy bytes to read
     // the reply. The card answers R7: a leading 0xFF, then the status 0x01
     // and the echoed argument 0x000001AA.
     for byte in [0x48, 0x00, 0x00, 0x01, 0xAA, 0x87] {
@@ -452,51 +446,97 @@ fn an_spi_command_and_its_reply_decode_from_the_scope() {
     for _ in 0..6 {
         clock_byte(&mut session, 0xFF);
     }
-    set(&mut session, 3, 1);
+    set_input(&mut session, 3, true);
 
     let sent = session.call(
         "scope_read",
         json!({"decode": {"protocol": "spi", "data": mosi, "clock": sck, "select": cs}}),
     );
-    let sent: Vec<&str> = sent["decoded"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .map(|event| event["label"].as_str().unwrap())
-        .collect();
-    assert_eq!(
-        sent,
-        [
+    let sent_spans = assert_decoded(
+        &sent,
+        &[
             "0x48", "0x00", "0x00", "0x01", "0xAA", "0x87", "0xFF", "0xFF", "0xFF", "0xFF", "0xFF",
             "0xFF",
         ],
-        "{sent:?}"
     );
     let reply = session.call(
         "scope_read",
         json!({"decode": {"protocol": "spi", "data": miso, "clock": sck, "select": cs}}),
     );
-    let reply_events = reply["decoded"].as_array().unwrap();
-    let reply: Vec<&str> = reply_events
-        .iter()
-        .map(|event| event["label"].as_str().unwrap())
-        .collect();
-    assert_eq!(
-        reply,
-        [
+    let reply_spans = assert_decoded(
+        &reply,
+        &[
             "0xFF", "0xFF", "0xFF", "0xFF", "0xFF", "0xFF", "0xFF", "0x01", "0x00", "0x00", "0x01",
             "0xAA",
         ],
-        "{reply:?}"
     );
-    let updates: Vec<u64> = reply_events
-        .iter()
-        .map(|event| event["first_update"].as_u64().unwrap())
-        .collect();
-    assert!(
-        updates.windows(2).all(|pair| pair[0] < pair[1]),
-        "reply events out of order: {reply:?}"
+    assert_eq!(
+        sent_spans, reply_spans,
+        "MOSI and MISO must share clock edges"
     );
+    assert!(sent_spans.iter().all(|(first, last)| first < last));
+}
+
+#[test]
+fn spi_options_decode_selected_bytes_from_the_scope() {
+    let mut session = Session::new();
+    session.call("new_circuit", json!({"discard_changes": true}));
+    session.call(
+        "add_components",
+        json!({"components": [
+            {"kind": "input", "at": [0, 0], "label": "DATA"},
+            {"kind": "input", "at": [0, 60], "label": "SCK"},
+            {"kind": "input", "at": [0, 120], "label": "CS#", "initial": 1},
+        ]}),
+    );
+    let scope = session.call("scope_configure", json!({"open": true, "depth": 512}));
+    let [data, clock, select] = ["DATA", "SCK", "CS#"].map(|label| scope_channel(&scope, label));
+    let clock_bit = |session: &mut Session, rising: bool, falling: bool| {
+        set_input(session, 0, rising);
+        set_input(session, 1, true);
+        set_input(session, 0, falling);
+        set_input(session, 1, false);
+    };
+
+    // Deselect mid-byte, then send a complete byte while deselected.
+    set_input(&mut session, 2, false);
+    for _ in 0..3 {
+        clock_bit(&mut session, true, true);
+    }
+    set_input(&mut session, 2, true);
+    for _ in 0..u8::BITS {
+        clock_bit(&mut session, true, true);
+    }
+
+    // The selected byte carries different, non-palindromic patterns on the two edges.
+    set_input(&mut session, 2, false);
+    for shift in (0..u8::BITS).rev() {
+        clock_bit(
+            &mut session,
+            0x96 & (1 << shift) != 0,
+            0x35 & (1 << shift) != 0,
+        );
+    }
+    set_input(&mut session, 2, true);
+
+    for (falling, lsb_first, expected) in [
+        (false, false, "0x96"),
+        (false, true, "0x69"),
+        (true, false, "0x35"),
+        (true, true, "0xAC"),
+    ] {
+        let decoded = session.call(
+            "scope_read",
+            json!({"last": 1, "decode": {
+                "protocol": "spi", "data": data, "clock": clock,
+                "select": select, "falling": falling, "lsb_first": lsb_first
+            }}),
+        );
+        let (first, last) = assert_decoded(&decoded, &[expected])[0];
+        let rows = decoded["rows"].as_array().unwrap();
+        assert_eq!(rows.len(), 1);
+        assert!(first < last && last < rows[0]["update"].as_u64().unwrap());
+    }
 }
 
 #[rstest]

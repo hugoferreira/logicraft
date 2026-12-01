@@ -77,6 +77,7 @@ The [MCP tools](mcp.md) are tested at three levels. None needs a display.
 - The equivalence cases perform one action through the canvas and through a tool on two workbenches and compare the circuits and history depth.
 - `every_bundled_example_survives_reading_and_writing_back_through_the_tools` round-trips each example through `get_circuit`, `replace_circuit`, and `update_component`.
 - `the_guide_lists_exactly_the_served_tools` and `every_declared_argument_is_read_by_a_tool` fail when the guide, a schema, and the sources disagree.
+- `scope_read` decodes an I²C write and a repeated-start register read, checks that the MOSI and MISO bytes of an SD-card command share the same sample spans, and exercises SPI edge selection, bit order, and chip-select gating through the tools.
 - The two workbench properties run 96 cases by default because each case opens a workbench and draws a frame. `PROPTEST_CASES` overrides the count.
 - The screenshot case of the stdio target needs a graphics adapter. Set `LOGICRAFT_TEST_GPU=1` to run it.
 
