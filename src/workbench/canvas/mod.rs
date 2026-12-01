@@ -94,7 +94,7 @@ impl RectangleResize {
 /// Background drawn on each side of a wire, which separates it from a wire
 /// it crosses.
 const CROSSING_GAP: f32 = 4.0;
-const BUS_WIRE_WEIGHT: f32 = 1.35;
+const BUS_WIRE_WEIGHT: f32 = 1.5;
 
 /// The stretch of a wire that gets a background outline. The outline stops
 /// short of both ends, where it would cut into a wire that meets this one at
