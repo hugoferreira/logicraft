@@ -33,6 +33,8 @@ use rows::{
 pub(in crate::workbench) enum Request {
     InspectModule,
     OpenModule,
+    EditDefinition,
+    MakeUnique,
     TraceInstructions,
     BrowseMemory,
     SaveAudio,
@@ -76,6 +78,20 @@ pub(in crate::workbench) fn actions(
                 Request::OpenModule,
                 "Open definition",
                 "Use File → Chip pin layout to edit the package.",
+                true,
+            );
+            if module.embedded {
+                add(
+                    Request::EditDefinition,
+                    "Edit definition",
+                    "Change the shared definition in this document.",
+                    true,
+                );
+            }
+            add(
+                Request::MakeUnique,
+                "Make unique",
+                "Embed a separate definition for this instance.",
                 true,
             );
         }
@@ -159,8 +175,10 @@ impl Workbench {
                     self.property_row(ui, row, &mut edit);
                 }
             }
+            self.author_module_setting(ui, &mut edit.draft);
             edit.apply |= edit.fields.apply_row(ui, &original);
         });
+        module_parameters(ui, &mut edit);
         for &group in Group::ORDER {
             if group.applies(&edit.draft) {
                 ui.add_space(5.0);
@@ -169,6 +187,12 @@ impl Workbench {
         }
         let has_audio = original.kind == Kind::Speaker && self.runtime.audio_monitor().has_audio();
         let action = action_row(ui, &actions(&original, true, has_audio));
+        if original.port_id().is_none()
+            && original.parameter_id().is_none()
+            && ui.button("Create subcircuit…").clicked()
+        {
+            self.start_extraction();
+        }
         let pulse = self.live_value(ui, index, &original);
 
         let Edit {
@@ -447,6 +471,18 @@ impl Workbench {
                 ui.ctx().request_repaint();
             }
             Request::OpenModule => self.action(Action::OpenModule(index), ui.ctx()),
+            Request::EditDefinition => {
+                if let Some(module) = &node.module
+                    && let Err(error) = self.open_definition_editor(ui.ctx(), module.clone())
+                {
+                    self.notice = Some(error);
+                }
+            }
+            Request::MakeUnique => {
+                if let Err(error) = self.make_definition_unique(index) {
+                    self.notice = Some(error);
+                }
+            }
             Request::TraceInstructions => self.trace_instructions(index, node),
             Request::BrowseMemory => self.browse_memory(index, node),
             Request::SaveAudio => {
@@ -465,6 +501,72 @@ impl Workbench {
             }
             Request::PulseClock => self.pulse_clock(index),
         }
+    }
+}
+
+fn module_parameters(ui: &mut Ui, edit: &mut Edit<'_>) {
+    let Some(module) = edit
+        .draft
+        .module
+        .as_ref()
+        .filter(|module| module.parameters().next().is_some())
+    else {
+        return;
+    };
+    inspector_section(ui, "PARAMETERS");
+    let values = &mut edit.fields.module_values;
+    let stored = edit.draft.parameter_overrides();
+    let mut apply = false;
+    let mut reset = false;
+    let mut replacement = None;
+    inspector_card(ui, |ui| {
+        for (node, id) in module.parameters() {
+            let effective = stored
+                .and_then(|overrides| overrides.get(&id).copied())
+                .unwrap_or(node.initial);
+            let input = values.entry(id).or_insert_with(|| effective.to_string());
+            ui.push_id(id, |ui| {
+                let field = Property::inspector(node.label.as_str()).text(ui, input, "");
+                apply |= entered(ui, &field);
+            });
+        }
+        ui.horizontal(|ui| {
+            apply |= ui.button("Apply parameters").clicked();
+            reset = ui.button("Use defaults").clicked();
+        });
+        if reset {
+            values.clear();
+        } else if apply {
+            let parsed = module
+                .parameters()
+                .map(|(node, id)| {
+                    crate::circuit::number(&values[&id])
+                        .map(|value| (id, value, node.initial))
+                        .ok_or_else(|| format!("{} needs an unsigned integer.", node.label))
+                })
+                .collect::<Result<Vec<_>, _>>()
+                .and_then(|values| {
+                    let values = values
+                        .into_iter()
+                        .filter_map(|(id, value, default)| {
+                            (value != default).then_some((id, value))
+                        })
+                        .collect();
+                    module.validate_overrides(&values)?;
+                    Ok(values)
+                });
+            match parsed {
+                Ok(values) => {
+                    replacement = Some((!values.is_empty()).then(|| {
+                        std::sync::Arc::new(crate::subcircuit::ModuleSetting::Overrides(values))
+                    }))
+                }
+                Err(error) => warning(ui, &error),
+            }
+        }
+    });
+    if let Some(setting) = if reset { Some(None) } else { replacement } {
+        edit.draft.module_setting = setting;
     }
 }
 

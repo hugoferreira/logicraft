@@ -639,6 +639,9 @@ pub struct SignalView {
     // The lanes of each net that a component drives. A kernel may leave
     // the net of an alias route out of date. `net` reads any net.
     nets: Vec<Lanes>,
+    // A frame can carry just the nets used by the visible scopes. The
+    // simulator itself always holds the full lane state above.
+    observed: Option<(Arc<[usize]>, Vec<Signal>)>,
     wiring: Arc<Wiring>,
     pub hierarchy_truncated: bool,
     // The words of each writable memory, in the order of `bank_keys`.
@@ -778,6 +781,16 @@ impl SignalView {
     /// The value of a net. The net of an alias route follows from the nets
     /// that its lanes come from.
     fn net(&self, index: usize) -> Signal {
+        if let Some((indices, values)) = &self.observed {
+            return indices
+                .binary_search(&index)
+                .ok()
+                .map_or(Signal::Z, |at| values[at]);
+        }
+        self.resolved_net(index)
+    }
+
+    fn resolved_net(&self, index: usize) -> Signal {
         let lanes = match self.wiring.alias.get(index) {
             Some(&route) if route != NO_ROUTE => {
                 (self.wiring).lanes(&self.wiring.routes[route as usize], &self.nets)
@@ -986,6 +999,7 @@ impl Simulator {
             next_nets: Vec::new(),
             scheduler: Scheduler::FullScan,
             view: SignalView {
+                observed: None,
                 nets: (connections.masks.iter())
                     .map(|&mask| Lanes::floating(mask))
                     .collect(),
@@ -1235,6 +1249,44 @@ impl Simulator {
         self.view.sources[index] = value;
     }
 
+    /// Clocks that drive their own nets. A clock exposed as an input is
+    /// driven by the parent, even when it is a clock in the definition editor.
+    pub fn clock_nodes(&self) -> impl Iterator<Item = (usize, &Node)> {
+        self.nodes
+            .iter()
+            .enumerate()
+            .filter(|(_, entry)| entry.node.kind == Kind::Clock && !entry.driven_in_parent())
+            .map(|(index, entry)| (index, &entry.node))
+    }
+
+    pub fn toggle_clock(&mut self, index: usize) -> Signal {
+        let value = self.nodes[index]
+            .node
+            .next_single_bit_value(self.view.sources[index]);
+        self.set_source(index, value);
+        value
+    }
+
+    pub fn previous_clock_indices<'a>(
+        &'a self,
+        next: &'a Self,
+        before: &Circuit,
+        after: &Circuit,
+        positions: &'a crate::circuit::EditPositions,
+    ) -> impl Iterator<Item = Option<usize>> + 'a {
+        let scopes = self.previous_scope_starts(next, before, after, positions);
+        next.clock_nodes()
+            .filter(|(_, node)| node.realtime && !node.clock_unpaced())
+            .map(move |(index, _)| {
+                let entry = &next.nodes[index];
+                if entry.scope == ROOT_SCOPE {
+                    positions.before_index(entry.index)
+                } else {
+                    scopes[entry.scope - 1].map(|start| start + entry.index)
+                }
+            })
+    }
+
     fn runtime_index(&self, key: ScopedNode) -> Option<usize> {
         let (scope, node) = key;
         let start = if scope == ROOT_SCOPE {
@@ -1453,6 +1505,57 @@ impl Simulator {
 
     pub fn signal_view(&self) -> SignalView {
         self.view.clone()
+    }
+
+    /// Build a reusable selection for publishing the root and visible instance.
+    pub fn observed_nets(&self, instance: &[usize]) -> Option<Arc<[usize]>> {
+        if self.view.scopes.is_empty() {
+            return None;
+        }
+        let scope = self.scope(instance).unwrap_or(ROOT_SCOPE);
+        let mut indices: Vec<_> = self
+            .view
+            .connections
+            .topology
+            .points
+            .iter()
+            .filter_map(|(&(owner, _), &net)| {
+                (owner == ROOT_SCOPE || owner == scope).then_some(net)
+            })
+            .collect();
+        indices.sort_unstable();
+        indices.dedup();
+        // A dense copy is cheaper when most lanes would be visible anyway.
+        (indices.len().saturating_mul(2) < self.view.nets.len()).then(|| Arc::from(indices))
+    }
+
+    pub fn observed_signal_view(&self, indices: &Arc<[usize]>) -> SignalView {
+        let view = &self.view;
+        let root_count = self
+            .scope_starts
+            .first()
+            .copied()
+            .unwrap_or(view.sources.len());
+        SignalView {
+            connections: view.connections.clone(),
+            scopes: view.scopes.clone(),
+            sources: view.sources[..root_count].to_vec(),
+            nets: Vec::new(),
+            observed: Some((
+                indices.clone(),
+                indices.iter().map(|&net| view.resolved_net(net)).collect(),
+            )),
+            wiring: view.wiring.clone(),
+            hierarchy_truncated: view.hierarchy_truncated,
+            banks: view.banks.clone(),
+            bank_keys: view.bank_keys.clone(),
+            matrices: view.matrices.clone(),
+            terminals: view.terminals.clone(),
+            mounted_sd_images: view.mounted_sd_images.clone(),
+            sd_errors: view.sd_errors.clone(),
+            oscillating: view.oscillating,
+            root_nodes: view.root_nodes.clone(),
+        }
     }
 
     pub fn settle(&mut self) {
