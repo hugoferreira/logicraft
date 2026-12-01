@@ -9,6 +9,7 @@ use solidcraft_mcp_server::check_arguments;
 mod coverage;
 mod equivalence;
 mod properties;
+mod scope_control;
 
 struct Session {
     ctx: Context,

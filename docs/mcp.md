@@ -44,7 +44,7 @@ Set `LOGICRAFT_MCP_TOKEN` to at least 16 printable characters to keep one token 
 | Read | `get_circuit`, `list_components`, `describe_component`, `list_issues` |
 | Edit | `add_components`, `update_component`, `move_items`, `remove_items`, `duplicate_items`, `connect`, `add_wires`, `replace_circuit`, `set_chip_layout`, `subcircuit`, `undo`, `redo` |
 | Simulate | `set_simulation`, `step`, `wait`, `set_inputs`, `press`, `type_text`, `read_signals`, `read_display` |
-| Analyse | `truth_table`, `scope_configure`, `scope_read`, `memory_read`, `memory_write`, `cpu_trace` |
+| Analyse | `truth_table`, `scope_configure`, `scope_control`, `scope_read`, `memory_read`, `memory_write`, `cpu_trace` |
 | View | `set_view`, `screenshot` |
 
 The resource `logicraft://circuit` is the open circuit as a native document.
@@ -70,6 +70,7 @@ The resource `logicraft://circuit` is the open circuit as a native document.
 | Conflict navigation and warnings | `list_issues` |
 | Truth table (**F9**) and its CSV export | `truth_table` |
 | Scope (**F6**): traces, depth, measurements, decoding, CSV and VCD export | `scope_configure`, `scope_read` |
+| Scope acquisition mode, trigger settings, **Arm trigger**, **Freeze**, persistence | `scope_control` |
 | **Browse memory…** and **Instruction trace…** | `memory_read`, `memory_write`, `cpu_trace` |
 | Tabs, subcircuit views, zoom, panels, selection, **Find component…** | `set_view`, `get_circuit` |
 
@@ -81,8 +82,7 @@ The tables list what a person can do in the window that no tool does, and the li
 
 | Feature | Status | Alternative |
 | --- | --- | --- |
-| Scope trigger: mode, channel, edge, level, hysteresis, pre-trigger, hold-off | None | `scope_read` returns the live recording. |
-| Scope persistence, cursors and markers, **Freeze**, zoom and pan, hiding a channel, the floating scope window, the digital time axis choice | None | `scope_read` with `last` selects the latest samples. |
+| Scope cursors and markers, zoom and pan, hiding a channel, the floating scope window, the digital time axis choice | None | `scope_read` with `last` selects the latest samples of the current capture. |
 | **Model libraries…**: creating, importing, reloading and saving preset libraries | None | Set a part's model with the `opAmp` or `semiconductor` property. |
 | Characteristic curves and plot conditions in the model Inspector | None | None |
 | **Insert image** for an SD card | None. `sdImage` and `sdSizeMiB` can be set, but the image is never mounted. | None |
@@ -116,6 +116,17 @@ The tables list what a person can do in the window that no tool does, and the li
 | `screenshot` | Draws the whole window, 480 to 4096 points on each side. A session without a window needs a graphics adapter. Floating dialogs of the real window are drawn in the copy, not captured from the screen. |
 | `list_examples`, `open_example` | The installed libraries are found through their environment variable or default location only. |
 | Reading tools | A tool waits up to two seconds for the simulation worker. A reply after a longer delay carries the last frame received and is not marked as stale. |
+
+### Scope capture controls
+
+Open the scope with `scope_configure {"open": true}` before calling `scope_control`.
+Call `scope_control {}` to read the current settings and whether the capture is frozen, waiting for a trigger, or holding a sweep. The returned `trigger_sample` is the zero-based position of the trigger in the full capture, or null when there is no triggered sweep.
+
+For example, `scope_control {"mode":"single","channel":0,"edge":"rising","samples":64,"pretrigger":25}` arms channel 0 and captures one sweep. `rearm: true` waits for a new edge in single mode. Use `samples: 0` for the default record length. Analog channels take `level` and `hysteresis` in their reported units. Digital triggers use one-bit channels.
+
+`frozen: true` holds the current capture while the simulation continues. Set it to false to resume. Use `persistence` to select `off`, `fade`, or `hold` and `clear_persistence: true` to clear earlier sweeps. These controls change the scope session only and leave circuit history and saved files untouched.
+
+`scope_read` reads the live, frozen, or triggered capture. In Normal and Single modes it reports when the trigger is still waiting. On a completed sweep, rows, measurements, exports, and decoded events use the triggered record. `last` limits rows and measurements within that record.
 
 ### Protocol and session
 

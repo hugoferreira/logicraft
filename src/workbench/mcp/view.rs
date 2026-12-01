@@ -175,7 +175,7 @@ impl Workbench {
         self.matrix_textures.get_mut().clear();
         let capture = Context::default();
         configure(&capture);
-        let time = env.ctx.input(|input| input.time);
+        let time = env.scope_time();
         let frame = |editor: &mut Self, time: f64| {
             let mut raw = egui::RawInput {
                 screen_rect: Some(Rect::from_min_size(Pos2::ZERO, size)),

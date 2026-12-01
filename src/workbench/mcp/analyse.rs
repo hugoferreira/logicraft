@@ -1,22 +1,41 @@
 //! Tools for the truth table, the scope, memories, and the instruction trace.
-use super::{Args, Reply, flag, index_or, integer, node_index, signal_value, text};
+use super::{Args, Env, Reply, flag, index_or, integer, node_index, signal_value, text};
 use crate::analog::{TRACE_CHANNELS, TraceTarget};
 use crate::circuit::{Kind, Signal, mask};
 use crate::rom::RomImage;
 use crate::runtime::{Command, MAX_HISTORY_LENGTH, SimulationFrame};
-use crate::scope::{self, Capture};
+use crate::scope::{self, Capture, ScopeView};
 use crate::sim::TruthTable;
 use crate::workbench::{Analysis, Workbench};
 use logicraft_trace::decode::{self, Spi};
 use logicraft_trace::measurements::{Sampling, measure};
 use serde_json::{Value, json};
-use std::path::PathBuf;
+use std::{ops::Range, path::PathBuf};
 use std::sync::Arc;
 
 const MAX_TRUTH_ROWS: usize = 4096;
 const MAX_SCOPE_ROWS: usize = 4096;
 const MAX_MEMORY_WORDS: usize = 4096;
 const MAX_TEXT_BYTES: usize = 256 << 10;
+
+// Advances acquisition in O(R) time and O(1) scratch for R samples in
+// the live and worker frames. The range indexes the frame held by the view.
+fn scope_record<T: Capture>(
+    view: &mut ScopeView<T>,
+    live: &Arc<T>,
+    now: f64,
+) -> Result<Range<usize>, String> {
+    view.update_capture(live, now);
+    if view.waiting_for_trigger() {
+        return Err("The scope is waiting for a trigger.".into());
+    }
+    Ok(view.export_range(view.frame(live).sample_count()))
+}
+
+fn last_samples(a: &Args, record: &Range<usize>) -> Result<Range<usize>, String> {
+    let last = index_or(a, "last", 64)?.min(MAX_SCOPE_ROWS);
+    Ok(record.end.saturating_sub(last).max(record.start)..record.end)
+}
 
 impl Workbench {
     pub(super) fn tool_truth_table(&mut self, a: &Args) -> Reply {
@@ -194,6 +213,7 @@ impl Workbench {
             self.timing_view.maintain_history_depth(depth);
             self.command(Command::TraceDepth(depth));
         }
+        self.sync_scope_trigger();
         self.settle();
         Ok(json!({
             "open": self.analysis == Some(Analysis::Timing),
@@ -206,13 +226,11 @@ impl Workbench {
         }))
     }
 
-    fn digital_capture(&self, a: &Args, frame: &SimulationFrame) -> Reply {
-        let length = frame.trace.len();
-        let last = index_or(a, "last", 64)?.min(MAX_SCOPE_ROWS);
-        let range = length.saturating_sub(last)..length;
+    fn digital_capture(&self, a: &Args, frame: &SimulationFrame, record: Range<usize>) -> Reply {
+        let range = last_samples(a, &record)?;
         let first_update = scope::first_update(frame);
         let mut reply = json!({
-            "samples": length,
+            "samples": record.len(),
             "capacity": frame.capacity(),
             "channels": self.scope_channels(),
         });
@@ -261,12 +279,12 @@ impl Workbench {
             }
         }
         if let Some(decoder) = a.get("decode").and_then(Value::as_object) {
-            reply["decoded"] = self.decode(decoder, frame)?;
+            reply["decoded"] = self.decode(decoder, frame, record)?;
         }
         Ok(reply)
     }
 
-    fn decode(&self, a: &Args, frame: &SimulationFrame) -> Reply {
+    fn decode(&self, a: &Args, frame: &SimulationFrame, record: Range<usize>) -> Reply {
         let channel = |key: &str| -> Result<Option<usize>, String> {
             let Some(value) = a.get(key).filter(|value| !value.is_null()) else {
                 return Ok(None);
@@ -304,6 +322,7 @@ impl Workbench {
         let first_update = scope::first_update(frame);
         Ok(events
             .iter()
+            .filter(|event| record.contains(&event.first) && record.contains(&event.last))
             .map(|event| {
                 json!({
                     "label": event.label,
@@ -316,27 +335,24 @@ impl Workbench {
             .collect())
     }
 
-    pub(super) fn tool_scope_read(&mut self, a: &Args) -> Reply {
+    pub(super) fn tool_scope_read(&mut self, env: &Env<'_>, a: &Args) -> Reply {
+        self.require_scope()?;
+        self.sync_scope_trigger();
         self.settle();
-        if self.analysis != Some(Analysis::Timing) {
-            return Err(
-                "The scope is closed. Open it with scope_configure {\"open\": true}.".into(),
-            );
-        }
         let format = text(a, "format")?.unwrap_or("rows");
         let path = text(a, "path")?.map(PathBuf::from);
         if path.as_ref().is_some_and(|path| !path.is_absolute()) {
             return Err("path must be absolute".into());
         }
         let analog = self.sample.analog.clone();
+        let now = env.scope_time();
         let mut reply = if let Some(sample) = &analog {
-            let frame = Arc::clone(self.analog_timing_view.frame(sample));
-            let length = frame.trace.len();
-            let last = index_or(a, "last", 64)?.min(MAX_SCOPE_ROWS);
-            let range = length.saturating_sub(last)..length;
+            let record = scope_record(&mut self.analog_timing_view, sample, now)?;
+            let frame = self.analog_timing_view.frame(sample);
+            let range = last_samples(a, &record)?;
             let slots: Vec<usize> = frame.channels().map(|(slot, _)| slot).collect();
             let mut reply = json!({
-                "samples": length,
+                "samples": record.len(),
                 "capacity": frame.capacity(),
                 "channels": self.scope_channels(),
             });
@@ -391,8 +407,9 @@ impl Workbench {
             }
             reply
         } else {
-            let frame = Arc::clone(self.timing_view.frame(&self.sample));
-            self.digital_capture(a, &frame)?
+            let record = scope_record(&mut self.timing_view, &self.sample, now)?;
+            let frame = self.timing_view.frame(&self.sample);
+            self.digital_capture(a, frame, record)?
         };
         if matches!(format, "csv" | "vcd") {
             let mut bytes = Vec::new();

@@ -18,8 +18,9 @@ Build: `list_components` gives the kinds, `describe_component` every property an
 format's names; `update_component` changes them. `move_items` moves or rotates parts and stretches their wires.\n\n\
 Verify: `list_issues` reports conflicts, width mismatches, unsupported parts and solver errors. For a digital circuit use \
 `set_inputs` and `read_signals`, or `truth_table` for combinational logic; clocked circuits advance with `step`, `press` on \
-a clock, or `wait` while running. For an analog circuit `read_signals` gives node voltages and part readings, and \
-`scope_configure` with `scope_read` records waveforms and their measurements. `screenshot` shows the window.\n\n\
+a clock, or `wait` while running. For an analog circuit `read_signals` gives node voltages and part readings. \
+`scope_configure` selects signals, `scope_control` sets triggers and capture options, and `scope_read` reads waveforms \
+and measurements. `screenshot` shows the window.\n\n\
 Files: `open_circuit` reads Logicraft, Digital, Logisim-evolution and CircuitJS1 files, `save_circuit` writes the native \
 format. Tools that replace the open circuit refuse while it has unsaved edits unless `discard_changes` is true.";
 
@@ -532,9 +533,34 @@ pub fn definitions() -> Vec<Value> {
             Effect::Edits,
         ),
         tool(
+            "scope_control",
+            "Control scope capture",
+            "Read or change the open scope's capture settings. Freeze holds the displayed capture while the simulation runs. \
+             Trigger settings are updated together and single captures can be rearmed.",
+            object(
+                json!({
+                    "mode": choice("Acquisition mode", &["live", "auto", "normal", "single"]),
+                    "channel": integer("Trigger channel from scope_configure; digital channels must be one-bit"),
+                    "edge": choice("Trigger slope", &["rising", "falling", "either"]),
+                    "level": {"type": "number", "description": "Analog trigger level in the channel's units"},
+                    "hysteresis": {"type": "number", "description": "Analog hysteresis band in the channel's units, 0 to 1,000,000"},
+                    "samples": integer("Trigger record length, from 2 to the scope capacity, or 0 for automatic"),
+                    "pretrigger": integer("Percentage of the record before the trigger, 0 to 90"),
+                    "holdoff_ms": {"type": "number", "description": "Minimum interval between triggers in simulation milliseconds, 0 to 60,000"},
+                    "rearm": boolean("Arm a single trigger for the next edge"),
+                    "frozen": boolean("Freeze the current capture or resume following new samples"),
+                    "persistence": choice("How long earlier sweeps are displayed", &["off", "fade", "hold"]),
+                    "clear_persistence": boolean("Clear earlier displayed sweeps"),
+                }),
+                &[],
+            ),
+            Effect::Edits,
+        ),
+        tool(
             "scope_read",
             "Read the scope capture",
-            "The scope's recording: the latest rows, per-channel measurements (frequency, duty, min, max, mean, RMS), \
+            "The scope's current live, frozen or triggered recording: the latest rows, per-channel measurements \
+             (frequency, duty, min, max, mean, RMS), \
              the CSV or VCD export as text or written to `path`, and UART, I²C or SPI bytes decoded from digital \
              channels.",
             object(

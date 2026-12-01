@@ -71,21 +71,17 @@ fn form<T: Capture>(ui: &mut Ui, trigger: &mut Trigger, live: &T, armed: bool) -
         .any(|(channel, _)| *channel == trigger.channel)
         && let Some((channel, _)) = sources.first()
     {
-        trigger.channel = *channel;
-        trigger.level = 0.0;
-        trigger.hysteresis = 0.0;
+        trigger.set_channel(*channel);
     }
 
     let active = trigger.mode != Mode::Live;
     ui.add_enabled_ui(active, |ui| {
         settings_group(ui, "Edge trigger", |ui| {
-            if Property::settings("Source")
+            let mut channel = trigger.channel;
+            Property::settings("Source")
                 .placeholder("Add a signal")
-                .choice(ui, &mut trigger.channel, sources.iter().copied())
-            {
-                trigger.level = 0.0;
-                trigger.hysteresis = 0.0;
-            }
+                .choice(ui, &mut channel, sources.iter().copied());
+            trigger.set_channel(channel);
             Property::settings("Slope").segments(
                 ui,
                 &mut trigger.edge,

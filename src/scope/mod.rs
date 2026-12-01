@@ -9,7 +9,8 @@ use crate::runtime::{
     HISTORY_LENGTH, MAX_HISTORY_LENGTH, SimulationFrame, TraceChannel, TriggerSpec,
 };
 use crate::widgets::{bar_button_sized, divider, icon_button};
-use acquisition::{Acquisition, Mode, Persistence, Sweep};
+pub(crate) use acquisition::{Edge, Mode, Persistence, Trigger};
+use acquisition::{Acquisition, Sweep};
 use eframe::egui::{
     self, Align2, FontId, Painter, Pos2, Rect, Sense, Stroke, Ui, Vec2, pos2, vec2,
 };
@@ -223,6 +224,60 @@ impl<T: Capture> ScopeView<T> {
             && matches!(self.acquisition.trigger.mode, Mode::Normal | Mode::Single)
     }
 
+    pub(crate) fn trigger(&self) -> Trigger {
+        self.acquisition.trigger
+    }
+
+    pub(crate) fn set_trigger(&mut self, live: &T, trigger: Trigger, rearm: bool) {
+        if trigger == self.acquisition.trigger && !rearm {
+            return;
+        }
+        self.acquisition.trigger = trigger;
+        self.follow();
+        self.visible_samples = None;
+        let arm_after = live
+            .sample_count()
+            .checked_sub(1)
+            .filter(|_| trigger.mode == Mode::Single)
+            .map(|index| live.event_key(index));
+        self.acquisition.reset(arm_after);
+    }
+
+    pub(crate) fn persistence(&self) -> Persistence {
+        self.acquisition.persistence
+    }
+
+    pub(crate) fn set_persistence(&mut self, mode: Persistence, clear: bool) {
+        if mode != self.acquisition.persistence || clear {
+            self.acquisition.persistence = mode;
+            self.acquisition.clear_persistence();
+        }
+    }
+
+    pub(crate) fn is_frozen(&self) -> bool {
+        self.frozen.is_some()
+    }
+
+    pub(crate) fn set_frozen(&mut self, live: &Arc<T>, frozen: bool) {
+        if frozen == self.is_frozen() {
+            return;
+        }
+        if frozen {
+            self.frozen = Some(Arc::clone(self.frame(live)));
+        } else {
+            self.follow();
+        }
+    }
+
+    // O(R) time and O(1) scratch for R samples across the current frames.
+    pub(crate) fn update_capture(&mut self, live: &Arc<T>, now: f64) {
+        if self.is_frozen() {
+            self.acquisition.expire_persistence(now);
+        } else {
+            self.acquisition.advance(live, now, self.visible_samples);
+        }
+    }
+
     pub(crate) fn past_sweeps(&self, now: f64) -> impl Iterator<Item = (&Sweep<T>, f32)> + Clone {
         self.acquisition.past_sweeps(now)
     }
@@ -421,12 +476,8 @@ impl<T: Capture> ScopeView<T> {
     ) -> Option<ScopeAction> {
         let mut action = None;
         let now = ui.input(|input| input.time);
-        let frozen = self.frozen.is_some();
-        if frozen {
-            self.acquisition.expire_persistence(now);
-        } else {
-            self.acquisition.advance(live, now, self.visible_samples);
-        }
+        self.update_capture(live, now);
+        let frozen = self.is_frozen();
         if let Some(delay) = self.acquisition.repaint_after(now, frozen) {
             ui.ctx().request_repaint_after(delay);
         }
@@ -613,56 +664,45 @@ impl<T: Capture> ScopeView<T> {
     }
 
     fn trigger_settings(&mut self, ui: &Ui, live: &Arc<T>, anchor: Rect) {
-        let previous = self.acquisition.trigger;
-        let trigger = &mut self.acquisition.trigger;
+        let previous = self.trigger();
+        let mut trigger = previous;
         let armed = self.acquisition.latest.is_none();
         let rearm = trigger_panel::show(
             ui.ctx(),
             ui.id().with("trigger settings"),
             anchor,
             &mut self.trigger_open,
-            trigger,
+            &mut trigger,
             live.as_ref(),
             armed,
         );
-        let single = trigger.mode == Mode::Single;
-        if *trigger != previous || rearm {
-            self.follow();
-            self.visible_samples = None;
-            self.acquisition.reset(
-                single
-                    .then(|| {
-                        live.sample_count()
-                            .checked_sub(1)
-                            .map(|index| live.event_key(index))
-                    })
-                    .flatten(),
-            );
+        if trigger != previous || rearm {
+            self.set_trigger(live.as_ref(), trigger, rearm);
             ui.ctx().request_repaint();
         }
     }
 
     fn persistence_settings(&mut self, ui: &mut Ui) {
         ui.label("Keep earlier waveforms visible.");
-        let persistence = &mut self.acquisition.persistence;
-        let previous = *persistence;
+        let previous = self.persistence();
+        let mut persistence = previous;
         for (mode, label) in [
             (Persistence::Off, "Off"),
             (Persistence::Fade, "Fade over 750 ms"),
             (Persistence::Hold, "Hold last six"),
         ] {
-            ui.selectable_value(persistence, mode, label);
+            ui.selectable_value(&mut persistence, mode, label);
         }
-        if *persistence != previous || ui.button("Clear persistence").clicked() {
-            self.acquisition.clear_persistence();
+        let clear = ui.button("Clear persistence").clicked();
+        if persistence != previous || clear {
+            self.set_persistence(persistence, clear);
             ui.ctx().request_repaint();
         }
     }
 
     fn capture_controls(&mut self, ui: &mut Ui, live: &Arc<T>) {
-        let frame = Arc::clone(self.frame(live));
-        let length = frame.sample_count();
-        let frozen = self.frozen.is_some();
+        let length = self.frame(live).sample_count();
+        let frozen = self.is_frozen();
         let (icon, hint) = if frozen {
             (Icon::Play, "Go live and follow new samples")
         } else {
@@ -672,14 +712,9 @@ impl<T: Capture> ScopeView<T> {
             )
         };
         if icon_button(ui, icon, frozen, length > 0, hint).clicked() {
-            if frozen {
-                self.follow();
-            } else {
-                self.freeze(&frame);
-            }
+            self.set_frozen(live, !frozen);
         }
-        let frame = Arc::clone(self.frame(live));
-        let length = frame.sample_count();
+        let length = self.frame(live).sample_count();
         let range = self.visible_range(length);
         if icon_button(
             ui,

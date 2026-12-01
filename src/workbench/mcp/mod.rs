@@ -9,11 +9,13 @@ use crate::format::CircuitDocument as _;
 use eframe::egui_wgpu::wgpu;
 use serde_json::{Map, Value, json};
 use solidcraft_mcp_server::{image_result, text_result};
+use std::sync::OnceLock;
 use std::time::{Duration, Instant};
 
 mod analyse;
 mod definitions;
 mod edit;
+mod scope_control;
 mod simulate;
 mod view;
 
@@ -40,6 +42,19 @@ pub struct Env<'a> {
     pub gpu: Option<Gpu>,
     /// No window is attached, so no person can answer a dialog.
     pub headless: bool,
+}
+
+impl Env<'_> {
+    fn scope_time(&self) -> f64 {
+        // An attached scope shares egui's clock. Without a window no frames
+        // advance that clock, so use monotonic elapsed time instead.
+        static START: OnceLock<Instant> = OnceLock::new();
+        if self.headless {
+            START.get_or_init(Instant::now).elapsed().as_secs_f64()
+        } else {
+            self.ctx.input(|input| input.time)
+        }
+    }
 }
 
 enum Outcome {
@@ -122,7 +137,8 @@ impl Workbench {
             "list_issues" => self.tool_list_issues(),
             "truth_table" => self.tool_truth_table(a),
             "scope_configure" => self.tool_scope_configure(a),
-            "scope_read" => self.tool_scope_read(a),
+            "scope_control" => self.tool_scope_control(env, a),
+            "scope_read" => self.tool_scope_read(env, a),
             "memory_read" => self.tool_memory_read(a),
             "memory_write" => self.tool_memory_write(a),
             "cpu_trace" => self.tool_cpu_trace(a),
