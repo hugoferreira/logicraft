@@ -1,4 +1,5 @@
 //! Schematic canvas input, rendering and navigation.
+mod bus_width;
 mod context_menu;
 pub(super) mod region;
 
@@ -119,32 +120,6 @@ fn crossing_gap([start, end]: [Pos2; 2], width: f32) -> Option<[Pos2; 2]> {
         let step = along / length * inset;
         [start + step, end - step]
     })
-}
-
-/// Draws one slash and bit count in O(1) time and space, since buses are at
-/// most 64 bits. Short segments leave too little room around their contacts.
-fn paint_bus_width(painter: &Painter, [start, end]: [Pos2; 2], bits: u8, color: Color32) {
-    let center = start.lerp(end, 0.5);
-    let delta = end - start;
-    if delta.length_sq() < 44.0 * 44.0 || !painter.clip_rect().contains(center) {
-        return;
-    }
-    // Reverse the slash for diagonal wires rising to the right so the mark
-    // crosses the wire at the same angle regardless of endpoint order.
-    let (slash, caption, align) = if delta.x * delta.y < 0.0 {
-        (vec2(5.0, 6.0), vec2(-8.0, -8.0), Align2::RIGHT_BOTTOM)
-    } else {
-        (vec2(5.0, -6.0), vec2(8.0, -8.0), Align2::LEFT_BOTTOM)
-    };
-    painter.line_segment([center - slash, center + slash], Stroke::new(1.4, color));
-    mono(
-        painter,
-        center + caption,
-        align,
-        &bits.to_string(),
-        11.0,
-        TEXT,
-    );
 }
 
 /// The label a part gets when it is placed among `existing` parts.
@@ -1130,6 +1105,7 @@ impl Workbench {
             }
         };
         let mut layers: [Vec<_>; 5] = std::array::from_fn(|_| Vec::new());
+        let mut buses = Vec::new();
         let wires = if drag.is_some() {
             crate::scene::Candidates::All(0..circuit.wires.len())
         } else {
@@ -1155,6 +1131,20 @@ impl Workbench {
             } else {
                 None
             };
+            let points = [view.at(wire.0), view.at(wire.1)];
+            let marker = if bus_widths && bits.is_some() {
+                net.as_ref().map(|net| {
+                    let index = buses.len();
+                    buses.push(bus_width::Segment {
+                        wire,
+                        points,
+                        net: net.index,
+                    });
+                    index
+                })
+            } else {
+                None
+            };
             let highlighted = highlighted_net.is_some()
                 && net.is_some_and(|net| Some(net.index) == highlighted_net);
             let layer = match signal {
@@ -1164,14 +1154,7 @@ impl Workbench {
                 Signal::Bits(_, _) => 3,
                 Signal::Conflict => 4,
             };
-            layers[layer].push((
-                selected,
-                highlighted,
-                point,
-                [view.at(wire.0), view.at(wire.1)],
-                signal,
-                bits,
-            ));
+            layers[layer].push((selected, highlighted, point, points, signal, bits, marker));
         };
         for index in wires {
             let wire = circuit.wires[index];
@@ -1192,6 +1175,7 @@ impl Workbench {
         if let Some((_, motion, transform)) = group_motion {
             motion.bridge_segments(transform, |point, wire| queue_wire(point, wire, false));
         }
+        let markers = bus_width::positions(&buses, clip);
         let width = (2.0 * view.zoom).clamp(1.3, 4.4);
         let bus_weight = width * BUS_WIRE_WEIGHT;
         let wire_width = |bits: Option<u8>| {
@@ -1209,13 +1193,15 @@ impl Workbench {
             || !self.region.wires.is_empty()
             || matches!(self.selected, Some(Selected::Wire(_)))
         {
-            for &(selected, highlighted, _, points, _, bits) in layers.iter().flatten() {
+            for &(selected, highlighted, _, points, _, bits, _) in layers.iter().flatten() {
                 if selected || highlighted {
                     paint_wire_highlight(painter, points, wire_width(bits));
                 }
             }
         }
-        for (selected, highlighted, point, points, signal, bits) in layers.into_iter().flatten() {
+        for (selected, highlighted, point, points, signal, bits, marker) in
+            layers.into_iter().flatten()
+        {
             let width = wire_width(bits);
             let color = wire_color(point, signal);
             if !highlighted
@@ -1235,8 +1221,10 @@ impl Workbench {
                 Stroke::new(if selected { width + 1.3 } else { width }, color),
                 thick_buses,
             );
-            if bus_widths && let Some(bits) = bits {
-                paint_bus_width(painter, points, bits, color);
+            if let (Some(index), Some(bits)) = (marker, bits)
+                && let Some(center) = markers[index]
+            {
+                bus_width::paint(painter, points, center, bits, color);
             }
         }
         if electrons

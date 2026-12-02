@@ -643,3 +643,36 @@ fn bus_wire_weight_and_markers_are_independent() {
         );
     }
 }
+
+#[test]
+fn separate_tunnel_runs_each_show_the_width_of_the_shared_net() {
+    let ctx = Context::default();
+    let mut editor = Workbench::new(&ctx, None, None);
+    editor.load(
+        crate::examples::Example::TunnelDisplay.circuit(),
+        "Bus through a tunnel".into(),
+        None,
+    );
+    editor.sample_simulation();
+    editor.panels.show_bus_widths = true;
+    let scope = editor.view_scope().unwrap();
+    let net_at = |point| editor.sample.signals.scoped_net(scope, point).unwrap();
+    assert_eq!(net_at(Point(100, 40)), net_at(Point(340, 100)));
+
+    let view = View {
+        origin: pos2(200.0, 160.0),
+        zoom: 1.0,
+    };
+    let mut output = ctx.run_ui(egui::RawInput::default(), |ui| {
+        editor.paint_circuit(ui.painter(), &view, None);
+    });
+    output.textures_delta.clear();
+    for center in [Point(50, 40), Point(340, 70)].map(|point| view.at(point)) {
+        let slash = vec2(5.0, -6.0);
+        assert!(output.shapes.iter().any(|entry| matches!(
+            &entry.shape,
+            egui::Shape::LineSegment { points, .. }
+                if *points == [center - slash, center + slash]
+        )));
+    }
+}
