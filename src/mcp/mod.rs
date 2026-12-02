@@ -1,7 +1,7 @@
 //! Model Context Protocol transports for the workbench tools: a session
 //! without a window over stdio, and the open window over loopback HTTP.
 use crate::workbench::Workbench;
-use crate::workbench::mcp::{Env, Gpu, INSTRUCTIONS, MAX_WAIT_MS, QUIT_DELAY, definitions};
+use crate::workbench::mcp::{Env, Gpu, INSTRUCTIONS, MAX_WAIT_MS, QUIT_DELAY, definitions, tool_definition};
 use eframe::egui::Context;
 use eframe::egui_wgpu::wgpu;
 use serde_json::{Value, json};
@@ -106,6 +106,10 @@ impl Tools for Headless {
 
     fn list(&mut self) -> Vec<Value> {
         definitions()
+    }
+
+    fn definition(&mut self, name: &str) -> Option<Value> {
+        tool_definition(name)
     }
 
     fn call(&mut self, name: &str, args: &Value) -> Value {
@@ -266,6 +270,10 @@ impl Tools for Window {
 
     fn list(&mut self) -> Vec<Value> {
         definitions()
+    }
+
+    fn definition(&mut self, name: &str) -> Option<Value> {
+        tool_definition(name)
     }
 
     fn call(&mut self, name: &str, args: &Value) -> Value {

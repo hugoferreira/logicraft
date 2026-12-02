@@ -4,6 +4,7 @@ use crate::render::paint::CanvasBackground;
 use crate::workbench::analog_ui::ELECTRON_SPEED;
 use serde_json::{Value, json};
 use solidcraft_mcp_server::{Effect, object, string, tool};
+use std::sync::OnceLock;
 
 fn signal_probe_schema() -> Value {
     object(
@@ -105,6 +106,22 @@ fn links_schema() -> Value {
 
 /// Every tool, as `tools/list` serves it.
 pub fn definitions() -> Vec<Value> {
+    catalog().to_vec()
+}
+
+pub(crate) fn tool_definition(name: &str) -> Option<Value> {
+    catalog()
+        .iter()
+        .find(|tool| tool["name"].as_str() == Some(name))
+        .cloned()
+}
+
+fn catalog() -> &'static [Value] {
+    static TOOLS: OnceLock<Vec<Value>> = OnceLock::new();
+    TOOLS.get_or_init(build_catalog)
+}
+
+fn build_catalog() -> Vec<Value> {
     let mut tools = vec![
         tool(
             "get_status",

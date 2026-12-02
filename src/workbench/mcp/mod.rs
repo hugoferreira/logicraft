@@ -25,6 +25,7 @@ mod speaker_audio;
 mod view;
 
 pub use definitions::{INSTRUCTIONS, definitions};
+pub(crate) use definitions::tool_definition;
 
 type Args = Map<String, Value>;
 type Reply = Result<Value, String>;
@@ -88,15 +89,15 @@ impl Workbench {
         let mut result = match self.mcp_dispatch(env, name, args) {
             Ok(Outcome::Json(value)) => {
                 let structured = outputs::schema(name).is_some();
-                if structured && structured_only {
-                    json!({"content": [], "structuredContent": value})
+                let mut result = if structured && structured_only {
+                    json!({"content": []})
                 } else {
-                    let mut result = text_result(value.to_string(), false);
-                    if structured {
-                        result["structuredContent"] = value;
-                    }
-                    result
+                    text_result(value.to_string(), false)
+                };
+                if structured {
+                    result["structuredContent"] = value;
                 }
+                result
             }
             Ok(Outcome::Image(png, caption)) => image_result(&png, "image/png", caption),
             Err(message) => text_result(message, true),
