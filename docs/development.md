@@ -68,10 +68,11 @@ cargo run --locked --bin logicraft-design-reference
 ```
 
 The single pane displays interactive buttons, property controls, signal
-rows, tabs, icons, and palette swatches. Change the shared implementation and
+rows, tabs, menus, icons, and palette swatches. Change the shared implementation and
 rebuild either binary to see the change.
 [Widgets](../src/widgets/) · [Palette](../src/render/paint/mod.rs) ·
-[Icons](../src/render/paint/icons/mod.rs) · [Tabs](../src/widgets/tabs.rs)
+[Icons](../src/render/paint/icons/mod.rs) · [Tabs](../src/widgets/tabs.rs) ·
+[Menus](../src/widgets/menus.rs)
 
 Add specimens and states for new primitives in the reference pane.
 [Reference source](../src/workbench/design_reference.rs)

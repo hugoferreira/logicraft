@@ -1,12 +1,13 @@
 //! Document lifecycle, save confirmation, and the File menu.
+use super::subcircuits::DefinitionSave;
 use super::{
-    AnalogTraceTarget, ChipEditor, Circuit, Command, Context, Example, History, Icon, MINT, MUTED,
-    PathBuf, RichText, Selected, Tabs, Tool, Ui, Workbench, analog_ui, bar_button, egui,
-    icon, simulation_settings, toolbar_button, vec2,
+    AnalogTraceTarget, ChipEditor, Circuit, Command, Context, Example, History, Icon, MINT,
+    PathBuf, RichText, Selected, Tabs, Tool, Ui, Workbench, analog_ui, egui, simulation_settings,
+    toolbar_button,
 };
 use crate::atomic_file::{self, Publish};
 use crate::format::CircuitDocument as _;
-use super::subcircuits::DefinitionSave;
+use crate::widgets::menus;
 use std::io::{self, BufWriter, Write};
 use std::path::Path;
 
@@ -373,9 +374,9 @@ impl Workbench {
             true,
             "Open, save, or browse example circuits",
         );
-        egui::Popup::menu(&file).width(FILE_MENU_WIDTH).show(|ui| {
+        menus::Menu::with_width(FILE_MENU_WIDTH).anchored(&file, |ui| {
             let item = |ui: &mut Ui, symbol, title, tip| {
-                bar_button(ui, symbol, title, FILE_MENU_WIDTH, false, true, tip).clicked()
+                menus::icon_action(ui, symbol, title, FILE_MENU_WIDTH, tip)
             };
             if item(
                 ui,
@@ -384,7 +385,6 @@ impl Workbench {
                 "Create an empty digital circuit",
             ) {
                 self.action(Action::New, ui.ctx());
-                ui.close();
             }
             if item(
                 ui,
@@ -393,11 +393,9 @@ impl Workbench {
                 "Create an empty analog circuit",
             ) {
                 self.action(Action::NewAnalog, ui.ctx());
-                ui.close();
             }
             if item(ui, Icon::Open, "Open…", "Open an analog or digital circuit") {
                 self.action(Action::Open, ui.ctx());
-                ui.close();
             }
             if item(
                 ui,
@@ -406,27 +404,16 @@ impl Workbench {
                 "Convert a circuit saved by another application",
             ) {
                 self.action(Action::Import, ui.ctx());
-                ui.close();
             }
-            let examples = bar_button(
+            let chosen = menus::icon_submenu(
                 ui,
                 Icon::Open,
                 "Browse examples",
                 FILE_MENU_WIDTH,
-                false,
-                true,
                 "Open a built-in analog or digital example",
+                |ui| self.example_menu(ui),
             );
-            icon(
-                ui.painter(),
-                examples.rect.right_center() - vec2(13.0, 0.0),
-                12.0,
-                MUTED,
-                Icon::Next,
-            );
-            let chosen = egui::containers::menu::SubMenu::new()
-                .show(ui, &examples, |ui| self.example_menu(ui));
-            if let Some(action) = chosen.and_then(|submenu| submenu.inner) {
+            if let Some(action) = chosen.flatten() {
                 self.action(action, ui.ctx());
                 ui.close();
             }
@@ -438,16 +425,16 @@ impl Workbench {
             };
             if item(ui, Icon::Save, save_label, save_tip) {
                 self.save(false);
-                ui.close();
             }
-            if !self.editing_definition && item(
-                ui,
-                Icon::Save,
-                "Save as…",
-                "Choose where to save the circuit",
-            ) {
+            if !self.editing_definition
+                && item(
+                    ui,
+                    Icon::Save,
+                    "Save as…",
+                    "Choose where to save the circuit",
+                )
+            {
                 self.save(true);
-                ui.close();
             }
             ui.separator();
             if item(
@@ -457,7 +444,6 @@ impl Workbench {
                 "Find a component in the circuit",
             ) {
                 self.open_finder();
-                ui.close();
             }
             if self.module_view().is_none()
                 && item(
@@ -468,7 +454,6 @@ impl Workbench {
                 )
             {
                 self.chip_editor = Some(ChipEditor::new(&self.circuit));
-                ui.close();
             }
         });
     }

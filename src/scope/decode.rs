@@ -304,7 +304,7 @@ pub(super) fn show(
             .small(),
         )
         .on_hover_text("Show decoded events in the displayed window");
-    egui::Popup::menu(&list).width(220.0).show(|ui| {
+    crate::widgets::menus::Menu::with_width(220.0).anchored(&list, |ui| {
         let events: Vec<_> = visible.clone().collect();
         if events.is_empty() {
             ui.label("No complete decoded events in this window.");

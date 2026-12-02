@@ -1,10 +1,10 @@
 //! Interactive specimens of the primitives used by the editor.
-use super::{
-    library::Library,
-    simulation_settings::execution_kernel_selector,
-};
+use super::{library::Library, simulation_settings::execution_kernel_selector};
 use crate::render::paint::{BG, BLUE, BORDER, Icon, MINT, MUTED, PALETTE, TEXT, TOP, signal_color};
-use crate::widgets::buttons::{BarButtonStyle, primary_button, run_button, styled_bar_button, toolbar_button};
+use crate::widgets::buttons::{
+    BarButtonStyle, primary_button, run_button, styled_bar_button, toolbar_button,
+};
+use crate::widgets::menus;
 use crate::widgets::tables::truth_table;
 use crate::widgets::tabs::{TAB_HEIGHT, ViewTab, ViewTabAction, ViewTabState, sidebar_tab};
 use crate::widgets::{
@@ -20,6 +20,10 @@ use crate::{
     sim::{Kernel, TruthTable},
 };
 use eframe::egui::{self, Align, Color32, Context, Layout, RichText, Sense, Ui, vec2};
+
+const NUMBER_FORMATS: [&str; 3] = ["Decimal", "Hexadecimal", "Binary"];
+const ACTIONS_MENU_WIDTH: f32 = 172.0;
+const ACTIONS_MENU: menus::Menu = menus::Menu::with_width(ACTIONS_MENU_WIDTH);
 
 /// The standalone reference for shared Logicraft UI primitives.
 pub struct DesignReference {
@@ -116,11 +120,19 @@ impl DesignReference {
                 {
                     self.selected = true;
                 }
-                if toolbar_button(ui, Icon::Hand, "Pan", 68.0, !self.selected, true, "Pan")
-                    .clicked()
-                {
+                let pan = toolbar_button(
+                    ui,
+                    Icon::Hand,
+                    "Pan",
+                    68.0,
+                    !self.selected,
+                    true,
+                    "Pan. Right-click for the actions menu.",
+                );
+                if pan.clicked() {
                     self.selected = false;
                 }
+                ACTIONS_MENU.context(&pan, |ui| self.menu_actions(ui));
                 divider(ui);
                 let _ = toolbar_button(
                     ui,
@@ -146,13 +158,16 @@ impl DesignReference {
                 }
             });
             ui.horizontal(|ui| {
-                let more = icon_button(ui, Icon::More, false, true, "Open actions menu");
-                egui::Popup::menu(&more).show(|ui| {
-                    if ui.button("Reset samples").clicked() {
-                        *self = Self::default();
-                        ui.close();
-                    }
-                });
+                let more = toolbar_button(
+                    ui,
+                    Icon::More,
+                    "Menu",
+                    72.0,
+                    false,
+                    true,
+                    "Open the actions menu",
+                );
+                ACTIONS_MENU.anchored(&more, |ui| self.menu_actions(ui));
                 if run_button(ui, self.running).clicked() {
                     self.running = !self.running;
                 }
@@ -221,6 +236,43 @@ impl DesignReference {
             .quantity(ui, &mut self.voltage, "V", -15.0..=15.0, 0.05);
     }
 
+    fn menu_actions(&mut self, ui: &mut Ui) {
+        if menus::icon_action(
+            ui,
+            Icon::Undo,
+            "Reset samples",
+            ACTIONS_MENU_WIDTH,
+            "Restore all sample controls",
+        ) {
+            *self = Self::default();
+        }
+        if let Some(Some(format)) = menus::icon_submenu(
+            ui,
+            Icon::Sliders,
+            "Number format",
+            ACTIONS_MENU_WIDTH,
+            "Choose how the sample numbers are displayed",
+            |ui| {
+                for (index, label) in NUMBER_FORMATS.into_iter().enumerate() {
+                    let row = ui.selectable_label(self.format == index, label);
+                    if menus::close_on_click(ui, row) {
+                        return Some(index);
+                    }
+                }
+                None
+            },
+        ) {
+            self.format = format;
+            ui.close();
+        }
+        ui.separator();
+        if menus::action(ui, "Copy applied voltage", self.applied_voltage.is_some())
+            && let Some(voltage) = self.applied_voltage
+        {
+            ui.ctx().copy_text(format_quantity(voltage, "V"));
+        }
+    }
+
     fn standard_controls(&mut self, ui: &mut Ui) {
         ui.add_space(10.0);
         section(ui, "STANDARD CONTROLS");
@@ -231,10 +283,9 @@ impl DesignReference {
                 ui.radio_value(&mut self.mode, 1, "Manual");
             });
             ui.add(egui::Slider::new(&mut self.level, 0..=100).text("Level"));
-            let formats = ["Decimal", "Hexadecimal", "Binary"];
             let format_label = ui.label("Number format");
-            menu_field(ui, "standalone format", formats[self.format], |ui| {
-                for (index, label) in formats.into_iter().enumerate() {
+            menu_field(ui, "standalone format", NUMBER_FORMATS[self.format], |ui| {
+                for (index, label) in NUMBER_FORMATS.into_iter().enumerate() {
                     ui.selectable_value(&mut self.format, index, label);
                 }
             })
@@ -552,9 +603,18 @@ mod tests {
     }
 
     fn click(ctx: &Context, reference: &mut DesignReference, pos: Pos2) -> FullOutput {
+        pointer_click(ctx, reference, pos, PointerButton::Primary)
+    }
+
+    fn pointer_click(
+        ctx: &Context,
+        reference: &mut DesignReference,
+        pos: Pos2,
+        button: PointerButton,
+    ) -> FullOutput {
         let pointer = |pressed| Event::PointerButton {
             pos,
-            button: PointerButton::Primary,
+            button,
             pressed,
             modifiers: Modifiers::NONE,
         };
@@ -711,6 +771,38 @@ mod tests {
             frame(&ctx, &mut reference, 1020.0, vec![Event::PointerMoved(pos)]);
             let hovered = frame(&ctx, &mut reference, 1020.0, vec![]);
             assert_eq!(hovered.platform_output.cursor_icon, cursor);
+        }
+    }
+
+    #[test]
+    fn actions_menu_handles_anchored_and_secondary_clicks() {
+        for (caption, button) in [
+            ("Menu", PointerButton::Primary),
+            ("Pan", PointerButton::Secondary),
+        ] {
+            let ctx = Context::default();
+            let mut reference = DesignReference::new(&ctx);
+            reference.level = 79;
+            let closed = frame(&ctx, &mut reference, 1020.0, vec![]);
+            assert!(label_position(&closed, "Copy applied voltage").is_none());
+            let trigger = label_position(&closed, caption).unwrap();
+            pointer_click(&ctx, &mut reference, trigger, button);
+            let open = frame(&ctx, &mut reference, 1020.0, vec![]);
+            let disabled = label_position(&open, "Copy applied voltage").unwrap();
+            let output = click(&ctx, &mut reference, disabled);
+            assert!(
+                !output
+                    .platform_output
+                    .commands
+                    .iter()
+                    .any(|command| { matches!(command, egui::OutputCommand::CopyText(_)) })
+            );
+            let open = frame(&ctx, &mut reference, 1020.0, vec![]);
+            let reset = label_position(&open, "Reset samples").unwrap();
+            click(&ctx, &mut reference, reset);
+            assert_eq!(reference.level, DesignReference::default().level);
+            let closed = frame(&ctx, &mut reference, 1020.0, vec![]);
+            assert!(label_position(&closed, "Copy applied voltage").is_none());
         }
     }
 

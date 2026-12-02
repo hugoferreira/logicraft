@@ -1,6 +1,7 @@
 //! Shared editor widgets and layouts.
 pub(crate) mod analysis_toolbar;
 pub(crate) mod buttons;
+pub(crate) mod menus;
 mod properties;
 mod segments;
 mod signals;

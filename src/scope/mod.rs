@@ -8,9 +8,9 @@ use crate::render::paint::{self, BG, BLUE, BORDER, DIM, Icon, MUTED, ORANGE, TEX
 use crate::runtime::{
     HISTORY_LENGTH, MAX_HISTORY_LENGTH, SimulationFrame, TraceChannel, TriggerSpec,
 };
-use crate::widgets::{analysis_toolbar, bar_button_sized, divider, icon_button};
-pub(crate) use acquisition::{Edge, Mode, Persistence, Trigger};
+use crate::widgets::{analysis_toolbar, bar_button_sized, divider, icon_button, menus};
 use acquisition::{Acquisition, Sweep};
+pub(crate) use acquisition::{Edge, Mode, Persistence, Trigger};
 use eframe::egui::{
     self, Align2, FontId, Painter, Pos2, Rect, Sense, Stroke, Ui, Vec2, pos2, vec2,
 };
@@ -572,10 +572,9 @@ impl<T: Capture> ScopeView<T> {
         let capture = Arc::clone(self.frame(live));
         let length = capture.sample_count();
         let range = self.visible_range(length);
-        analysis_toolbar::more_menu(options, |ui| {
-            if ui.button("Trigger settings…").clicked() {
+        analysis_toolbar::OVERFLOW_MENU.anchored(options, |ui| {
+            if menus::action(ui, "Trigger settings…", true) {
                 self.trigger_open = true;
-                ui.close();
             }
             ui.menu_button("Signals", |ui| self.signal_picker(ui, capture.channels()));
             ui.menu_button("Persistence", |ui| self.persistence_settings(ui));
@@ -605,20 +604,11 @@ impl<T: Capture> ScopeView<T> {
             }
             ui.separator();
             let can_export = length > 0 && !self.waiting_for_trigger();
-            if ui
-                .add_enabled(can_export, egui::Button::new("Export CSV…"))
-                .clicked()
-            {
+            if menus::action(ui, "Export CSV…", can_export) {
                 *action = Some(ScopeAction::ExportCsv);
-                ui.close();
             }
-            if T::SUPPORTS_VCD
-                && ui
-                    .add_enabled(can_export, egui::Button::new("Export VCD…"))
-                    .clicked()
-            {
+            if T::SUPPORTS_VCD && menus::action(ui, "Export VCD…", can_export) {
                 *action = Some(ScopeAction::ExportVcd);
-                ui.close();
             }
             ui.separator();
             let shift = (range.len() / 2).max(1) as isize;
@@ -626,15 +616,13 @@ impl<T: Capture> ScopeView<T> {
                 ("Pan earlier", range.start > 0, -shift),
                 ("Pan later", range.end < length, shift),
             ] {
-                if ui.add_enabled(enabled, egui::Button::new(label)).clicked() {
+                if menus::action(ui, label, enabled) {
                     self.move_window(&capture, delta);
-                    ui.close();
                 }
             }
             if floating {
-                if ui.button("Hide scope").clicked() {
+                if menus::action(ui, "Hide scope", true) {
                     *action = Some(ScopeAction::Close);
-                    ui.close();
                 }
             } else {
                 let label = if *expanded {
@@ -642,9 +630,8 @@ impl<T: Capture> ScopeView<T> {
                 } else {
                     "Expand dock"
                 };
-                if ui.button(label).clicked() {
+                if menus::action(ui, label, true) {
                     *expanded = !*expanded;
-                    ui.close();
                 }
             }
         });

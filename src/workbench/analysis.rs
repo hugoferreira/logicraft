@@ -1,6 +1,9 @@
 //! Workbench analysis modes, scope and truth-table panels, and data encoding.
-use super::{Command, Context, MUTED, PANEL, SAMPLE_INTERVAL, TruthTable, Ui, Workbench, egui, panel_frame, scope, text};
-use crate::widgets::{analysis_toolbar, tables::truth_table};
+use super::{
+    Command, Context, MUTED, PANEL, SAMPLE_INTERVAL, TruthTable, Ui, Workbench, egui, panel_frame,
+    scope, text,
+};
+use crate::widgets::{analysis_toolbar, menus, tables::truth_table};
 use std::io::{self, Write};
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -151,13 +154,9 @@ impl Workbench {
                 if close {
                     self.set_analysis_mode(None);
                 }
-                analysis_toolbar::more_menu(&options, |ui| {
-                    if ui
-                        .add_enabled(can_export, egui::Button::new("Export CSV…"))
-                        .clicked()
-                    {
+                analysis_toolbar::OVERFLOW_MENU.anchored(&options, |ui| {
+                    if menus::action(ui, "Export CSV…", can_export) {
                         self.save_analysis_csv(Analysis::Truth);
-                        ui.close();
                     }
                 });
             }

@@ -1,5 +1,5 @@
 //! Shared tab rendering, view title editing, and tab strip layout.
-use super::{CONTROL_RADIUS, focus_outline};
+use super::{CONTROL_RADIUS, focus_outline, menus};
 use crate::render::paint::{self, BG, BORDER, Icon, MINT, MINT_BG, MUTED, SURFACE, TEXT, icon};
 use eframe::egui::{self, Align2, FontId, Id, Rect, Response, Sense, Stroke, Ui, pos2, vec2};
 
@@ -274,20 +274,18 @@ impl ViewTab {
             } else {
                 selected.on_hover_text(title)
             };
-            selected.context_menu(|ui| {
+            menus::Menu::default().context(&selected, |ui| {
                 ui.label("View name");
                 ui.add(
                     egui::TextEdit::singleline(&mut self.title)
                         .id(id.with("title"))
                         .desired_width(150.0),
                 );
-                if ui.button("Duplicate view").clicked() {
+                if menus::action(ui, "Duplicate view", true) {
                     action = Some(ViewTabAction::Duplicate);
-                    ui.close();
                 }
-                if closable && ui.button("Close view").clicked() {
+                if closable && menus::action(ui, "Close view", true) {
                     action = Some(ViewTabAction::Close);
-                    ui.close();
                 }
             });
         }

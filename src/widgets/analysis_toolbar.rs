@@ -1,7 +1,7 @@
 //! Shared layout and actions for the analysis panels.
-use super::icon_button;
+use super::{icon_button, menus::Menu};
 use crate::render::paint::Icon;
-use eframe::egui::{self, Align, Color32, Layout, Response, RichText, Ui};
+use eframe::egui::{Align, Color32, Layout, Response, RichText, Ui};
 
 pub(crate) enum Section {
     Controls,
@@ -57,10 +57,4 @@ pub(crate) fn end_buttons(
     (close, more)
 }
 
-pub(crate) fn more_menu(button: &Response, draw: impl FnOnce(&mut Ui)) {
-    egui::Popup::menu(button).width(205.0).show(|ui| {
-        ui.spacing_mut().interact_size.y = 20.0;
-        ui.spacing_mut().item_spacing.y = 2.0;
-        draw(ui);
-    });
-}
+pub(crate) const OVERFLOW_MENU: Menu = Menu::compact(205.0);

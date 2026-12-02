@@ -1,4 +1,5 @@
 //! Right-click actions and the viewport state captured when their menu opens.
+use crate::widgets::menus;
 use crate::workbench::{
     AnalogTraceTarget, Analysis, Circuit, Command, Point, Pos2, Region, Response, Selected,
     TimingView, Tool, Ui, View, Workbench, egui,
@@ -44,7 +45,7 @@ impl Workbench {
             let paste_at = (editable && self.clipboard_paste(at).is_ok()).then_some(at);
             ui.data_mut(|data| data.insert_temp(menu_id, CanvasMenu { trace, paste_at }));
         }
-        response.context_menu(|ui| {
+        menus::Menu::default().context(response, |ui| {
             let menu = ui
                 .data(|data| data.get_temp::<CanvasMenu>(menu_id))
                 .unwrap_or_default();
@@ -70,21 +71,11 @@ impl Workbench {
         let has_items = has_components || !self.visible_circuit().wires.is_empty();
         let has_selection = self.has_selection();
         let can_edit_selection = editable && has_selection;
-        let action = |ui: &mut Ui, caption, enabled| {
-            let clicked = ui
-                .add_enabled(enabled, egui::Button::new(caption))
-                .clicked();
-            if clicked {
-                ui.close();
-            }
-            clicked
-        };
-
         let show_trace = menu.trace.is_some();
         if let Some((point, label)) = menu.trace {
-            if analog && action(ui, "Plot voltage in scope", true) {
+            if analog && menus::action(ui, "Plot voltage in scope", true) {
                 self.trace_analog(AnalogTraceTarget::Voltage(point), label);
-            } else if !analog && action(ui, "Add to timing view", true) {
+            } else if !analog && menus::action(ui, "Add to timing view", true) {
                 let (instance, label) = if let Some(view) = self.module_view() {
                     (
                         view.path.clone(),
@@ -108,26 +99,26 @@ impl Workbench {
             false
         };
         let show_create = editable && !analog && self.region.nodes.len() >= 2;
-        if show_create && action(ui, "Create subcircuit…", self.can_extract_selection()) {
+        if show_create && menus::action(ui, "Create subcircuit…", self.can_extract_selection()) {
             self.start_extraction();
         }
         if show_trace || show_module || show_create {
             ui.separator();
         }
 
-        if action(ui, "Copy", has_selection) {
+        if menus::action(ui, "Copy", has_selection) {
             self.copy_selection(ui.ctx());
         }
-        if action(ui, "Cut", can_edit_selection) {
+        if menus::action(ui, "Cut", can_edit_selection) {
             self.cut_selection(ui.ctx());
         }
-        if action(ui, "Rotate", can_edit_selection) {
+        if menus::action(ui, "Rotate", can_edit_selection) {
             self.rotate(false);
         }
-        if action(ui, "Duplicate", can_edit_selection) {
+        if menus::action(ui, "Duplicate", can_edit_selection) {
             self.duplicate_selection();
         }
-        if action(ui, "Delete", can_edit_selection) {
+        if menus::action(ui, "Delete", can_edit_selection) {
             self.delete();
         }
         let paste = ui
@@ -136,7 +127,7 @@ impl Workbench {
                 egui::Button::new("Paste"),
             )
             .on_disabled_hover_text("Copy components or wires from a circuit of the same type.");
-        if paste.clicked()
+        if menus::close_on_click(ui, paste)
             && let Some(at) = menu.paste_at
         {
             // Check again in case another app changed the clipboard while the menu was open.
@@ -144,23 +135,22 @@ impl Workbench {
                 Ok((fragment, delta)) => self.insert_region(fragment, delta),
                 Err(error) => self.notice = Some(error),
             }
-            ui.close();
         }
-        if action(ui, "Select all", has_items) {
+        if menus::action(ui, "Select all", has_items) {
             self.select_region(Region::all(self.visible_circuit()));
         }
 
         ui.separator();
-        if action(ui, "Find component…", has_components) {
+        if menus::action(ui, "Find component…", has_components) {
             self.open_finder();
         }
-        if !self.panels.map && action(ui, "Show navigation map", true) {
+        if !self.panels.map && menus::action(ui, "Show navigation map", true) {
             self.panels.map = true;
         }
-        if !self.panels.controls && action(ui, "Show canvas controls", true) {
+        if !self.panels.controls && menus::action(ui, "Show canvas controls", true) {
             self.panels.controls = true;
         }
-        if action(ui, "Fit to circuit", has_items) {
+        if menus::action(ui, "Fit to circuit", has_items) {
             self.fit = true;
         }
     }

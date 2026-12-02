@@ -6,6 +6,7 @@ use super::{
     canvas, egui, shortcuts, vec2,
 };
 use crate::circuit::EditPositions;
+use crate::widgets::menus;
 use crate::widgets::tabs::{TAB_HEIGHT, TabStrip, ViewTab, ViewTabAction, ViewTabState};
 use std::collections::BTreeMap;
 use std::rc::Rc;
@@ -536,7 +537,7 @@ impl Workbench {
                         let more = bar_button_sized(
                             ui, Icon::More, "", vec2(MORE_WIDTH, TAB_HEIGHT), false, true, "More views",
                         );
-                        egui::Popup::menu(&more).show(|ui| {
+                        menus::Menu::default().anchored(&more, |ui| {
                             ui.set_min_width(180.0);
                             ui.label(RichText::new("More views").strong());
                             egui::ScrollArea::vertical().max_height(288.0).show_rows(
@@ -594,9 +595,8 @@ impl Workbench {
                                 }
                             }
                             ui.separator();
-                            if ui.button("Keyboard shortcuts…").clicked() {
+                            if menus::action(ui, "Keyboard shortcuts…", true) {
                                 shortcuts::open(ui.ctx());
-                                ui.close();
                             }
                         });
                         if let Some((icon, label, width, tip)) = edit

@@ -5,7 +5,7 @@ use super::definitions::{
 use crate::circuit::EditPositions;
 use crate::subcircuit::ModuleSetting;
 use crate::widgets::tabs::{TAB_HEIGHT, TabFace, TabStrip};
-use crate::widgets::{divider, warning};
+use crate::widgets::{divider, menus, warning};
 use crate::workbench::{
     Arc, Circuit, Context, Icon, Module, PathBuf, Tool, Ui, Workbench, bar_button_sized, egui, vec2,
 };
@@ -197,12 +197,11 @@ impl WorkspaceGroups {
                 true,
                 "More circuit groups",
             );
-            egui::Popup::menu(&more).show(|ui| {
+            menus::Menu::default().anchored(&more, |ui| {
                 for row in 0..fit.hidden {
                     let index = fit.hidden_index(row);
-                    if ui.button(&self.entries[index].title).clicked() {
+                    if menus::action(ui, self.entries[index].title.as_str(), true) {
                         self.selected = Some(index);
-                        ui.close();
                     }
                 }
             });
