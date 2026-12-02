@@ -428,17 +428,20 @@ fn canvas_marquee_moves_connected_parts_and_supports_clipboard_edits() {
             _ => None,
         })
         .expect("selection copied to the clipboard");
-    render(
-        &mut editor,
-        vec![egui::Event::PointerGone, egui::Event::Paste(text)],
-        command,
-    );
-    assert_eq!(editor.region.nodes, [3, 4, 5]);
-    assert_eq!(editor.region.wires, [2, 3]);
-    assert_eq!(editor.circuit.nodes[3].pos, Point(-160 + GRID, GRID));
-    render(&mut editor, vec![egui::Event::Cut], command);
-    assert_eq!(editor.circuit, circuit);
-    assert!(!editor.has_selection());
+    let crlf = text.replacen('\n', "\r\n", 1);
+    for text in [text, crlf] {
+        render(
+            &mut editor,
+            vec![egui::Event::PointerGone, egui::Event::Paste(text)],
+            command,
+        );
+        assert_eq!(editor.region.nodes, [3, 4, 5]);
+        assert_eq!(editor.region.wires, [2, 3]);
+        assert_eq!(editor.circuit.nodes[3].pos, Point(-160 + GRID, GRID));
+        render(&mut editor, vec![egui::Event::Cut], command);
+        assert_eq!(editor.circuit, circuit);
+        assert!(!editor.has_selection());
+    }
 }
 
 #[test]

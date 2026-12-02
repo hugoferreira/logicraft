@@ -1448,12 +1448,7 @@ impl Workbench {
             i.events.iter().find_map(|event| match event {
                 egui::Event::Copy => Some(egui::Event::Copy),
                 egui::Event::Cut if editable => Some(egui::Event::Cut),
-                egui::Event::Paste(text)
-                    if editable
-                        && text.len() as u64
-                            <= crate::format::MAX_FILE_BYTES
-                                + region::CLIPBOARD_PREFIX.len() as u64
-                        && text.starts_with(region::CLIPBOARD_PREFIX) =>
+                egui::Event::Paste(text) if editable && region::clipboard_payload(text).is_ok() =>
                 {
                     Some(egui::Event::Paste(text.clone()))
                 }

@@ -10,6 +10,18 @@ use std::collections::BTreeSet;
 
 pub(in crate::workbench) const CLIPBOARD_PREFIX: &str = "Logicraft selection\n";
 
+/// Validate the native clipboard header and payload size in O(1) time and space.
+pub(in crate::workbench) fn clipboard_payload(text: &str) -> Result<&str, &'static str> {
+    let body = text
+        .strip_prefix(CLIPBOARD_PREFIX.trim_end_matches('\n'))
+        .and_then(|body| body.strip_prefix('\n').or_else(|| body.strip_prefix("\r\n")))
+        .ok_or("Expected a Logicraft clipboard fragment.")?;
+    if body.len() as u64 > MAX_FILE_BYTES {
+        return Err("The clipboard fragment exceeds the document size limit.");
+    }
+    Ok(body)
+}
+
 #[derive(Clone, Default)]
 pub(in crate::workbench) struct Region {
     pub nodes: Vec<usize>,
@@ -254,16 +266,7 @@ impl Workbench {
         text: &str,
         at: Option<Pos2>,
     ) -> Result<(Circuit, Point), String> {
-        let text = text
-            .split_once('\n')
-            .filter(|(header, _)| {
-                header.strip_suffix('\r').unwrap_or(header) == CLIPBOARD_PREFIX.trim_end_matches('\n')
-            })
-            .map(|(_, payload)| payload)
-            .ok_or("Expected a Logicraft clipboard fragment.")?;
-        if text.len() as u64 > MAX_FILE_BYTES {
-            return Err("The clipboard fragment exceeds the document size limit.".into());
-        }
+        let text = clipboard_payload(text)?;
         let fragment =
             Circuit::from_json(text).map_err(|error| format!("Could not paste selection. {error}"))?;
         if fragment.analog.is_some() != self.circuit.analog.is_some() {
