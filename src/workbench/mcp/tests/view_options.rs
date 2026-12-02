@@ -6,6 +6,22 @@ use eframe::egui;
 use serde_json::json;
 
 #[test]
+fn bus_display_options_are_independent_view_settings() {
+    let (person, mut agent) = pair();
+    for (patch, thick, widths) in [
+        (json!({}), false, false),
+        (json!({"thick_bus_wires": true}), true, false),
+        (json!({"show_bus_widths": true}), true, true),
+        (json!({"thick_bus_wires": false}), false, true),
+    ] {
+        let view = agent.call("set_view", patch);
+        assert_eq!(view["thick_bus_wires"], thick);
+        assert_eq!(view["show_bus_widths"], widths);
+        assert_same(&person, &agent);
+    }
+}
+
+#[test]
 fn canvas_background_selects_the_same_options_as_the_window() {
     let (mut person, mut agent) = pair();
     let initial = agent.call("set_view", json!({}));

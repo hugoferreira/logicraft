@@ -238,6 +238,8 @@ impl Workbench {
         self.change_tool(Tool::Select);
         let mut editor = Box::new(Self::headless(ctx, None));
         editor.load(circuit, target.path.to_string_lossy().into_owned(), None);
+        editor.panels.thick_bus_wires = self.panels.thick_bus_wires;
+        editor.panels.show_bus_widths = self.panels.show_bus_widths;
         editor.editing_definition = true;
         editor.last_definition_id = id;
         self.definition_edit = Some(DefinitionEdit {

@@ -571,8 +571,11 @@ impl Workbench {
                             ui.separator();
                             if self.circuit.analog.is_some() {
                                 self.analog_signal_display(ui);
-                                ui.separator();
+                            } else {
+                                ui.checkbox(&mut self.panels.thick_bus_wires, "Thicker bus wires");
+                                ui.checkbox(&mut self.panels.show_bus_widths, "Bus width markers");
                             }
+                            ui.separator();
                             ui.label(RichText::new("Canvas background").strong());
                             for (background, name) in CanvasBackground::OPTIONS {
                                 if ui

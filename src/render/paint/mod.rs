@@ -47,6 +47,16 @@ pub(crate) fn mono(p: &Painter, pos: Pos2, align: Align2, text: &str, size: f32,
     p.text(pos, align, text, FontId::monospace(size), color);
 }
 
+/// Draws a segment in O(1) time and space. An open path keeps the supplied
+/// centerline, so adjoining strokes with different widths can't snap apart.
+pub(crate) fn schematic_segment(painter: &Painter, points: [Pos2; 2], stroke: Stroke, centered: bool) {
+    if centered {
+        painter.line(points.to_vec(), stroke);
+    } else {
+        painter.line_segment(points, stroke);
+    }
+}
+
 pub struct View {
     pub origin: Pos2,
     pub zoom: f32,

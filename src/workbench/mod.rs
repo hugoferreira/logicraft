@@ -279,6 +279,8 @@ struct WorkspacePanels {
     map: bool,
     controls: bool,
     show_symbol_labels: bool,
+    thick_bus_wires: bool,
+    show_bus_widths: bool,
     background: CanvasBackground,
 }
 
@@ -291,6 +293,8 @@ impl Default for WorkspacePanels {
             map: true,
             controls: true,
             show_symbol_labels: true,
+            thick_bus_wires: false,
+            show_bus_widths: false,
             background: CanvasBackground::default(),
         }
     }
