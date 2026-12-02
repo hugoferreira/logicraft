@@ -15,6 +15,8 @@ cargo run --release --locked -- crates/logicraft-formats/examples/analog/fullrec
 
 Turn off **Automatic symbol labels** in **View options** to hide the generated names on digital logic gates, clocks and speakers. Custom labels stay visible.
 
+In a digital circuit, turn on **Thicker bus wires** to distinguish multibit wires. **Bus width markers** adds a slash and bit count on segments with room for the label. The two **View options** settings apply across the diagram and start off in a new session.
+
 ## Configure simulation
 
 Click **Solver** in the main toolbar to open **Simulation settings**. The panel has two tabs.

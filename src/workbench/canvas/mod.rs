@@ -94,6 +94,7 @@ impl RectangleResize {
 /// Background drawn on each side of a wire, which separates it from a wire
 /// it crosses.
 const CROSSING_GAP: f32 = 4.0;
+const BUS_WIRE_WEIGHT: f32 = 1.5;
 
 /// The stretch of a wire that gets a background outline. The outline stops
 /// short of both ends, where it would cut into a wire that meets this one at
@@ -106,6 +107,32 @@ fn crossing_gap([start, end]: [Pos2; 2], width: f32) -> Option<[Pos2; 2]> {
         let step = along / length * inset;
         [start + step, end - step]
     })
+}
+
+/// Draws one slash and bit count in O(1) time and space, since buses are at
+/// most 64 bits. Short segments leave too little room around their contacts.
+fn paint_bus_width(painter: &Painter, [start, end]: [Pos2; 2], bits: u8, color: Color32) {
+    let center = start.lerp(end, 0.5);
+    let delta = end - start;
+    if delta.length_sq() < 44.0 * 44.0 || !painter.clip_rect().contains(center) {
+        return;
+    }
+    // Reverse the slash for diagonal wires rising to the right so the mark
+    // crosses the wire at the same angle regardless of endpoint order.
+    let (slash, caption, align) = if delta.x * delta.y < 0.0 {
+        (vec2(5.0, 6.0), vec2(-8.0, -8.0), Align2::RIGHT_BOTTOM)
+    } else {
+        (vec2(5.0, -6.0), vec2(8.0, -8.0), Align2::LEFT_BOTTOM)
+    };
+    painter.line_segment([center - slash, center + slash], Stroke::new(1.4, color));
+    mono(
+        painter,
+        center + caption,
+        align,
+        &bits.to_string(),
+        11.0,
+        TEXT,
+    );
 }
 
 /// The label a part gets when it is placed among `existing` parts.
@@ -978,6 +1005,7 @@ impl Workbench {
                         selected: true,
                         ghost: true,
                         show_symbol_labels: self.panels.show_symbol_labels,
+                        ..Default::default()
                     },
                     |_| Signal::Z,
                 );
@@ -1220,6 +1248,9 @@ impl Workbench {
         }
 
         let electrons = self.electron_display.enabled && circuit.analog.is_some();
+        let thick_buses = self.panels.thick_bus_wires && circuit.analog.is_none();
+        let bus_widths =
+            self.panels.show_bus_widths && circuit.analog.is_none() && view.zoom >= 0.65;
         let highlighted_net = self.highlighted_net();
         let wire_color = |point, signal| {
             if electrons && !self.electron_display.show_voltage {
@@ -1244,7 +1275,24 @@ impl Workbench {
             if !wire_clip.intersects(Rect::from_two_pos(world_pos(wire.0), world_pos(wire.1))) {
                 return;
             }
-            let signal = at(point);
+            let net = scope.and_then(|scope| self.sample.signals.read_net(scope, point));
+            let signal = net.as_ref().map_or(
+                if scope.is_some() {
+                    Signal::Z
+                } else {
+                    Signal::Unknown
+                },
+                |net| net.signal(),
+            );
+            let bits = if thick_buses || bus_widths {
+                net.as_ref()
+                    .and_then(|net| net.width())
+                    .filter(|&bits| bits > 1)
+            } else {
+                None
+            };
+            let highlighted = highlighted_net.is_some()
+                && net.is_some_and(|net| Some(net.index) == highlighted_net);
             let layer = match signal {
                 Signal::Z => 0,
                 Signal::Unknown | Signal::PartialBus { .. } => 1,
@@ -1252,7 +1300,14 @@ impl Workbench {
                 Signal::Bits(_, _) => 3,
                 Signal::Conflict => 4,
             };
-            layers[layer].push((selected, point, [view.at(wire.0), view.at(wire.1)], signal));
+            layers[layer].push((
+                selected,
+                highlighted,
+                point,
+                [view.at(wire.0), view.at(wire.1)],
+                signal,
+                bits,
+            ));
         };
         for index in wires {
             let wire = circuit.wires[index];
@@ -1274,25 +1329,38 @@ impl Workbench {
             motion.bridge_segments(transform, |point, wire| queue_wire(point, wire, false));
         }
         let width = (2.0 * view.zoom).clamp(1.3, 4.4);
-        for (selected, point, points, signal) in layers.into_iter().flatten() {
-            let highlighted = highlighted_net.is_some()
-                && scope.and_then(|scope| self.sample.signals.scoped_net(scope, point))
-                    == highlighted_net;
+        let bus_weight = width * BUS_WIRE_WEIGHT;
+        for (selected, highlighted, point, points, signal, bits) in layers.into_iter().flatten() {
+            let width = if thick_buses && bits.is_some() {
+                bus_weight
+            } else {
+                width
+            };
+            let color = wire_color(point, signal);
             if highlighted || selected {
-                painter.line_segment(
+                paint::schematic_segment(
+                    painter,
                     points,
                     Stroke::new(width + 7.0, MINT.gamma_multiply(0.36)),
+                    thick_buses,
                 );
             } else if let Some(gap) = crossing_gap(points, width) {
-                painter.line_segment(gap, Stroke::new(width + CROSSING_GAP, BG));
+                paint::schematic_segment(
+                    painter,
+                    gap,
+                    Stroke::new(width + CROSSING_GAP, BG),
+                    thick_buses,
+                );
             }
-            painter.line_segment(
+            paint::schematic_segment(
+                painter,
                 points,
-                Stroke::new(
-                    if selected { width + 1.3 } else { width },
-                    wire_color(point, signal),
-                ),
+                Stroke::new(if selected { width + 1.3 } else { width }, color),
+                thick_buses,
             );
+            if bus_widths && let Some(bits) = bits {
+                paint_bus_width(painter, points, bits, color);
+            }
         }
         if electrons
             && group_motion.is_none()
@@ -1324,6 +1392,12 @@ impl Workbench {
             if wire_clip.contains(world_pos(shifted)) {
                 let radius = if count >= 3 {
                     (3.0 * view.zoom).clamp(1.5, 6.0)
+                } else if thick_buses
+                    && scope
+                        .and_then(|scope| self.sample.signals.scoped_width(scope, point))
+                        .is_some_and(|bits| bits > 1)
+                {
+                    bus_weight / 2.0
                 } else {
                     width / 2.0
                 };
@@ -1356,10 +1430,20 @@ impl Workbench {
             } else {
                 part.primary_pin.map_or(Signal::Z, at)
             };
+            let bus_port_width = if thick_buses && (node.kind.source() || node.kind.sink()) {
+                scope.zip(part.primary_pin)
+                    .and_then(|(scope, pin)| self.sample.signals.scoped_width(scope, pin))
+                    .filter(|&bits| bits > 1)
+                    .map(|_| bus_weight)
+            } else {
+                None
+            };
             let style = paint::NodeStyle {
                 selected,
                 ghost: false,
                 show_symbol_labels: self.panels.show_symbol_labels,
+                center_pin_leads: thick_buses,
+                bus_port_width,
             };
             if overview {
                 let body = view.project_rect(part.body.translate(offset));

@@ -230,6 +230,8 @@ The stdio session on Linux and Windows has yet to be exercised. The window endpo
 
 Call `set_view {}` to read the display settings. Set `canvas_background` to `dotted`, `grid`, or `none`. In an analog circuit, set `analog_display.mode` to `voltage` or `electrons`. The optional `show_voltage` overlay and `speed` multiplier (0.25–4) are kept when you switch modes. These view settings belong to the current workbench session.
 
+For digital circuits, `thick_bus_wires: true` increases the stroke weight of multibit wires and `show_bus_widths: true` draws a slash and bit count on longer bus segments. Both options start off and can be set independently.
+
 ## Read large schematics
 
 Use `get_circuit {"component_page":{"offset":128,"limit":64},"wire_page":{"offset":0,"limit":64}}` to read both lists in pages. Each page starts at a zero-based offset. Omit the offset to start at 0 and omit the limit to read up to 128 items. Each limit can be 1 to 4096.

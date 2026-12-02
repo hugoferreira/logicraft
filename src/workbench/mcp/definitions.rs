@@ -920,6 +920,8 @@ pub fn definitions() -> Vec<Value> {
                     "close_tab": boolean("Close the active tab"),
                     "fit": boolean("Fit the circuit in the canvas"),
                     "show_symbol_labels": boolean("Show automatic names on digital gates, clocks and speakers"),
+                    "thick_bus_wires": boolean("Draw multibit digital wires with a thicker stroke"),
+                    "show_bus_widths": boolean("Mark digital bus widths with a slash and bit count"),
                     "canvas_background": choice("Canvas background", &CanvasBackground::OPTIONS.map(|(background, _)| background_id(background))),
                     "analog_display": object(
                         json!({
