@@ -103,7 +103,7 @@ impl Workbench {
                 a.get("action").and_then(Value::as_str),
                 Some("apply" | "cancel")
             );
-        // A screenshot shows the window, with the bar of the definition edit.
+        // A screenshot shows the active group together with the group strip.
         if !closing_definition
             && name != "screenshot"
             && name != "quit"
@@ -277,6 +277,9 @@ impl Workbench {
     }
 
     fn confirm_discard(&self, a: &Args) -> Result<(), String> {
+        if self.has_dirty_subcircuit_tabs() && !flag(a, "discard_changes") {
+            return Err("There are unsaved changes in an open subcircuit group.".into());
+        }
         if self.dirty() && !flag(a, "discard_changes") {
             return Err(format!(
                 "“{}” has unsaved edits. Save it with save_circuit, or pass discard_changes: true.",

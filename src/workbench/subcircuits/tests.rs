@@ -176,8 +176,8 @@ fn nested_document() -> (Circuit, [Arc<Module>; 3]) {
 }
 
 #[test]
-fn nested_definition_bar_keeps_its_actions_visible_with_long_titles() {
-    let leaf = source("Leaf definition ".repeat(7).trim_end(), Vec::new());
+fn nested_definition_edit_keeps_actions_in_the_toolbar_with_long_titles() {
+    let leaf = source("Leaf", Vec::new());
     let middle = source(
         "Middle definition ".repeat(7).trim_end(),
         vec![
@@ -199,19 +199,12 @@ fn nested_definition_bar_keeps_its_actions_visible_with_long_titles() {
         "Top-level document ".repeat(7).trim_end().into(),
         None,
     );
-    for definition in [outer, middle.clone(), leaf.clone()] {
-        workbench
-            .innermost_editor()
-            .open_definition_editor(&ctx, definition)
-            .unwrap();
-    }
-
     let frame = |workbench: &mut Workbench, events| {
         let mut output = ctx.run_ui(
             egui::RawInput {
                 screen_rect: Some(egui::Rect::from_min_size(
                     egui::Pos2::ZERO,
-                    egui::vec2(480.0, 480.0),
+                    egui::vec2(1352.0, 816.0),
                 )),
                 events,
                 ..Default::default()
@@ -254,21 +247,74 @@ fn nested_definition_bar_keeps_its_actions_visible_with_long_titles() {
     };
 
     frame(&mut workbench, vec![]);
+    let parent = frame(&mut workbench, vec![]);
+    for definition in [outer, middle.clone(), leaf] {
+        workbench
+            .innermost_editor()
+            .open_definition_editor(&ctx, definition)
+            .unwrap();
+    }
     let clean = frame(&mut workbench, vec![]);
-    assert!(label(&clean, "No changes").is_some());
-    assert!(label(&clean, "Close").is_some());
+    let apply_tint = |output: &egui::FullOutput| {
+        output.shapes.iter().find_map(|shape| match &shape.shape {
+            egui::Shape::Text(text) if text.galley.text() == "Apply" => {
+                Some(text.override_text_color.unwrap_or(text.fallback_color))
+            }
+            _ => None,
+        })
+    };
+    let warning = crate::render::paint::ORANGE;
+    let disabled = crate::render::paint::DIM.gamma_multiply(0.62);
+    assert_eq!(apply_tint(&clean), Some(disabled));
+    let file = label(&clean, "File").unwrap();
+    assert_eq!(file, label(&parent, "File").unwrap());
+    assert_eq!(label(&clean, "Select"), label(&parent, "Select"));
+    assert!((label(&clean, "Close").unwrap().y - file.y).abs() < 2.0);
+    assert!(label(&clean, "No changes").unwrap().y > 784.0);
+    assert!(label(&clean, "Main circuit").is_some());
+    let selected_tab = |caption| {
+        let position = label(&clean, caption).unwrap();
+        clean
+            .shapes
+            .iter()
+            .find_map(|shape| match &shape.shape {
+                egui::Shape::Rect(tab) if tab.fill == MINT_BG && tab.rect.contains(position) => {
+                    Some(tab)
+                }
+                _ => None,
+            })
+            .expect("selected subcircuit tab surface")
+    };
+    let group = selected_tab("Leaf");
+    let view = selected_tab("Circuit");
+    assert_eq!(group.rect.y_range(), view.rect.y_range());
+    assert_eq!(group.corner_radius, view.corner_radius);
+    assert!(group.rect.top() >= crate::workbench::app::TOOLBAR_HEIGHT);
+    assert!(group.rect.top() < crate::workbench::app::TOOLBAR_HEIGHT + 8.0);
     workbench.innermost_editor().edit(|circuit| {
         circuit.nodes[0].label = "Changed level".into();
     });
+    workbench.innermost_editor().duplicate_active_view();
 
     let changed = frame(&mut workbench, vec![]);
-    assert!(label(&changed, "Apply to 2 instances").is_some());
-    let confirm = click(&mut workbench, &changed, "Discard…");
+    assert_eq!(apply_tint(&changed), Some(warning));
+    let root = click(&mut workbench, &changed, "Main circuit");
+    assert!(workbench.definition_edit.is_none());
+    assert!(label(&root, "View 2").is_none());
+    let changed = click(&mut workbench, &root, "Leaf *");
+    assert_eq!(workbench.innermost_editor().active_tab(), 1);
+    assert!(label(&changed, "View 2").is_some());
+    assert!((label(&changed, "Apply").unwrap().y - file.y).abs() < 2.0);
+    assert!(label(&changed, "Unapplied changes").unwrap().y > 784.0);
+    let confirm = click(&mut workbench, &changed, "Close");
     assert!(label(&confirm, "Discard the changes?").is_some());
     assert!(label(&confirm, "Discard changes").is_some());
     let changed = click(&mut workbench, &confirm, "Keep editing");
     assert!(workbench.innermost_editor().dirty());
-    click(&mut workbench, &changed, "Apply to 2 instances");
+    let saved = click(&mut workbench, &changed, "Apply");
+    assert_eq!(apply_tint(&saved), Some(disabled));
+    assert!(label(&saved, "No changes").is_some());
+    click(&mut workbench, &saved, "Close");
     let parent = workbench.innermost_editor();
     assert_eq!(parent.title, middle.path.to_string_lossy());
     for part in &parent.circuit.nodes[2..] {
@@ -276,6 +322,113 @@ fn nested_definition_bar_keeps_its_actions_visible_with_long_titles() {
             part.module.as_ref().unwrap().circuit.nodes[0].label,
             "Changed level"
         );
+    }
+}
+
+#[test]
+fn saving_a_linked_subcircuit_group_updates_its_file_and_open_instances() {
+    let files = tempfile::tempdir().unwrap();
+    let path = files.path().join("Linked.logicraft");
+    let base = source("Base", Vec::new()).circuit.clone();
+    base.save(&path).unwrap();
+    let linked = Arc::new(Module::from_circuit(path.clone(), base).unwrap());
+    let ctx = Context::default();
+    let mut workbench = Workbench::headless(&ctx, None);
+    workbench.load(
+        Circuit {
+            nodes: vec![
+                component(linked.clone(), Point(0, 0)),
+                component(linked, Point(0, 200)),
+            ],
+            ..Circuit::default()
+        },
+        "Main document".into(),
+        None,
+    );
+    workbench.open_subcircuit_tab(0, &ctx);
+    let draft = workbench.innermost_editor();
+    assert_eq!(draft.path.as_ref(), Some(&path));
+    draft.edit(|circuit| {
+        circuit.nodes.push(Node::new(Kind::Note, Point(0, 240), "Linked note"));
+    });
+    assert!(workbench.save_definition_tab(false).unwrap());
+    assert!(workbench.definition_edit.is_some());
+    assert!(!workbench.innermost_editor().dirty());
+    let saved = crate::import::open(&path).unwrap().circuit;
+    for instance in &workbench.circuit.nodes {
+        let module = instance.module.as_ref().unwrap();
+        assert!(!module.embedded);
+        assert_eq!(module.circuit, saved);
+    }
+}
+
+#[test]
+fn undoing_extraction_closes_obsolete_views_and_preserves_only_unapplied_drafts() {
+    for dirty in [false, true] {
+        let ctx = Context::default();
+        let mut workbench = Workbench::headless(&ctx, None);
+        let original = Circuit::half_adder();
+        workbench.load(original.clone(), "Main circuit".into(), None);
+        let selection = Region {
+            nodes: vec![2, 3],
+            wires: Vec::new(),
+        };
+        let extraction = Extraction::prepare(&workbench.circuit, &selection).unwrap();
+        let names = extraction.names();
+        let (circuit, block) = extraction.finish("Adder block", &names).unwrap();
+        workbench.publish_extraction(circuit, block);
+        let target = workbench.embedded_module("Adder block").unwrap();
+        workbench.inspect_module_tab(block);
+        workbench.open_definition_editor(&ctx, target.clone()).unwrap();
+        if dirty {
+            workbench.innermost_editor().edit(|circuit| {
+                circuit.nodes[0].label = "Unapplied edit".into();
+            });
+        }
+        workbench.activate_workspace_group(&[]);
+        workbench.switch_tab(0);
+        workbench.change_tool(Tool::Place(Kind::Subcircuit));
+        workbench.placing_module = Some(target);
+        workbench.undo(false);
+
+        assert_eq!(workbench.circuit, original);
+        assert!(workbench.embedded_modules().is_empty());
+        assert!(workbench.placing_module.is_none());
+        assert_eq!(workbench.tab_count(), 1);
+        assert_eq!(workbench.other_definitions.len(), usize::from(dirty));
+        if let Some(recovered) = workbench.other_definitions.first() {
+            assert!(matches!(recovered.source, DefinitionSource::Copy));
+            assert_eq!(recovered.editor.title, "Adder block (draft copy)");
+            assert_eq!(recovered.editor.circuit.nodes[0].label, "Unapplied edit");
+        }
+
+        workbench.undo(true);
+        assert!(workbench.embedded_module("Adder block").is_ok());
+        assert_eq!(workbench.other_definitions.len(), usize::from(dirty));
+    }
+}
+
+#[test]
+fn undoing_a_definition_edit_refreshes_its_open_clean_group() {
+    let (root, [leaf, _, _]) = nested_document();
+    let original_label = leaf.circuit.nodes[0].label.clone();
+    let ctx = Context::default();
+    let mut workbench = Workbench::headless(&ctx, None);
+    workbench.load(root, "Main circuit".into(), None);
+    workbench.open_definition_editor(&ctx, leaf).unwrap();
+    let editor = workbench.innermost_editor();
+    editor.duplicate_active_view();
+    editor.edit(|circuit| circuit.nodes[0].label = "Renamed input".into());
+    assert!(workbench.save_definition_tab(false).unwrap());
+    workbench.activate_workspace_group(&[]);
+
+    for (redo, label) in [(false, original_label.as_str()), (true, "Renamed input")] {
+        workbench.undo(redo);
+        assert_eq!(workbench.other_definitions.len(), 1);
+        let group = &workbench.other_definitions[0];
+        assert_eq!(group.editor.tab_count(), 2);
+        assert_eq!(group.editor.circuit.nodes[0].label, label);
+        assert!(!group.editor.dirty());
     }
 }
 
@@ -661,15 +814,56 @@ fn extraction_test_dialog(ctx: &Context) -> Workbench {
     let mut workbench = Workbench::headless(ctx, None);
     workbench.load(
         Circuit {
-            nodes: vec![Node::new(Kind::Not, Point(0, 0), "Inverter")],
+            nodes: vec![
+                Node::new(Kind::Not, Point(0, 0), "Inverter"),
+                Node::new(Kind::Not, Point(140, 0), "Second inverter"),
+            ],
             ..Default::default()
         },
         "Top".into(),
         None,
     );
-    workbench.select(Some(Selected::Node(0)));
+    workbench.select_region(Region {
+        nodes: vec![0, 1],
+        wires: vec![],
+    });
     workbench.start_extraction();
     workbench
+}
+
+#[test]
+fn create_subcircuit_is_only_offered_for_eligible_selections_in_the_menu() {
+    let ctx = Context::default();
+    let mut workbench = Workbench::headless(&ctx, None);
+    workbench.load(Circuit::half_adder(), "Top".into(), None);
+    for (nodes, wires, expected) in [
+        (vec![], vec![0, 1], false),
+        (vec![2], vec![], false),
+        (vec![2], vec![0, 1], false),
+        (vec![2, 3], vec![], true),
+    ] {
+        workbench.select_region(Region { nodes, wires });
+        let mut frame = ctx.run_ui(
+            egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(
+                    egui::Pos2::ZERO,
+                    egui::vec2(260.0, 650.0),
+                )),
+                ..Default::default()
+            },
+            |ui| workbench.inspector(ui),
+        );
+        frame.textures_delta.clear();
+        assert!(
+            !frame.shapes.iter().any(|entry| matches!(
+                &entry.shape,
+                egui::Shape::Text(text) if text.galley.text() == "Create subcircuit…"
+            ))
+        );
+        assert_eq!(workbench.can_extract_selection(), expected);
+        workbench.start_extraction();
+        assert_eq!(workbench.extraction.take().is_some(), expected);
+    }
 }
 
 #[test]
@@ -768,7 +962,15 @@ fn the_extraction_dialog_proposes_a_free_name_and_reports_unusable_names() {
     .unwrap();
     taken.embedded = true;
     let inverter = Node::new(Kind::Not, Point(20, 0), "Invert");
-    let [input, output] = inverter
+    let second = Node::new(Kind::Not, Point(120, 0), "Invert again");
+    let [input, internal_output] = inverter
+        .positioned_pins()
+        .map(|(_, at)| at)
+        .collect::<Vec<_>>()[..]
+    else {
+        panic!("expected two inverter pins");
+    };
+    let [internal_input, output] = second
         .positioned_pins()
         .map(|(_, at)| at)
         .collect::<Vec<_>>()[..]
@@ -778,21 +980,29 @@ fn the_extraction_dialog_proposes_a_free_name_and_reports_unusable_names() {
     let root = Circuit {
         nodes: vec![
             Node::new(Kind::Input, Point(-140, 0), "A"),
-            Node::new(Kind::Output, Point(180, 0), "Y"),
+            Node::new(Kind::Output, Point(300, 0), "Y"),
             inverter,
+            second,
         ],
-        wires: vec![Wire(Point(-140, 0), input), Wire(output, Point(180, 0))],
+        wires: vec![
+            Wire(Point(-140, 0), input),
+            Wire(internal_output, internal_input),
+            Wire(output, Point(300, 0)),
+        ],
         subcircuits: vec![Arc::new(taken)],
         ..Default::default()
     };
     let ctx = Context::default();
     let mut workbench = Workbench::headless(&ctx, None);
     workbench.load(root, "Top".into(), None);
-    workbench.select(Some(Selected::Node(2)));
+    workbench.select_region(Region {
+        nodes: vec![2, 3],
+        wires: vec![1],
+    });
     workbench.start_extraction();
     let dialog = workbench.extraction.as_mut().unwrap();
     assert_eq!(dialog.name, "Subcircuit 2");
-    assert_eq!((dialog.components, dialog.wires), (1, 0));
+    assert_eq!((dialog.components, dialog.wires), (2, 1));
     assert_eq!(dialog.names, ["A", "Y"]);
     assert_eq!(dialog.issue(), None);
 

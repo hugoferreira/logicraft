@@ -427,7 +427,7 @@ impl Workbench {
         row.on_hover_text(format!("{name} · {value}"));
     }
 
-    /// The read-only Inspector of a subcircuit view.
+    /// The Inspector of a live instance view.
     pub(super) fn module_inspector(&mut self, ui: &mut Ui) {
         let view = self.module_view().unwrap().clone();
         let name = view
@@ -449,37 +449,18 @@ impl Workbench {
             }
         });
         text(ui, "Subcircuit · live signals of one instance", 12.0, MUTED);
-        if view.module.built_in {
-            hint(ui, "This view is read-only.");
-        } else if view.module.embedded {
+        if !view.module.built_in && !view.module.embedded {
             hint(
                 ui,
-                "This view is read-only. Edit the definition to change every instance.",
-            );
-        } else {
-            hint(
-                ui,
-                format!(
-                    "This view is read-only. The definition is the file {}.",
-                    view.module.path.display()
-                ),
+                format!("Definition file · {}", view.module.path.display()),
             );
         }
-        let mut show_parent = false;
-        ui.horizontal_wrapped(|ui| {
-            if view.module.embedded
-                && ui.button("Edit definition").clicked()
-                && let Err(error) = self.open_definition_editor(ui.ctx(), view.module.clone())
-            {
-                self.notice = Some(error);
-            }
-            show_parent = self.parent_view().is_some()
-                && ui
-                    .button("Show in parent")
-                    .on_hover_text("Switch to the view that contains this instance and select it.")
-                    .clicked();
-        });
-        if show_parent {
+        if self.parent_view().is_some()
+            && ui
+                .button("Show in parent")
+                .on_hover_text("Switch to the view that contains this instance and select it.")
+                .clicked()
+        {
             // The selection now indexes the parent, not the circuit of `view`.
             self.show_in_parent();
             ui.ctx().request_repaint();

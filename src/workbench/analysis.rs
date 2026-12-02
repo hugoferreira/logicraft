@@ -1,9 +1,10 @@
 //! Workbench analysis modes, scope and truth-table panels, and data encoding.
 use super::{
-    Align, Arc, BLUE, Command, Context, FontId, Layout, MINT, MUTED, PANEL, Rect, RichText,
+    Align, Arc, BLUE, Command, Context, FontId, MINT, MUTED, PANEL, Rect, RichText,
     SAMPLE_INTERVAL, Sense, TruthTable, Ui, Workbench, egui, panel_frame, panel_rows, pos2, scope,
     signal_color, text, vec2,
 };
+use crate::widgets::analysis_toolbar;
 use std::io::{self, Write};
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -143,21 +144,28 @@ impl Workbench {
             }
         }
         let can_export = self.table.as_ref().is_some_and(Result::is_ok);
-        ui.horizontal(|ui| {
-            ui.label(RichText::new("Truth table").size(16.0).strong());
-            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                if ui.small_button("Close").clicked() {
+        analysis_toolbar::show(ui, "Truth table", None, 0.0, |ui, section| {
+            if matches!(section, analysis_toolbar::Section::Actions) {
+                let (close, options) = analysis_toolbar::end_buttons(
+                    ui,
+                    Some("Hide truth table"),
+                    "More truth table actions",
+                    false,
+                );
+                if close {
                     self.set_analysis_mode(None);
                 }
-                if ui
-                    .add_enabled(can_export, egui::Button::new("Export CSV…").small())
-                    .clicked()
-                {
-                    self.save_analysis_csv(Analysis::Truth);
-                }
-            });
+                analysis_toolbar::more_menu(&options, |ui| {
+                    if ui
+                        .add_enabled(can_export, egui::Button::new("Export CSV…"))
+                        .clicked()
+                    {
+                        self.save_analysis_csv(Analysis::Truth);
+                        ui.close();
+                    }
+                });
+            }
         });
-        ui.separator();
         match self.table.as_ref() {
             Some(Ok(table)) => truth_rows(ui, table),
             Some(Err(message)) => text(ui, *message, 13.0, MUTED),
@@ -434,6 +442,101 @@ mod tests {
     use super::*;
     use crate::circuit::{Circuit, Kind, Node, Point, Signal};
     use eframe::egui::Pos2;
+
+    #[test]
+    fn analysis_toolbars_share_alignment_and_truth_exports_from_more() {
+        let ctx = Context::default();
+        let mut editor = Workbench::new(&ctx, None, None);
+        let render = |editor: &mut Workbench, width, events| {
+            let mut output = ctx.run_ui(
+                egui::RawInput {
+                    screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(width, 420.0))),
+                    events,
+                    ..Default::default()
+                },
+                |ui| {
+                    if editor.analysis == Some(Analysis::Truth) {
+                        editor.truth_panel(ui);
+                    } else {
+                        editor.scope_toolbar(ui);
+                    }
+                },
+            );
+            output.textures_delta.clear();
+            output
+        };
+        let locate = |output: &egui::FullOutput, label: &str| {
+            output.shapes.iter().find_map(|entry| match &entry.shape {
+                egui::Shape::Text(text) if text.galley.text() == label => {
+                    Some(text.visual_bounding_rect())
+                }
+                _ => None,
+            })
+        };
+        let more = |output: &egui::FullOutput| {
+            let dots: Vec<_> = output
+                .shapes
+                .iter()
+                .filter_map(|entry| match &entry.shape {
+                    egui::Shape::Circle(circle) if (circle.radius - 1.36).abs() < 0.01 => {
+                        Some(circle.center)
+                    }
+                    _ => None,
+                })
+                .collect();
+            assert_eq!(dots.len(), 3);
+            dots[1]
+        };
+        let click = |editor: &mut Workbench, pos| {
+            for pressed in [true, false] {
+                render(
+                    editor,
+                    780.0,
+                    vec![
+                        egui::Event::PointerMoved(pos),
+                        egui::Event::PointerButton {
+                            pos,
+                            button: egui::PointerButton::Primary,
+                            pressed,
+                            modifiers: egui::Modifiers::NONE,
+                        },
+                    ],
+                );
+            }
+        };
+
+        editor.table = Some(TruthTable::analyze(&editor.circuit));
+        editor.set_analysis_mode(Some(Analysis::Truth));
+        render(&mut editor, 780.0, vec![]);
+        let truth = render(&mut editor, 780.0, vec![]);
+        let truth_heading = locate(&truth, "Truth table").unwrap();
+        let truth_more = more(&truth);
+        assert!(locate(&truth, "Export CSV…").is_none());
+        click(&mut editor, truth_more);
+        let menu = render(&mut editor, 780.0, vec![]);
+        assert!(locate(&menu, "Export CSV…").is_some());
+
+        editor.set_analysis_mode(Some(Analysis::Timing));
+        let digital = render(&mut editor, 780.0, vec![]);
+        editor.load(Circuit::analog_circuit(), "Analog toolbar".into(), None);
+        editor.set_analysis_mode(Some(Analysis::Timing));
+        let analog = render(&mut editor, 780.0, vec![]);
+        for (frame, title, action) in [
+            (&digital, "Digital scope", "Decode"),
+            (&analog, "Analog scope", "Add signal…"),
+        ] {
+            let heading = locate(frame, title).unwrap();
+            assert!((heading.left() - truth_heading.left()).abs() <= 1.0);
+            assert!((heading.center().y - truth_heading.center().y).abs() <= 1.0);
+            assert_eq!(more(frame), truth_more);
+            let measure = locate(frame, "Measure").unwrap();
+            assert!(measure.right() < locate(frame, action).unwrap().left());
+        }
+        assert_eq!(
+            locate(&digital, "Measure").unwrap(),
+            locate(&analog, "Measure").unwrap(),
+        );
+    }
 
     #[test]
     fn truth_table_scrolls_in_both_directions_to_the_last_cell() {

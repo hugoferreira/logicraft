@@ -1,7 +1,7 @@
 use super::Session;
 use super::equivalence::{assert_same, pair};
 use crate::render::paint::CanvasBackground;
-use crate::workbench::{analog_ui, shortcut_menu};
+use crate::workbench::analog_ui;
 use eframe::egui;
 use serde_json::json;
 
@@ -164,30 +164,83 @@ fn analog_display_options_are_partial_and_invalid_patches_preserve_state() {
 }
 
 #[test]
-fn shortcut_reference_matches_the_rendered_platform_menu() {
+fn view_options_opens_a_floating_shortcut_reference_with_platform_keys() {
     let mut session = Session::new();
-    let mut frame = session.ctx.run_ui(egui::RawInput::default(), shortcut_menu);
-    frame.textures_delta.clear();
-    let menu: Vec<_> = frame
-        .shapes
-        .into_iter()
-        .filter_map(|shape| match shape.shape {
-            egui::Shape::Text(text) => Some(text.galley.text().to_owned()),
+    let ctx = session.ctx.clone();
+    let frame = |session: &mut Session, events| {
+        let mut output = ctx.run_ui(
+            egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(
+                    egui::Pos2::ZERO,
+                    egui::Vec2::from(crate::render::snapshot::MIN_WINDOW_SIZE),
+                )),
+                events,
+                ..Default::default()
+            },
+            |ui| session.editor.draw(ui),
+        );
+        output.textures_delta.clear();
+        output
+    };
+    let locate = |output: &egui::FullOutput, caption| {
+        output.shapes.iter().find_map(|entry| match &entry.shape {
+            egui::Shape::Text(text) if text.galley.text() == caption => {
+                let bounds = text.visual_bounding_rect();
+                entry
+                    .clip_rect
+                    .expand(0.5)
+                    .contains_rect(bounds)
+                    .then_some(bounds.center())
+            }
             _ => None,
         })
-        .collect();
+    };
+    let click = |session: &mut Session, position| {
+        for pressed in [true, false] {
+            frame(
+                session,
+                vec![
+                    egui::Event::PointerMoved(position),
+                    egui::Event::PointerButton {
+                        pos: position,
+                        button: egui::PointerButton::Primary,
+                        pressed,
+                        modifiers: egui::Modifiers::NONE,
+                    },
+                ],
+            );
+        }
+        frame(session, Vec::new())
+    };
+    frame(&mut session, Vec::new());
+    let editor = frame(&mut session, Vec::new());
+    assert!(locate(&editor, "Keyboard shortcuts").is_none());
+    let menu = click(&mut session, locate(&editor, "View options").unwrap());
+    assert!(locate(&menu, "Component library").is_some());
+    let reference = click(&mut session, locate(&menu, "Keyboard shortcuts…").unwrap());
+    assert!(locate(&reference, "Keyboard shortcuts").is_some());
+    assert!(locate(&reference, "Component library").is_none());
+    for name in ["Canvas", "Editing", "Simulation & analysis", "Views & files"] {
+        assert!(locate(&reference, name).is_some(), "Missing group {name}");
+    }
+    for (left, right) in [("Canvas", "Views & files"), ("Editing", "Simulation & analysis")] {
+        let left = locate(&reference, left).unwrap();
+        let right = locate(&reference, right).unwrap();
+        assert!(left.x < right.x && (left.y - right.y).abs() < 2.0);
+    }
+    let select_key = locate(&reference, "V").unwrap();
+    let rotate_key = locate(&reference, "R").unwrap();
+    assert!((select_key.x - rotate_key.x).abs() < 1.0);
+
     let reply = session.call("keyboard_shortcuts", json!({}));
     let rows = reply["shortcuts"].as_array().unwrap();
-    let result: Vec<_> = rows
-        .iter()
-        .flat_map(|row| {
-            [
-                row["action"].as_str().unwrap(),
-                row["keys"].as_str().unwrap(),
-            ]
-        })
-        .collect();
-    assert_eq!(result, menu);
+    for row in rows {
+        let action = row["action"].as_str().unwrap();
+        assert!(locate(&reference, action).is_some(), "Missing {action}");
+        for key in row["keys"].as_str().unwrap().split(" / ") {
+            assert!(locate(&reference, key).is_some(), "Missing key {key} for {action}");
+        }
+    }
     assert!(rows.contains(&json!({"action": "Scope", "keys": "F6"})));
     let find = if cfg!(target_os = "macos") {
         "⌘F"
@@ -195,4 +248,25 @@ fn shortcut_reference_matches_the_rendered_platform_menu() {
         "Ctrl+F"
     };
     assert!(rows.contains(&json!({"action": "Find component", "keys": find})));
+
+    let last_shortcut = locate(&reference, "Save as").unwrap();
+    frame(
+        &mut session,
+        vec![
+            egui::Event::PointerMoved(locate(&reference, "Select all").unwrap()),
+            egui::Event::MouseWheel {
+                unit: egui::MouseWheelUnit::Point,
+                delta: egui::vec2(0.0, -96.0),
+                modifiers: egui::Modifiers::NONE,
+                phase: egui::TouchPhase::Move,
+            },
+        ],
+    );
+    for _ in 0..4 {
+        let after_wheel = frame(&mut session, Vec::new());
+        assert_eq!(locate(&after_wheel, "Save as"), Some(last_shortcut));
+    }
+    session.editor.duplicate_active_view();
+    let switched = frame(&mut session, Vec::new());
+    assert!(locate(&switched, "Keyboard shortcuts").is_some());
 }

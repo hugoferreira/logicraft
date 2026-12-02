@@ -1,4 +1,5 @@
 //! Shared editor widgets and layouts.
+pub(crate) mod analysis_toolbar;
 mod properties;
 mod signals;
 
@@ -14,12 +15,16 @@ pub(crate) use signals::{
 };
 
 use crate::render::paint::{
-    BG, BORDER, DIM, Icon, MINT, MINT_BG, MUTED, ORANGE, PANEL, SURFACE, TEXT, icon, label,
+    self as paint, BG, BORDER, DIM, Icon, MINT, MINT_BG, MUTED, ORANGE, PANEL, SURFACE, TEXT, icon,
+    label,
 };
 use eframe::egui::{
-    self, Align, Align2, Color32, Context, Frame, Id, Layout, Margin, Painter, Pos2, Rect,
+    self, Align, Align2, Color32, Context, FontId, Frame, Id, Layout, Margin, Painter, Pos2, Rect,
     Response, RichText, Sense, Stroke, StrokeKind, Ui, Vec2, pos2, vec2,
 };
+
+/// Outer corner radius of a Logicraft control, in points.
+pub(crate) const CONTROL_RADIUS: u8 = 6;
 
 pub(crate) fn visible_rows(
     ui: &mut Ui,
@@ -76,6 +81,131 @@ fn clipped_rows(clip: Rect, top: f32, stride: f32, count: usize) -> std::ops::Ra
     let first = (((clip.top() - top) / stride).floor() as usize).min(count);
     let end = (((clip.bottom() - top) / stride).ceil() as usize).clamp(first, count);
     first..end
+}
+
+pub(crate) const TAB_HEIGHT: f32 = 30.0;
+
+pub(crate) struct TabFace<'a> {
+    pub title: &'a str,
+    pub active: bool,
+    pub subcircuit: bool,
+    pub symbol: Option<Icon>,
+}
+
+pub(crate) struct TabResponse {
+    pub body: Response,
+    pub close_clicked: bool,
+    pub hot: bool,
+}
+
+impl TabFace<'_> {
+    // O(L) time and space for a title with L characters.
+    pub(crate) fn show(self, ui: &Ui, rect: Rect, id: Id, closable: bool) -> TabResponse {
+        let close_rect =
+            Rect::from_center_size(rect.right_center() - vec2(14.0, 0.0), vec2(22.0, 24.0));
+        let main = if closable {
+            Rect::from_min_max(rect.min, pos2(close_rect.left(), rect.bottom()))
+        } else {
+            rect
+        };
+        let body = ui
+            .interact(main, id, Sense::click())
+            .on_hover_cursor(egui::CursorIcon::PointingHand);
+        let close = closable.then(|| {
+            ui.interact(close_rect, id.with("close"), Sense::click())
+                .on_hover_cursor(egui::CursorIcon::PointingHand)
+        });
+        let active = self.active;
+        let hot = self.paint(ui, rect, &body, close.as_ref());
+        let close_clicked = close.is_some_and(|response| {
+            let painter = ui.painter().with_clip_rect(ui.clip_rect().intersect(rect));
+            if active || hot {
+                if response.hovered() {
+                    painter.rect_filled(
+                        close_rect.shrink(2.0),
+                        CONTROL_RADIUS.saturating_sub(2),
+                        BORDER,
+                    );
+                }
+                let center = close_rect.center();
+                for diagonal in [vec2(3.0, 3.0), vec2(3.0, -3.0)] {
+                    painter.line_segment(
+                        [center - diagonal, center + diagonal],
+                        Stroke::new(1.3, MUTED),
+                    );
+                }
+            }
+            focus_outline(&painter, close_rect, &response);
+            response.widget_info(|| {
+                egui::WidgetInfo::labeled(
+                    egui::WidgetType::Button,
+                    response.enabled(),
+                    "Close view",
+                )
+            });
+            response.on_hover_text("Close view").clicked() || body.middle_clicked()
+        });
+        TabResponse {
+            body,
+            close_clicked,
+            hot,
+        }
+    }
+
+    // O(L) time and space for the layout of a title with L characters.
+    fn paint(self, ui: &Ui, rect: Rect, body: &Response, close: Option<&Response>) -> bool {
+        let hot = body.hovered()
+            || body.has_focus()
+            || close.is_some_and(|close| close.hovered() || close.has_focus());
+        let painter = ui.painter().with_clip_rect(ui.clip_rect().intersect(rect));
+        let surface = rect.shrink2(vec2(1.5, 1.0));
+        if surface.is_positive() && (self.active || hot) {
+            let fill = match (self.active, self.subcircuit) {
+                (true, true) => MINT_BG,
+                (true, false) => SURFACE,
+                _ => BG,
+            };
+            painter.rect_filled(surface, CONTROL_RADIUS, fill);
+        }
+        if self.active && surface.width() > 14.0 {
+            painter.hline(
+                (surface.left() + 7.0)..=(surface.right() - 7.0),
+                surface.bottom() - 1.0,
+                Stroke::new(2.0, MINT),
+            );
+        }
+        let mut start = rect.left_center() + vec2(10.0, 0.0);
+        let tint = if self.active { TEXT } else { MUTED };
+        if let Some(symbol) = self.symbol
+            && body.rect.width() >= 32.0
+        {
+            let icon_tint = if self.subcircuit { MINT } else { tint };
+            icon(&painter, start + vec2(7.0, 0.0), 14.0, icon_tint, symbol);
+            start.x += 20.0;
+        }
+        let width = body.rect.right() - start.x - 7.0;
+        if width > 0.0 {
+            let layout = paint::one_line(
+                &painter,
+                self.title,
+                FontId::proportional(12.5),
+                tint,
+                width,
+            );
+            let position = Align2::LEFT_CENTER.anchor_size(start, layout.size()).min;
+            painter.galley(position, layout, tint);
+        }
+        body.widget_info(|| {
+            egui::WidgetInfo::selected(
+                egui::WidgetType::SelectableLabel,
+                body.enabled(),
+                self.active,
+                self.title,
+            )
+        });
+        focus_outline(&painter, surface.intersect(body.rect), body);
+        hot
+    }
 }
 
 /// Fit equally sized tabs before moving the excess into the menu.
@@ -175,11 +305,15 @@ pub(crate) fn divider(ui: &mut Ui) {
 }
 
 pub(crate) fn focus_outline(painter: &Painter, rect: Rect, response: &Response) {
+    focus_outline_with_color(painter, rect, response, MINT);
+}
+
+fn focus_outline_with_color(painter: &Painter, rect: Rect, response: &Response, color: Color32) {
     if response.enabled() && response.has_focus() && rect.width() > 4.0 && rect.height() > 4.0 {
         painter.rect_stroke(
             rect.shrink(1.0),
-            5.0,
-            Stroke::new(1.0, MINT),
+            CONTROL_RADIUS.saturating_sub(1),
+            Stroke::new(1.0, color),
             StrokeKind::Inside,
         );
     }
@@ -206,6 +340,31 @@ pub(crate) fn bar_button_sized(
     enabled: bool,
     tip: &str,
 ) -> Response {
+    let style = if selected {
+        BarButtonStyle::Selected
+    } else {
+        BarButtonStyle::Plain
+    };
+    styled_bar_button(ui, symbol, title, size, style, enabled, tip)
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum BarButtonStyle {
+    Plain,
+    Selected,
+    Warning,
+}
+
+// O(L) time and space for laying out a title of L characters.
+pub(crate) fn styled_bar_button(
+    ui: &mut Ui,
+    symbol: Icon,
+    title: &str,
+    size: Vec2,
+    style: BarButtonStyle,
+    enabled: bool,
+    tip: &str,
+) -> Response {
     let enabled = enabled && ui.is_enabled();
     let (rect, response) = ui.allocate_exact_size(
         size,
@@ -216,28 +375,38 @@ pub(crate) fn bar_button_sized(
         },
     );
     let p = ui.painter();
+    let accent = match style {
+        BarButtonStyle::Selected => Some((MINT, MINT_BG, MINT.gamma_multiply(0.32))),
+        BarButtonStyle::Warning if enabled => {
+            let strength = if response.hovered() { 0.25 } else { 0.15 };
+            Some((
+                ORANGE,
+                ORANGE.gamma_multiply(strength),
+                ORANGE.gamma_multiply(0.53),
+            ))
+        }
+        BarButtonStyle::Plain | BarButtonStyle::Warning => None,
+    };
     let color = if !enabled {
         DIM.gamma_multiply(0.62)
-    } else if selected {
-        MINT
     } else {
-        MUTED
+        accent.map_or(MUTED, |(tint, _, _)| tint)
     };
-    let fill = if selected {
-        MINT_BG
-    } else if response.hovered() && enabled {
-        SURFACE
-    } else {
-        Color32::TRANSPARENT
-    };
-    p.rect_filled(rect, 6, fill);
-    if selected {
-        p.rect_stroke(
+    if let Some((_, fill, border)) = accent {
+        p.rect(
             rect,
-            6,
-            Stroke::new(1.0, MINT.gamma_multiply(0.32)),
+            CONTROL_RADIUS,
+            fill,
+            Stroke::new(1.0, border),
             StrokeKind::Inside,
         );
+    } else {
+        let fill = if response.hovered() && enabled {
+            SURFACE
+        } else {
+            Color32::TRANSPARENT
+        };
+        p.rect_filled(rect, CONTROL_RADIUS, fill);
     }
     let pos = if title.is_empty() {
         rect.center()
@@ -252,14 +421,24 @@ pub(crate) fn bar_button_sized(
             Align2::LEFT_CENTER,
             title,
             13.0,
-            if selected { MINT } else { TEXT },
+            if enabled && accent.is_none() { TEXT } else { color },
         );
     }
-    focus_outline(p, rect, &response);
+    focus_outline_with_color(p, rect, &response, accent.map_or(MINT, |(tint, _, _)| tint));
     response.widget_info(|| {
-        egui::WidgetInfo::selected(egui::WidgetType::Button, enabled, selected, tip)
+        egui::WidgetInfo::selected(
+            egui::WidgetType::Button,
+            enabled,
+            style == BarButtonStyle::Selected,
+            tip,
+        )
     });
-    response.on_hover_text(tip)
+    let response = response.on_hover_text(tip);
+    if enabled {
+        response.on_hover_cursor(egui::CursorIcon::PointingHand)
+    } else {
+        response
+    }
 }
 
 pub(crate) fn card_frame(fill: Color32, radius: u8, margin: Margin) -> Frame {

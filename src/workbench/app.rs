@@ -1,13 +1,14 @@
 //! Desktop window integration and frame layout.
+use super::subcircuits::{DefinitionAction, DefinitionControls, WorkspaceGroups};
 use super::{
     Action, Align, Align2, Analysis, BG, BORDER, ComponentFinder, Context, Example, ExampleLibrary,
     FontId, Frame, Icon, Key, Kind, Layout, MINT, MINT_BG, MUTED, ORANGE, PANEL, PointerButton,
     Response, RichText, SAMPLE_INTERVAL, SURFACE, Sense, Stroke, StrokeKind, TEXT, TOP, Tool, Ui,
-    Workbench, bar_button_sized, divider, egui, format_quantity, icon, label, panel_frame, text,
-    vec2,
+    Workbench, bar_button_sized, divider, egui, format_quantity, icon, label,
+    panel_frame, text, vec2,
 };
 
-use std::borrow::Cow;
+use crate::widgets::{BarButtonStyle, styled_bar_button};
 
 impl eframe::App for Workbench {
     fn logic(&mut self, ctx: &Context, frame: &mut eframe::Frame) {
@@ -31,17 +32,40 @@ impl eframe::App for Workbench {
 
 impl Workbench {
     pub(super) fn draw(&mut self, ui: &mut Ui) {
+        let mut groups = self.workspace_groups();
         if self.definition_edit.is_some() {
-            self.draw_definition_editor(ui);
-            return;
+            self.draw_definition_editor(ui, &mut groups);
+        } else {
+            self.draw_workspace(ui, None, &mut groups);
         }
+        if let Some(path) = groups.selected_path() {
+            self.activate_workspace_group(path);
+            ui.ctx().request_repaint();
+        }
+        super::shortcuts::show(ui.ctx());
+    }
+
+    pub(super) fn draw_workspace(
+        &mut self,
+        ui: &mut Ui,
+        definition: Option<DefinitionControls>,
+        groups: &mut WorkspaceGroups,
+    ) -> Option<DefinitionAction> {
         let ctx = ui.ctx().clone();
         if self.held_control.is_some() && !ctx.input(|input| input.focused) {
             self.release_control();
         }
-        if !self.allow_close && ctx.input(|i| i.viewport().close_requested()) && self.dirty() {
-            ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
-            self.pending = Some(Action::Quit);
+        if definition.is_none()
+            && !self.allow_close
+            && ctx.input(|i| i.viewport().close_requested())
+        {
+            if self.has_dirty_subcircuit_tabs() {
+                ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
+                self.notice = Some("Save or discard changes in the open subcircuit groups before closing.".into());
+            } else if self.dirty() {
+                ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
+                self.pending = Some(Action::Quit);
+            }
         }
         if !self.keyboard_input(&ctx) {
             self.shortcuts(&ctx);
@@ -59,11 +83,12 @@ impl Workbench {
         if self.running {
             self.rate.observe(now, self.sample.updates);
         }
-        egui::Panel::top("toolbar")
+        let definition_action = egui::Panel::top("toolbar")
             .exact_size(TOOLBAR_HEIGHT)
             .resizable(false)
             .frame(panel_frame(TOP, 13, 0))
-            .show(ui, |ui| self.toolbar(ui));
+            .show(ui, |ui| self.toolbar(ui, definition))
+            .inner;
         if self.panels.status {
             egui::Panel::bottom("status")
                 .exact_size(32.0)
@@ -126,7 +151,7 @@ impl Workbench {
                 .default_size(235.0)
                 .min_size(160.0)
                 .max_size(355.0)
-                .frame(panel_frame(PANEL, 16, 12))
+                .frame(panel_frame(PANEL, 13, 5))
                 .show(ui, |ui| self.truth_panel(ui));
         }
         egui::CentralPanel::default()
@@ -134,7 +159,7 @@ impl Workbench {
             .show(ui, |ui| {
                 // The canvas starts directly under the tab strip.
                 ui.spacing_mut().item_spacing.y = 0.0;
-                self.view_tabs(ui);
+                self.view_tabs(ui, groups);
                 self.canvas(ui);
             });
         self.save_changes_dialog(&ctx);
@@ -178,6 +203,7 @@ impl Workbench {
         {
             ctx.request_repaint_after(delay);
         }
+        definition_action
     }
 }
 
@@ -203,61 +229,6 @@ pub(super) fn configure(ctx: &Context) {
             .text_styles
             .insert(egui::TextStyle::Body, FontId::proportional(14.0));
     });
-}
-
-pub(super) fn keyboard_shortcuts() -> impl Iterator<Item = (&'static str, Cow<'static, str>)> {
-    let command = if cfg!(target_os = "macos") {
-        "⌘"
-    } else {
-        "Ctrl+"
-    };
-    [
-        ("Select", "V"),
-        ("Select a region / add to selection", "Drag / Shift+drag"),
-        ("Toggle one item in the selection", "Shift+click"),
-        ("Nudge selection", "Arrow keys"),
-        ("Wire", "W"),
-        ("Pan", "H"),
-        ("Rotate / reverse", "R / Shift+R"),
-        ("Flip wire bend", "F"),
-        ("Cancel the current tool", "Esc"),
-        ("Delete selection", "Delete / Backspace"),
-        ("Run or pause", "Space"),
-        ("Step all clocks", "."),
-        ("Pulse selected or only clock", "C"),
-        ("Scope", "F6"),
-        ("Truth table", "F9"),
-        ("Fit to circuit", "0"),
-    ]
-    .into_iter()
-    .map(|(action, keys)| (action, Cow::Borrowed(keys)))
-    .chain(
-        [
-            ("Zoom in / out", format!("{command}+ / {command}−")),
-            ("Find component", format!("{command}F")),
-            ("Select all", format!("{command}A")),
-            (
-                "Cut / copy / paste",
-                format!("{command}X / {command}C / {command}V"),
-            ),
-            ("Duplicate selection", format!("{command}D")),
-            ("Undo / redo", format!("{command}Z / {command}Shift+Z")),
-        ]
-        .into_iter()
-        .map(|(action, keys)| (action, Cow::Owned(keys))),
-    )
-}
-
-pub(super) fn shortcut_menu(ui: &mut Ui) {
-    egui::Grid::new("editor shortcuts")
-        .spacing(vec2(22.0, 5.0))
-        .show(ui, |ui| {
-            for (action, keys) in keyboard_shortcuts() {
-                ui.label(action);
-                ui.monospace(keys.as_ref());
-                ui.end_row();
-            }
-        });
 }
 
 pub(super) const TOOLBAR_HEIGHT: f32 = if cfg!(target_os = "macos") {
@@ -329,7 +300,11 @@ fn run_button(ui: &mut Ui, running: bool) -> Response {
 }
 
 impl Workbench {
-    pub(super) fn toolbar(&mut self, ui: &mut Ui) {
+    pub(super) fn toolbar(
+        &mut self,
+        ui: &mut Ui,
+        definition: Option<DefinitionControls>,
+    ) -> Option<DefinitionAction> {
         let editable = self.module_view().is_none();
         let width = ui.available_width();
         #[cfg(target_os = "macos")]
@@ -349,7 +324,24 @@ impl Workbench {
             if compact {
                 ui.spacing_mut().item_spacing.x = 4.0;
             }
-            self.file_controls(ui, compact);
+            self.file_menu(ui);
+            divider(ui);
+            let title_width = if compact { 104.0 } else { 148.0 };
+            let definition_action = if let Some(definition) = definition {
+                ui.allocate_ui_with_layout(
+                    vec2(title_width, TOOLBAR_BUTTON_HEIGHT),
+                    Layout::left_to_right(Align::Center),
+                    |ui| {
+                        ui.set_min_width(title_width);
+                        self.definition_toolbar(ui, compact, definition)
+                    },
+                )
+                .inner
+            } else {
+                self.document_title(ui, title_width);
+                None
+            };
+            divider(ui);
             for (tool, symbol, title, width, tip) in [
                 (
                     Tool::Select,
@@ -388,7 +380,7 @@ impl Workbench {
                 "",
                 32.0,
                 false,
-                editable && self.history.can_undo(),
+                self.history.can_undo(),
                 "Undo last edit",
             )
             .clicked()
@@ -401,7 +393,7 @@ impl Workbench {
                 "",
                 32.0,
                 false,
-                editable && self.history.can_redo(),
+                self.history.can_redo(),
                 "Redo last edit",
             )
             .clicked()
@@ -508,7 +500,47 @@ impl Workbench {
                     self.set_analysis(Analysis::Truth);
                 }
             });
-        });
+            definition_action
+        })
+        .inner
+    }
+
+    fn definition_toolbar(
+        &self,
+        ui: &mut Ui,
+        compact: bool,
+        definition: DefinitionControls,
+    ) -> Option<DefinitionAction> {
+        let dirty = self.dirty();
+        let (label, tip) = match definition {
+            DefinitionControls::Apply => ("Apply", "Apply changes to the shared definition"),
+            DefinitionControls::Save => ("Save", "Save the subcircuit document"),
+        };
+        let close = toolbar_button(
+            ui,
+            Icon::Close,
+            "Close",
+            65.0,
+            false,
+            true,
+            "Close subcircuit editor",
+        );
+        let apply = styled_bar_button(
+            ui,
+            Icon::Save,
+            if compact { "" } else { label },
+            vec2(if compact { 32.0 } else { 65.0 }, TOOLBAR_BUTTON_HEIGHT),
+            BarButtonStyle::Warning,
+            dirty,
+            tip,
+        );
+        if apply.clicked() {
+            Some(DefinitionAction::Apply)
+        } else if close.clicked() {
+            Some(DefinitionAction::Close)
+        } else {
+            None
+        }
     }
 
     fn finder_dialog(&mut self, ctx: &Context) {
@@ -632,20 +664,27 @@ impl Workbench {
                 );
             } else if let Some(notice) = &self.notice {
                 text(ui, notice, 12.0, ORANGE);
+            } else if self.subcircuit_document {
+                text(
+                    ui,
+                    if self.dirty() { "Unapplied changes" } else { "No changes" },
+                    12.0,
+                    MUTED,
+                );
             } else if self.module_view().is_some() {
                 text(
                     ui,
-                    "Live instance view · Double-click a subcircuit to inspect it",
+                    "Live instance view · Double-click a subcircuit to open it",
                     12.0,
                     MUTED,
                 );
             } else {
                 let hint = match self.tool {
                     Tool::Select if self.running => self.example.filter(|_| !self.dirty()).map_or(
-                        "Click an input to change it  ·  Double-click a subcircuit to inspect it",
+                        "Click an input to change it  ·  Double-click a subcircuit to open it",
                         Example::hint,
                     ),
-                    Tool::Select => "Click to select  ·  Drag to move components",
+                    Tool::Select => "Drag to move components  ·  Double-click a subcircuit to open it",
                     Tool::Wire if self.wire_start.is_some() => {
                         "Click to route  ·  Double-click to end  ·  F to flip the bend"
                     }

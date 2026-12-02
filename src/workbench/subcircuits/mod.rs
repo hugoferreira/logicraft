@@ -1,12 +1,14 @@
 //! Definition edits and extraction shared by the editor and MCP.
 use super::{
-    Align, Arc, Circuit, Color32, Context, DIM, FontId, Frame, Key, Kind, Layout, MINT, MINT_BG,
-    MUTED, Margin, Module, Node, ORANGE, PathBuf, RichText, Selected, TEXT, Tool, Ui, Workbench,
-    egui, section, text,
+    Align, Arc, Circuit, Context, Icon, Key, Kind, Layout, MINT, MINT_BG, MUTED, Module, Node,
+    PathBuf, Rect, RichText, Selected, Sense, Tool, Ui, Workbench, bar_button_sized, egui, section,
+    text, vec2,
 };
+use crate::circuit::EditPositions;
 use crate::subcircuit::ModuleSetting;
-use crate::widgets::{hint, warning};
-use std::collections::BTreeSet;
+use crate::widgets::{TAB_HEIGHT, TabFace, TabStrip, hint, warning};
+use std::borrow::Cow;
+use std::collections::{BTreeSet, HashMap};
 
 mod definitions;
 mod extraction;
@@ -14,7 +16,10 @@ mod extraction;
 mod tests;
 
 pub(super) use definitions::{DefinitionRevision, DefinitionUse};
-use definitions::{definition_usage, embedded_definitions, instance_count, revise_definition};
+use definitions::{
+    definition_usage, embedded_definitions, instance_count, linked_definition,
+    revise_definition,
+};
 use extraction::InvalidName;
 pub(super) use extraction::{Extraction, PortDirection};
 
@@ -93,13 +98,145 @@ pub(super) struct ExtractionDialog {
     error: Option<String>,
 }
 
+pub(super) enum DefinitionAction {
+    Apply,
+    Close,
+}
+
+#[derive(Clone, Copy)]
+pub(super) enum DefinitionControls {
+    Apply,
+    Save,
+}
+
+enum DefinitionSource {
+    Embedded(Arc<Module>),
+    File(PathBuf),
+    Copy,
+}
+
 pub(super) struct DefinitionEdit {
-    target: Arc<Module>,
+    id: usize,
+    source: DefinitionSource,
     pub(super) editor: Box<Workbench>,
-    instances: usize,
-    /// The discard button was clicked with unapplied changes.
+    /// The editor was closed with unapplied changes.
     confirm_discard: bool,
     error: Option<String>,
+}
+
+struct Group {
+    path: Vec<usize>,
+    title: String,
+    active: bool,
+    dirty: bool,
+}
+
+fn definition_draft(target: &Module) -> (Circuit, u64) {
+    let mut circuit = target.circuit.clone();
+    let mut id = circuit
+        .nodes
+        .iter()
+        .filter_map(|node| node.port_id().or_else(|| node.parameter_id()))
+        .max()
+        .unwrap_or(0);
+    if !circuit.symbol.explicit_ports {
+        for port in &target.ports {
+            let node = &mut circuit.nodes[port.node];
+            if node.port_id().is_none() {
+                let port_id = port.id.unwrap();
+                id = id.max(port_id);
+                node.module_setting = Some(Arc::new(ModuleSetting::Port(port_id)));
+            }
+        }
+        circuit.symbol.explicit_ports = true;
+    }
+    (circuit, id)
+}
+
+#[derive(Default)]
+pub(super) struct WorkspaceGroups {
+    entries: Vec<Group>,
+    selected: Option<usize>,
+}
+
+impl WorkspaceGroups {
+    // O(G + P + L) time and O(L) space for G groups, P path elements, and L
+    // title characters across the groups drawn.
+    pub(super) fn draw(&mut self, ui: &mut Ui) {
+        if self.entries.len() < 2 {
+            return;
+        }
+        let active = self.entries.iter().position(|group| group.active).unwrap_or(0);
+        let fit = TabStrip::fit(
+            self.entries.len(),
+            active,
+            (ui.available_width() * 0.52).min(430.0),
+            34.0,
+        );
+        let (strip, _) = ui.allocate_exact_size(
+            vec2(fit.width * fit.visible as f32, TAB_HEIGHT),
+            Sense::hover(),
+        );
+        for slot in 0..fit.visible {
+            let index = fit.visible_index(slot);
+            let group = &self.entries[index];
+            let caption = if group.dirty {
+                Cow::Owned(format!("{} *", group.title))
+            } else {
+                Cow::Borrowed(group.title.as_str())
+            };
+            let subcircuit = !group.path.is_empty();
+            let rect = Rect::from_min_size(
+                strip.min + vec2(slot as f32 * fit.width, 0.0),
+                vec2(fit.width, TAB_HEIGHT),
+            );
+            let id = ui.id().with(("circuit group", &group.path));
+            let response = TabFace {
+                title: &caption,
+                active: group.active,
+                subcircuit,
+                symbol: Some(if subcircuit { Icon::Chip } else { Icon::Wire }),
+            }
+            .show(ui, rect, id, false)
+            .body;
+            if response.clicked() {
+                self.selected = Some(index);
+            }
+            if response.hovered() {
+                let description = if subcircuit {
+                    Cow::Owned(format!("Subcircuit · {}", group.title))
+                } else {
+                    caption
+                };
+                response.on_hover_text(description.as_ref());
+            }
+        }
+        if fit.hidden > 0 {
+            let more = bar_button_sized(
+                ui,
+                Icon::More,
+                "",
+                vec2(30.0, TAB_HEIGHT),
+                false,
+                true,
+                "More circuit groups",
+            );
+            egui::Popup::menu(&more).show(|ui| {
+                for row in 0..fit.hidden {
+                    let index = fit.hidden_index(row);
+                    if ui.button(&self.entries[index].title).clicked() {
+                        self.selected = Some(index);
+                        ui.close();
+                    }
+                }
+            });
+        }
+        super::divider(ui);
+    }
+
+    pub(super) fn selected_path(&self) -> Option<&[usize]> {
+        Some(&self.entries.get(self.selected?)?.path)
+    }
 }
 
 /// `count` followed by `noun`, pluralized with an s.
@@ -204,6 +341,14 @@ impl Workbench {
         ctx: &Context,
         target: Arc<Module>,
     ) -> Result<(), String> {
+        let existing = self.definition_tabs().find_map(|edit| match &edit.source {
+            DefinitionSource::Embedded(module) if Arc::ptr_eq(module, &target) => Some(edit.id),
+            _ => None,
+        });
+        if let Some(id) = existing {
+            self.select_definition_tab(Some(id));
+            return Ok(());
+        }
         let instances = instance_count(&self.circuit, &target);
         if !target.embedded
             || (instances == 0
@@ -214,42 +359,233 @@ impl Workbench {
         {
             return Err("Edit a definition embedded in this document. Use Make unique to copy a file-backed definition here.".into());
         }
-        let mut circuit = target.circuit.clone();
-        let mut id = circuit
-            .nodes
-            .iter()
-            .filter_map(|node| node.port_id().or_else(|| node.parameter_id()))
-            .max()
-            .unwrap_or(0);
-        if !circuit.symbol.explicit_ports {
-            for port in &target.ports {
-                let node = &mut circuit.nodes[port.node];
-                if node.port_id().is_none() {
-                    let port_id = port.id.unwrap();
-                    id = id.max(port_id);
-                    node.module_setting = Some(Arc::new(ModuleSetting::Port(port_id)));
-                }
-            }
-            circuit.symbol.explicit_ports = true;
-        }
-        self.release_control();
-        self.release_keyboard();
-        // A definition being placed would be the revision this edit replaces.
-        self.change_tool(Tool::Select);
+        let (circuit, id) = definition_draft(&target);
         let mut editor = Box::new(Self::headless(ctx, None));
-        editor.load(circuit, target.path.to_string_lossy().into_owned(), None);
-        editor.panels.thick_bus_wires = self.panels.thick_bus_wires;
-        editor.panels.show_bus_widths = self.panels.show_bus_widths;
+        let title = target.path.to_string_lossy();
+        editor.load(circuit, title.to_string(), None);
         editor.editing_definition = true;
         editor.last_definition_id = id;
+        self.add_definition_tab(DefinitionSource::Embedded(target), editor);
+        Ok(())
+    }
+
+    fn add_definition_tab(
+        &mut self,
+        source: DefinitionSource,
+        mut editor: Box<Self>,
+    ) {
+        self.select_definition_tab(None);
+        self.release_keyboard();
+        self.release_control();
+        editor.panels = self.panels;
+        editor.read_clipboard = self.read_clipboard.clone();
+        editor.subcircuit_document = true;
+        let id = self.next_definition_tab;
+        self.next_definition_tab += 1;
         self.definition_edit = Some(DefinitionEdit {
-            target,
+            id,
+            source,
             editor,
-            instances,
             confirm_discard: false,
             error: None,
         });
+    }
+
+    fn definition_tabs(&self) -> impl Iterator<Item = &DefinitionEdit> {
+        self.definition_edit.iter().chain(&self.other_definitions)
+    }
+
+    // One walk across N nodes and D reachable embedded definitions, then
+    // O(T × R) revision lookup for T groups and R replacements. The walk
+    // uses O(D) space and is skipped when no group or placement depends on it.
+    pub(super) fn reconcile_definition_tabs(&mut self, revisions: &[DefinitionRevision]) {
+        let placing_embedded = self.placing_module.as_ref().is_some_and(|module| module.embedded);
+        if !placing_embedded
+            && !self.definition_tabs().any(|edit| matches!(edit.source, DefinitionSource::Embedded(_)))
+        {
+            return;
+        }
+        let live: HashMap<_, _> = self
+            .embedded_modules()
+            .into_iter()
+            .map(|module| (Arc::as_ptr(&module), module))
+            .collect();
+        let replacement = |source: &Arc<Module>| {
+            let source = Arc::as_ptr(source);
+            revisions.iter().find_map(|(before, after)| {
+                if before.as_ptr() == source {
+                    live.get(&after.as_ptr())
+                } else if after.as_ptr() == source {
+                    live.get(&before.as_ptr())
+                } else {
+                    None
+                }
+            })
+        };
+        let mut recovered = false;
+        let mut keep = |edit: &mut DefinitionEdit| {
+            let DefinitionSource::Embedded(source) = &edit.source else {
+                return true;
+            };
+            if live.contains_key(&Arc::as_ptr(source)) {
+                return true;
+            }
+            if edit.editor.dirty() || edit.editor.has_dirty_subcircuit_tabs() {
+                // The parent no longer contains the version this draft was
+                // based on. Keep the work as a standalone, saveable copy.
+                edit.source = DefinitionSource::Copy;
+                edit.editor.editing_definition = false;
+                edit.editor.title.push_str(" (draft copy)");
+                edit.confirm_discard = false;
+                edit.error = None;
+                recovered = true;
+                return true;
+            }
+            let Some(updated) = replacement(source) else {
+                return false;
+            };
+            let (circuit, last_id) = definition_draft(updated);
+            let editor = &mut edit.editor;
+            let old = std::mem::replace(&mut editor.circuit, circuit);
+            let positions = EditPositions::for_reuse(&old.nodes, &editor.circuit.nodes);
+            editor.reconcile_module_tabs(positions, old.wires != editor.circuit.wires, revisions);
+            editor.reconcile_definition_tabs(revisions);
+            editor.select(None);
+            editor.wire_start = None;
+            editor.rebuild(false, None);
+            editor.saved = editor.circuit.clone();
+            editor.dirty_cache.set(Some(false));
+            editor.history = Default::default();
+            editor.definition_revisions.clear();
+            editor.last_definition_id = last_id;
+            edit.source = DefinitionSource::Embedded(updated.clone());
+            true
+        };
+        if let Some(active) = &mut self.definition_edit
+            && !keep(active)
+        {
+            self.definition_edit = None;
+        }
+        self.other_definitions.retain_mut(keep);
+        if placing_embedded
+            && let Some(module) = &self.placing_module
+            && !live.contains_key(&Arc::as_ptr(module))
+        {
+            if let Some(updated) = replacement(module) {
+                self.placing_module = Some(updated.clone());
+            } else {
+                self.change_tool(Tool::Select);
+            }
+        }
+        if recovered {
+            self.notice = Some("Unapplied subcircuit changes were kept in a draft copy.".into());
+        }
+    }
+
+    pub(super) fn has_dirty_subcircuit_tabs(&self) -> bool {
+        self.definition_tabs().any(|edit| {
+            edit.editor.dirty() || edit.editor.has_dirty_subcircuit_tabs()
+        })
+    }
+
+    pub(super) fn activate_workspace_group(&mut self, path: &[usize]) {
+        let Some((&id, nested)) = path.split_first() else {
+            self.select_definition_tab(None);
+            return;
+        };
+        self.select_definition_tab(Some(id));
+        if let Some(edit) = &mut self.definition_edit
+            && edit.id == id
+        {
+            edit.editor.activate_workspace_group(nested);
+        }
+    }
+
+    fn select_definition_tab(&mut self, next: Option<usize>) {
+        if self.definition_edit.as_ref().map(|edit| edit.id) == next {
+            return;
+        }
+        let incoming = match next {
+            Some(id) => {
+                let Some(index) = self.other_definitions.iter().position(|edit| edit.id == id)
+                else {
+                    return;
+                };
+                Some(self.other_definitions.remove(index))
+            }
+            None => None,
+        };
+        let current = self.innermost_editor();
+        current.release_keyboard();
+        current.release_control();
+        if let Some(edit) = self.definition_edit.take() {
+            self.other_definitions.push(edit);
+        }
+        self.definition_edit = incoming;
+    }
+
+    // O(G log G + P) time for G open groups and P total path elements, and
+    // O(G + P) space for their menu entries (plus the cost of dirty-state cache misses).
+    pub(super) fn workspace_groups(&self) -> WorkspaceGroups {
+        let mut groups = WorkspaceGroups::default();
+        if self.definition_edit.is_some() || !self.other_definitions.is_empty() {
+            groups.entries.push(Group {
+                path: Vec::new(),
+                title: "Main circuit".into(),
+                active: self.definition_edit.is_none(),
+                dirty: self.dirty(),
+            });
+            self.collect_workspace_groups(&mut groups, &mut Vec::new(), true);
+        }
+        groups
+    }
+
+    fn collect_workspace_groups(
+        &self,
+        groups: &mut WorkspaceGroups,
+        path: &mut Vec<usize>,
+        visible: bool,
+    ) {
+        let mut edits: Vec<_> = self.definition_tabs().collect();
+        edits.sort_unstable_by_key(|edit| edit.id);
+        for edit in edits {
+            path.push(edit.id);
+            let visible = visible && self.definition_edit.as_ref().is_some_and(|active| active.id == edit.id);
+            groups.entries.push(Group {
+                path: path.clone(),
+                title: edit.editor.title.clone(),
+                active: visible && edit.editor.definition_edit.is_none(),
+                dirty: edit.editor.dirty(),
+            });
+            edit.editor.collect_workspace_groups(groups, path, visible);
+            path.pop();
+        }
+    }
+
+    pub(super) fn open_linked_definition_tab(
+        &mut self,
+        ctx: &Context,
+        path: PathBuf,
+    ) -> Result<(), String> {
+        let existing = self.definition_tabs().find_map(|edit| match &edit.source {
+            DefinitionSource::File(existing) if *existing == path => Some(edit.id),
+            _ => None,
+        });
+        if let Some(id) = existing {
+            self.select_definition_tab(Some(id));
+            return Ok(());
+        }
+        let mut editor = Box::new(Self::headless(ctx, None));
+        editor.open_document(path.clone())?;
+        self.add_definition_tab(DefinitionSource::File(path), editor);
         Ok(())
+    }
+
+    pub(super) fn open_definition_copy(&mut self, ctx: &Context, module: &Module) {
+        let mut editor = Box::new(Self::headless(ctx, None));
+        let title = format!("{} copy", module.path.display());
+        editor.load(module.circuit.clone(), title, None);
+        self.add_definition_tab(DefinitionSource::Copy, editor);
     }
 
     /// The editor whose canvas is drawn: the deepest open definition edit,
@@ -268,31 +604,79 @@ impl Workbench {
         if edit.editor.definition_edit.is_some() {
             return edit.editor.close_definition_editor(apply);
         }
-        if apply && edit.editor.dirty() {
-            let target = edit.target.clone();
-            let draft = edit.editor.circuit.clone();
-            let nested = edit.editor.definition_revisions.clone();
-            self.publish_definition(&target, draft, nested)?;
+        if edit.editor.has_dirty_subcircuit_tabs() {
+            return Err("Save or discard changes in this subcircuit’s other groups first.".into());
+        }
+        if apply && !self.save_definition_tab(false)? {
+            return Ok(());
         }
         self.definition_edit = None;
         Ok(())
     }
 
-    fn publish_definition(
+    fn save_definition_tab(&mut self, as_new: bool) -> Result<bool, String> {
+        let edit = self.definition_edit.as_mut().unwrap();
+        let target = match &edit.source {
+            DefinitionSource::Embedded(_) if !edit.editor.dirty() => return Ok(true),
+            DefinitionSource::Embedded(target) => target.clone(),
+            DefinitionSource::File(path) if !as_new && edit.editor.path.as_ref() == Some(path) => {
+                let revised = linked_definition(&self.circuit, path)
+                    .filter(|_| edit.editor.dirty())
+                    .map(|target| revise_definition(
+                        &self.circuit, &target, edit.editor.circuit.clone(), Vec::new(),
+                    ))
+                    .transpose()?;
+                let saved = edit.editor.save_document_file(false);
+                if saved && let Some((circuit, changes)) = revised {
+                    self.install_definition_revision(circuit, changes.into_revisions().collect());
+                }
+                return Ok(saved);
+            }
+            DefinitionSource::File(_) | DefinitionSource::Copy => {
+                let saved = edit.editor.save_document_file(as_new);
+                if saved {
+                    edit.source = DefinitionSource::Copy;
+                }
+                return Ok(saved);
+            }
+        };
+        let draft = edit.editor.circuit.clone();
+        let nested = edit.editor.definition_revisions.clone();
+        let (circuit, changes) = revise_definition(&self.circuit, &target, draft, nested)?;
+        let revisions: Vec<_> = changes.into_revisions().collect();
+        let updated = revisions
+            .iter()
+            .find(|(old, _)| old.as_ptr() == Arc::as_ptr(&target))
+            .and_then(|(_, new)| new.upgrade())
+            .expect("the published circuit owns the replacement definition");
+        self.definition_edit.as_mut().unwrap().source = DefinitionSource::Embedded(updated);
+        self.install_definition_revision(circuit, revisions);
+        let edit = self.definition_edit.as_mut().unwrap();
+        edit.editor.saved = edit.editor.circuit.clone();
+        edit.editor.dirty_cache.set(Some(false));
+        edit.editor.definition_revisions.clear();
+        Ok(true)
+    }
+
+    fn install_definition_revision(
         &mut self,
-        target: &Arc<Module>,
-        draft: Circuit,
-        nested: Vec<DefinitionRevision>,
-    ) -> Result<(), String> {
-        let (circuit, changes) = revise_definition(&self.circuit, target, draft, nested)?;
-        self.edit(|parent| *parent = circuit);
-        self.property = None;
+        circuit: Circuit,
+        revisions: Vec<DefinitionRevision>,
+    ) {
+        if let Some(placing) = &mut self.placing_module
+            && let Some(updated) = revisions.iter().find_map(|(old, new)| {
+                (old.as_ptr() == Arc::as_ptr(placing)).then(|| new.upgrade()).flatten()
+            })
+        {
+            *placing = updated;
+        }
         if self.editing_definition {
             // The enclosing draft may be undone partway before it is applied.
             // Keep the individual transitions, including rebuilt definitions.
-            self.definition_revisions.extend(changes.into_revisions());
+            self.definition_revisions.extend(revisions.iter().cloned());
         }
-        Ok(())
+        self.edit_joining_wires(None, |parent| *parent = circuit, None, revisions);
+        self.property = None;
     }
 
     pub(super) fn make_definition_unique(&mut self, index: usize) -> Result<(), String> {
@@ -362,132 +746,102 @@ impl Workbench {
         }
     }
 
-    pub(super) fn draw_definition_editor(&mut self, ui: &mut Ui) {
-        let mut trail = vec![self.title.clone()];
-        self.draw_definition_level(ui, &mut trail);
-    }
-
-    /// Draw the innermost open definition under a bar that names the
-    /// documents it is nested in. `trail` holds the titles above this level.
-    fn draw_definition_level(&mut self, ui: &mut Ui, trail: &mut Vec<String>) {
+    pub(super) fn draw_definition_editor(&mut self, ui: &mut Ui, groups: &mut WorkspaceGroups) {
         let Some(edit) = self.definition_edit.as_mut() else {
             return;
         };
         if edit.editor.definition_edit.is_some() {
-            trail.push(edit.editor.title.clone());
-            edit.editor.draw_definition_level(ui, trail);
+            edit.editor.draw_definition_editor(ui, groups);
             return;
         }
         let ctx = ui.ctx().clone();
-        if edit.error.is_some() && ctx.input(|input| input.pointer.any_click()) {
-            edit.error = None;
-        }
         if ctx.input(|input| input.viewport().close_requested()) {
             ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
-            edit.error =
-                Some("Apply or discard this definition edit before closing the window.".into());
-        }
-        let changed = edit.editor.dirty();
-        if !changed {
-            edit.confirm_discard = false;
-        }
-        // Inside another definition edit the count covers that definition.
-        let scope = if trail.len() > 1 {
-            format!(" in {}", elided(trail.last().unwrap(), 24))
-        } else {
-            String::new()
-        };
-        let usage = match edit.instances {
-            0 => "not placed in this circuit".to_owned(),
-            1 => format!("used by 1 instance{scope}"),
-            count => format!("shared by {count} instances{scope}"),
-        };
-        let apply = if edit.instances > 1 {
-            format!("Apply to {} instances", edit.instances)
-        } else {
-            "Apply".to_owned()
-        };
-        let mut close = None;
-        egui::Panel::top("definition edit")
-            .resizable(false)
-            .frame(
-                Frame::NONE
-                    .fill(MINT_BG)
-                    .inner_margin(Margin::symmetric(13, 6)),
-            )
-            .show(ui, |ui| {
-                ui.horizontal(|ui| {
-                    ui.spacing_mut().item_spacing.x = 6.0;
-                    // The buttons are laid out first, so a long path is cut
-                    // short and never pushes them out of the bar.
-                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                        if edit.confirm_discard {
-                            if ui.button("Keep editing").clicked() {
-                                edit.confirm_discard = false;
-                            }
-                            if ui.button("Discard changes").clicked() {
-                                close = Some(false);
-                            }
-                            text(ui, "Discard the changes?", 12.0, ORANGE);
-                        } else if changed {
-                            if primary_button(ui, true, &apply)
-                                .on_hover_text(
-                                    "Update every instance of this definition in one undo step.",
-                                )
-                                .clicked()
-                            {
-                                close = Some(true);
-                            }
-                            if ui.button("Discard…").clicked() {
-                                edit.confirm_discard = true;
-                            }
-                        } else {
-                            if ui.button("Close").clicked() {
-                                close = Some(false);
-                            }
-                            text(ui, "No changes", 12.0, MUTED);
-                        }
-                        ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
-                            let mut path = egui::text::LayoutJob::default();
-                            let mut add = |value: &str, size: f32, color: Color32| {
-                                path.append(
-                                    value,
-                                    0.0,
-                                    egui::TextFormat::simple(FontId::proportional(size), color),
-                                );
-                            };
-                            for ancestor in trail.iter() {
-                                add(&elided(ancestor, 24), 13.0, MUTED);
-                                add("  ›  ", 13.0, DIM);
-                            }
-                            add(&elided(&edit.editor.title, 40), 13.0, TEXT);
-                            add(&format!("    Editing definition · {usage}"), 12.0, MUTED);
-                            ui.add(egui::Label::new(path).truncate());
-                        });
-                    });
-                });
-                if let Some(error) = &edit.error {
-                    warning(ui, error);
-                }
-            });
-        if let Some(apply) = close {
-            match self.close_definition_editor(apply) {
-                Ok(()) if self.definition_edit.is_none() => {
-                    ctx.request_repaint();
-                    return;
-                }
-                Ok(()) => {}
-                Err(error) => {
-                    let edit = self.definition_edit.as_mut().unwrap();
-                    edit.error = Some(error);
-                    edit.confirm_discard = false;
-                }
+            if !edit.confirm_discard {
+                edit.error =
+                    Some("Close the subcircuit editor before closing the window.".into());
             }
         }
-        self.definition_edit.as_mut().unwrap().editor.draw(ui);
+
+        let controls = match edit.source {
+            DefinitionSource::Embedded(_) => DefinitionControls::Apply,
+            DefinitionSource::File(_) | DefinitionSource::Copy => DefinitionControls::Save,
+        };
+        let action = edit.editor.draw_workspace(ui, Some(controls), groups);
+        let save_as = edit.editor.subcircuit_save.take();
+        let action = action.or(save_as.map(|_| DefinitionAction::Apply));
+        let action = match action {
+            Some(DefinitionAction::Close) if edit.editor.has_dirty_subcircuit_tabs() => {
+                edit.error = Some("Save or discard changes in this subcircuit’s other groups first.".into());
+                None
+            }
+            Some(DefinitionAction::Close) if edit.editor.dirty() => {
+                edit.confirm_discard = true;
+                None
+            }
+            action => action,
+        };
+        let action = if edit.confirm_discard {
+            let dialog = egui::Modal::new(egui::Id::new("discard subcircuit changes"))
+                .show(&ctx, |ui| {
+                    ui.heading("Discard the changes?");
+                    ui.label("This subcircuit has unapplied changes.");
+                    ui.add_space(6.0);
+                    ui.horizontal(|ui| {
+                        (
+                            ui.button("Keep editing").clicked(),
+                            ui.button("Discard changes").clicked(),
+                        )
+                    })
+                    .inner
+                });
+            let (keep, discard) = dialog.inner;
+            if keep || discard || dialog.should_close() {
+                edit.confirm_discard = false;
+            }
+            discard.then_some(DefinitionAction::Close)
+        } else if let Some(error) = &edit.error {
+            let dialog = egui::Modal::new(egui::Id::new("subcircuit edit error")).show(&ctx, |ui| {
+                ui.set_width(360.0);
+                warning(ui, error);
+                ui.button("OK").clicked()
+            });
+            if dialog.inner || dialog.should_close() {
+                edit.error = None;
+            }
+            None
+        } else {
+            action
+        };
+        if let Some(action) = action {
+            let result = match action {
+                DefinitionAction::Apply => self.save_definition_tab(save_as.unwrap_or(false)).map(|_| ()),
+                DefinitionAction::Close => self.close_definition_editor(false),
+            };
+            if let Err(error) = result {
+                self.definition_edit.as_mut().unwrap().error = Some(error);
+            }
+            ctx.request_repaint();
+        }
+    }
+
+    // O(N) time and O(1) auxiliary space for N selected components.
+    pub(super) fn can_extract_selection(&self) -> bool {
+        self.region.nodes.len() >= 2
+            && self.module_view().is_none()
+            && self.circuit.analog.is_none()
+            // Public pins and exposed parameters stay in their definition.
+            && self.region.nodes.iter().all(|&index| {
+                self.circuit.nodes.get(index).is_some_and(|node| {
+                    node.port_id().is_none() && node.parameter_id().is_none()
+                })
+            })
     }
 
     pub(super) fn start_extraction(&mut self) {
+        if !self.can_extract_selection() {
+            return;
+        }
         let region = self.selection();
         match Extraction::prepare(&self.circuit, &region) {
             Ok(draft) => {

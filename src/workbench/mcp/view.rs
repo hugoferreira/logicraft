@@ -7,7 +7,7 @@ use crate::render::paint::CanvasBackground;
 use crate::render::snapshot;
 use crate::workbench::{
     Analysis, ComponentFinder, Region, Selected, Tool, Workbench, analog_ui::ELECTRON_SPEED,
-    app::keyboard_shortcuts, configure,
+    configure, shortcuts::keyboard_shortcuts,
 };
 use eframe::egui::{self, Context, Pos2, Rect, Vec2, pos2};
 use serde_json::{Value, json};

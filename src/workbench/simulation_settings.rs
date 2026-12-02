@@ -338,7 +338,7 @@ mod tests {
                     |ui| {
                         egui::Panel::top("test toolbar")
                             .exact_size(TOOLBAR_HEIGHT)
-                            .show(ui, |ui| editor.toolbar(ui));
+                            .show(ui, |ui| editor.toolbar(ui, None));
                     },
                 );
                 output.textures_delta.clear();

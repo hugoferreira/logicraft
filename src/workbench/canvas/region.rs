@@ -148,7 +148,7 @@ impl Workbench {
         self.selected.is_some() || !self.region.is_empty()
     }
 
-    pub(in crate::workbench) fn region_inspector(&mut self, ui: &mut Ui) {
+    pub(in crate::workbench) fn region_inspector(&self, ui: &mut Ui) {
         section(ui, "SELECTION");
         let nodes = self.region.nodes.len();
         let wires = self.region.wires.len();
@@ -162,13 +162,6 @@ impl Workbench {
             13.0,
             TEXT,
         );
-        if self.module_view().is_none()
-            && self.circuit.analog.is_none()
-            && nodes > 0
-            && ui.button("Create subcircuit…").clicked()
-        {
-            self.start_extraction();
-        }
     }
 
     pub(in crate::workbench) fn transform_region(&mut self, transform: Transform) {
@@ -196,6 +189,7 @@ impl Workbench {
             None,
             |circuit| Region::insert(circuit, fragment, delta),
             Some(&mut first_wire),
+            Vec::new(),
         );
         self.select_region(Region {
             nodes: (first_node..self.circuit.nodes.len()).collect(),
@@ -250,8 +244,22 @@ impl Workbench {
         text: &str,
         at: Option<Pos2>,
     ) -> Result<(), String> {
+        let (fragment, delta) = self.prepare_paste(text, at)?;
+        self.insert_region(fragment, delta);
+        Ok(())
+    }
+
+    pub(super) fn prepare_paste(
+        &self,
+        text: &str,
+        at: Option<Pos2>,
+    ) -> Result<(Circuit, Point), String> {
         let text = text
-            .strip_prefix(CLIPBOARD_PREFIX)
+            .split_once('\n')
+            .filter(|(header, _)| {
+                header.strip_suffix('\r').unwrap_or(header) == CLIPBOARD_PREFIX.trim_end_matches('\n')
+            })
+            .map(|(_, payload)| payload)
             .ok_or("Expected a Logicraft clipboard fragment.")?;
         if text.len() as u64 > MAX_FILE_BYTES {
             return Err("The clipboard fragment exceeds the document size limit.".into());
@@ -287,8 +295,7 @@ impl Workbench {
                     .into(),
             );
         }
-        self.insert_region(fragment, delta);
-        Ok(())
+        Ok((fragment, delta))
     }
 }
 

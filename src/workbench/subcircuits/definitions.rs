@@ -34,6 +34,30 @@ pub(super) fn embedded_definitions(circuit: &Circuit) -> Vec<Arc<Module>> {
     found
 }
 
+pub(super) fn linked_definition(circuit: &Circuit, path: &std::path::Path) -> Option<Arc<Module>> {
+    fn find(
+        circuit: &Circuit,
+        path: &std::path::Path,
+        seen: &mut HashSet<*const Module>,
+    ) -> Option<Arc<Module>> {
+        circuit.nodes.iter().filter_map(|node| node.module.as_ref())
+            .chain(&circuit.subcircuits)
+            .find_map(|module| {
+                if !seen.insert(Arc::as_ptr(module)) {
+                    return None;
+                }
+                if module.embedded {
+                    find(&module.circuit, path, seen)
+                } else if !module.built_in && module.path == path {
+                    Some(module.clone())
+                } else {
+                    None
+                }
+            })
+    }
+    find(circuit, path, &mut HashSet::new())
+}
+
 fn placed_definitions(circuit: &Circuit) -> impl Iterator<Item = &Arc<Module>> {
     circuit
         .nodes
@@ -150,7 +174,7 @@ pub(super) fn revise_definition(
     if !module.supported_layout || module.generic {
         return Err("The definition needs a usable symbol and pin layout.".into());
     }
-    module.embedded = true;
+    module.embedded = target.embedded;
     let mut changes = DefinitionChanges::from_draft(target, Arc::new(module), nested);
     let mut circuit = original.clone();
     changes.apply(&mut circuit)?;
@@ -214,15 +238,12 @@ impl DefinitionChanges {
     }
 
     fn revise(&mut self, module: &Arc<Module>) -> Result<Option<Arc<Module>>, String> {
-        if !module.embedded {
-            return Ok(None);
-        }
         let key = Arc::as_ptr(module);
         if let Some((_, replacement)) = self.replacements.get(&key) {
             self.applied_edit |= key == self.edited;
             return Ok(Some(replacement.clone()));
         }
-        if self.unchanged.contains(&key) {
+        if !module.embedded || self.unchanged.contains(&key) {
             return Ok(None);
         }
         let mut revised = (**module).clone();

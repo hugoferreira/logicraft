@@ -1743,6 +1743,7 @@ version = "0.1.0"
 dependencies = [
  "csv",
  "eframe",
+ "egui-winit",
  "getrandom 0.3.4",
  "image",
  "logicraft-analog",
