@@ -789,10 +789,13 @@ impl Workbench {
             .ok_or("The data exceeds memory at this address.")?;
         let image = match (a.get("words"), text(a, "file")?) {
             (Some(Value::String(words)), None) => RomImage::from_text(words)?,
-            (Some(Value::Array(words)), None) => RomImage::from_words(
-                words
-                    .iter()
-                    .map(|word| match word {
+            (Some(Value::Array(words)), None) => {
+                if words.len() > remaining as usize {
+                    return Err("The data exceeds memory at this address.".into());
+                }
+                let mut image = RomImage::default();
+                for word in words {
+                    let value = match word {
                         Value::String(text) => u64::from_str_radix(
                             crate::numeric::hex_digits(text).unwrap_or(text),
                             16,
@@ -801,9 +804,11 @@ impl Workbench {
                         other => other
                             .as_u64()
                             .ok_or_else(|| format!("{other} is not a word")),
-                    })
-                    .collect::<Result<Vec<_>, _>>()?,
-            )?,
+                    }?;
+                    image.push(1, value)?;
+                }
+                image
+            }
             (None, Some(file)) => {
                 if node.bits != 8 {
                     return Err("A binary file fills a memory with 8-bit words.".into());
