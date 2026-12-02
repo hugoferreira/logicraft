@@ -55,6 +55,10 @@ pub(super) struct Writer<'a> {
     /// Writes every property, including those at their default.
     pub(super) explicit: bool,
     pub(super) definitions: Vec<(String, Arc<Module>)>,
+    pub(super) subcircuit_settings: bool,
+    /// A multiplexer, demultiplexer or decoder was written. Its select pin
+    /// is where only the current version places it.
+    pub(super) selectors: bool,
 }
 
 impl Writer<'_> {
@@ -108,6 +112,7 @@ impl Writer<'_> {
             terminal,
             number_format,
             module,
+            module_setting: _,
             module_error: _,
             module_layout,
             chip_view,
@@ -125,6 +130,7 @@ impl Writer<'_> {
             shift_right,
             shift_mode,
             rom,
+            program_memory,
             ram_image,
             sd_card,
             pin_layout,
@@ -437,6 +443,9 @@ impl Writer<'_> {
         if let Some(image) = rom {
             object.push(("rom", image.to_text().into()));
         }
+        if *program_memory && kind.read_only_memory() {
+            object.push(("programMemory", true.into()));
+        }
         if let Some(image) = ram_image {
             object.push(("ram", image.to_text().into()));
         }
@@ -463,6 +472,21 @@ impl Writer<'_> {
         if let Some(data) = test_data {
             object.push(("testData", data.to_string().into()));
         }
+        if let Some(id) = node.port_id() {
+            object.push(("portId", integer(id)));
+        }
+        if let Some(id) = node.parameter_id() {
+            object.push(("parameterId", integer(id)));
+        }
+        if let Some(overrides) = node.parameter_overrides() {
+            let values: Map<String, Value> = overrides
+                .iter()
+                .map(|(&id, &value)| (id.to_string(), integer(value)))
+                .collect();
+            object.push(("parameters", values.into()));
+        }
+        self.subcircuit_settings |= node.module_setting.is_some();
+        self.selectors |= node.kind.has_selector();
         object
     }
 
@@ -489,10 +513,14 @@ impl Writer<'_> {
         }
         let fresh = Symbol::default();
         let symbol = &circuit.symbol;
+        self.subcircuit_settings |= symbol.explicit_ports || !circuit.subcircuits.is_empty();
         if *symbol != fresh {
             let mut value: Object = Vec::new();
             if symbol.generic {
                 value.push(("generic", true.into()));
+            }
+            if symbol.explicit_ports {
+                value.push(("explicitPorts", true.into()));
             }
             if symbol.layout != fresh.layout {
                 value.push(("layout", symbol.layout.id().into()));
@@ -519,6 +547,15 @@ impl Writer<'_> {
             out.push_str(",\n");
         }
 
+        if !circuit.subcircuits.is_empty() {
+            let names: Vec<_> = circuit
+                .subcircuits
+                .iter()
+                .map(|module| self.definition(module, &module.path.to_string_lossy()))
+                .collect();
+            let names = serde_json::to_string(&names).expect("strings are serializable");
+            let _ = writeln!(out, "{indent}\"subcircuits\": {names},");
+        }
         let _ = write!(out, "{indent}\"components\": [");
         for (index, node) in circuit.nodes.iter().enumerate() {
             out.push_str(if index == 0 { "\n" } else { ",\n" });
@@ -586,12 +623,13 @@ pub(super) fn write_document(circuit: &Circuit, destination: paths::Destination<
         destination,
         explicit: false,
         definitions: Vec::new(),
+        subcircuit_settings: false,
+        selectors: false,
     };
     let mut out = String::new();
-    let _ = writeln!(
-        out,
-        "{{\n  \"format\": \"{FORMAT}\",\n  \"version\": {VERSION},"
-    );
+    let _ = write!(out, "{{\n  \"format\": \"{FORMAT}\",\n  \"version\": ");
+    let version_at = out.len();
+    out.push_str("3,\n");
     writer.circuit(&mut out, circuit, "  ", true);
     if writer.definitions.is_empty() {
         out.push('\n');
@@ -614,5 +652,10 @@ pub(super) fn write_document(circuit: &Circuit, destination: paths::Destination<
         out.push_str("  }\n");
     }
     out.push_str("}\n");
+    if writer.selectors {
+        out.replace_range(version_at..version_at + 1, &VERSION.to_string());
+    } else if writer.subcircuit_settings {
+        out.replace_range(version_at..version_at + 1, &LAST_INNER_SELECTORS.to_string());
+    }
     out
 }

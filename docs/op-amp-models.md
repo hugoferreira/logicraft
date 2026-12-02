@@ -21,6 +21,36 @@ returns the configurable op-amp to ideal electrical behavior. On a
 configurable discrete part, the same action leaves the baseline conduction
 law active.
 
+The **LM101A** preset is a fitted reference model for the 30 pF
+single-pole compensation values: gain 160,000 V/V, 0.8 V swing headroom
+on each rail, 25 mA source and sink limits, an input common-mode range of
++15 V to −13 V, and 1 MHz unity-gain bandwidth with a 0.5 V/µs slew rate.
+At ±15 V and 25 °C its output swing matches the TI Figure 11 typical
+points in both polarities with a maximum error of 0.8 V over 1 mA to
+13 mA. The reference voltage droops as current approaches the 25 mA
+short-circuit limit. The model holds 14.2 V up to its current limit,
+with a 3.1 V error at 24 mA. Use 1 mA to 13 mA for the documented swing
+fit. [TI LM101A, SNOSBS0D](https://www.ti.com/lit/ds/symlink/lm101a-n.pdf) ·
+[Fit tests](../crates/logicraft-analog/src/analog/op_amp.rs)
+
+The large-signal comparison uses the 30 pF single-pole curve in TI
+Figure 23 at ±15 V and 25 °C. The curve gives peak voltage. The model
+uses unity closed-loop gain, zero output bias and a 2 kΩ load. Figure 23
+does not specify those fixture settings.
+
+| Frequency | TI Figure 23, approximate V peak | Model V peak |
+| --- | ---: | ---: |
+| 1 kHz | 14.4 | 13.00 |
+| 10 kHz | 6.6 | 7.96 |
+| 20 kHz | 3.7 | 3.98 |
+| 100 kHz | 0.8 | 0.80 |
+
+The maximum sampled error is 1.4 V peak. In the model fixture, the
+−13 V input common-mode floor caps the low-frequency swing at 26 Vpp,
+and the slew rate gives approximately 8.0 kHz full-power bandwidth
+at 20 Vpp. [TI Figure 23](https://www.ti.com/lit/ds/symlink/lm101a-n.pdf#page=9) ·
+[Fit tests](../crates/logicraft-analog/src/analog/op_amp.rs)
+
 ## Electrical behavior
 
 An ideal op-amp with feedback constrains the differential input voltage to
@@ -52,6 +82,8 @@ window. Bandwidth and slew rate can be enabled independently.
 Both op-amp fixtures use 25 °C. Plot settings do not change the live circuit.
 The output-swing plot offers a **TI LM101A reference** at ±15 V. It overlays
 typical points from Figure 11 for comparison with the configured model.
+Apply the LM101A preset to compare the fitted model against the same
+reference in the plot.
 [TI LM101A family datasheet](https://www.ti.com/lit/ds/symlink/lm101a-n.pdf)
 
 ## Model libraries
@@ -127,11 +159,6 @@ The point errors describe the compact fits against digitized typical curves. The
 
 ## Model extensions under consideration
 
-- A dedicated LM101A preset could fit output swing and drive current under
-  stated supply and temperature conditions, then validate the large-signal
-  response with the specified 30 pF compensation. An externally compensated
-  variant would require explicit compensation terminals. Record the digitized
-  source points and verify both polarities with an independent load sweep.
 - Independent input offset, input bias and supply current effects would
   let presets represent additional operating conditions where reference data
   supports the fit.

@@ -1,14 +1,21 @@
 //! Tools that change the circuit. Each call is one undoable edit.
 use super::{
-    Args, Reply, index_or, indices, integer, node_from_json, node_index, pins_value, point,
-    select_one, selected_region, text,
+    Args, Env, Reply, index_or, indices, integer, node_from_json, node_index, pins_value, point,
+    required_text, select_one, selected_region, text,
+};
+use crate::analog::{
+    Part,
+    wiring::{AWG_PRESETS, CABLES, Conductor, awg_resistance},
 };
 use crate::circuit::{Circuit, Kind, Node, Point};
 use crate::format::CircuitDocument as _;
 use crate::package::Package;
 use crate::render::paint;
 use crate::workbench::canvas::region::{Region, Transform};
-use crate::workbench::{Tool, Workbench};
+use crate::workbench::{
+    Tool, Workbench,
+    subcircuits::{Extraction, PortDirection},
+};
 use serde_json::{Value, json};
 use std::path::Path;
 
@@ -87,7 +94,24 @@ impl Workbench {
             .and_then(Value::as_str)
             .filter(|_| object.get("kind").and_then(Value::as_str) == Some("subcircuit"))
             .map(str::to_owned);
-        let mut node = if let Some(file) = file {
+        let definition = object
+            .get("definition")
+            .and_then(Value::as_str)
+            .map(str::to_owned);
+        let mut node = if let Some(definition) = definition {
+            if object.get("kind").and_then(Value::as_str) != Some("subcircuit")
+                || file.is_some()
+                || object.contains_key("builtin")
+            {
+                return Err("`definition` is the only reference on an embedded subcircuit.".into());
+            }
+            let module = self.embedded_module(&definition)?;
+            let placed = crate::subcircuit::component(module, point(&object["at"])?);
+            for key in ["definition", "kind", "at"] {
+                object.remove(key);
+            }
+            patch_node(self.analog(), &placed, &object)?
+        } else if let Some(file) = file {
             let path = Path::new(&file);
             if !path.is_absolute() {
                 return Err("a subcircuit `file` must be an absolute path".into());
@@ -131,6 +155,142 @@ impl Workbench {
             return Err(format!("The subcircuit cannot be placed: {reason}"));
         }
         Ok(node)
+    }
+
+    pub(super) fn tool_subcircuit(&mut self, env: &Env<'_>, a: &Args) -> Reply {
+        let action = a.get("action").and_then(Value::as_str).unwrap_or("list");
+        match action {
+            "library" => Ok(self.subcircuit_library_entries(
+                a.get("query").and_then(Value::as_str).unwrap_or_default(),
+            )),
+            "set_library" => {
+                let folder = Path::new(
+                    a.get("folder")
+                        .and_then(Value::as_str)
+                        .ok_or("Supply the library `folder`.")?,
+                );
+                if !folder.is_absolute() {
+                    return Err("The library folder must be an absolute path.".into());
+                }
+                self.set_subcircuit_library(folder)?;
+                Ok(self.subcircuit_library_entries(""))
+            }
+            "list" => {
+                let definitions: Vec<_> = self
+                    .definition_usage()
+                    .into_iter()
+                    .map(|usage| {
+                        let module = usage.module;
+                        json!({
+                            "definition": module.path.to_string_lossy(),
+                            "instances": usage.instances,
+                            "removable": usage.removable,
+                            "ports": module.ports.iter().map(|port| json!({
+                                "id": port.id, "name": port.name, "bits": port.bits,
+                                "direction": if port.bidirectional { "inout" } else if port.output { "output" } else { "input" },
+                            })).collect::<Vec<_>>(),
+                            "parameters": module.parameters().map(|(node, id)| json!({
+                                "id": id, "name": node.label, "bits": node.bits, "default": format!("0x{:x}", node.initial),
+                            })).collect::<Vec<_>>(),
+                        })
+                    })
+                    .collect();
+                Ok(json!({"definitions": definitions}))
+            }
+            "extract" => {
+                self.root_editable()?;
+                let region = if a.contains_key("components") || a.contains_key("wires") {
+                    self.region_arg(a)?
+                } else {
+                    self.selection()
+                };
+                let draft = Extraction::prepare(&self.circuit, &region)?;
+                if super::flag(a, "preview") {
+                    let ports: Vec<_> = draft
+                        .ports()
+                        .map(|port| {
+                            let direction = match port.direction {
+                                PortDirection::Input => "input",
+                                PortDirection::Output => "output",
+                                PortDirection::Bidirectional => "inout",
+                            };
+                            json!({"name": port.name, "bits": port.bits, "direction": direction})
+                        })
+                        .collect();
+                    return Ok(json!({"ports": ports}));
+                }
+                let names = match a.get("port_names") {
+                    Some(value) => serde_json::from_value(value.clone())
+                        .map_err(|_| "`port_names` must be an array of names.")?,
+                    None => draft.names(),
+                };
+                let name = a
+                    .get("name")
+                    .and_then(Value::as_str)
+                    .unwrap_or("Subcircuit");
+                let (circuit, index) = draft.finish(name, &names)?;
+                self.publish_extraction(circuit, index);
+                self.settle();
+                Ok(self.component_value(&self.circuit, index, false))
+            }
+            "edit" => {
+                let module = match (
+                    a.get("definition").and_then(Value::as_str),
+                    a.get("component"),
+                ) {
+                    (Some(name), None) => self.embedded_module(name)?,
+                    (None, Some(index)) => {
+                        let index = node_index(index, self.visible_circuit().nodes.len())?;
+                        self.visible_circuit().nodes[index]
+                            .module
+                            .clone()
+                            .ok_or("Select a subcircuit instance.")?
+                    }
+                    _ => return Err("Supply one subcircuit `definition` or `component`.".into()),
+                };
+                self.open_definition_editor(env.ctx, module)?;
+                Ok(json!({"editing": true}))
+            }
+            "apply" | "cancel" => {
+                self.close_definition_editor(action == "apply")?;
+                Ok(json!({"applied": action == "apply"}))
+            }
+            "open_document" => {
+                self.root_editable()?;
+                self.confirm_discard(a)?;
+                let index = node_index(
+                    a.get("component").ok_or("missing `component`")?,
+                    self.circuit.nodes.len(),
+                )?;
+                self.open_module_document(index)?;
+                let mut status = self.tool_status(env)?;
+                if let Some((_, lines)) = &self.import_report {
+                    status["import_report"] = json!(lines);
+                }
+                Ok(status)
+            }
+            "make_unique" => {
+                self.root_editable()?;
+                let index = node_index(
+                    a.get("component").ok_or("missing `component`")?,
+                    self.circuit.nodes.len(),
+                )?;
+                self.make_definition_unique(index)?;
+                Ok(self.component_value(&self.circuit, index, false))
+            }
+            "remove_definition" => {
+                self.root_editable()?;
+                if a.contains_key("component") {
+                    return Err("Use `definition` to remove an embedded definition by name.".into());
+                }
+                let name = required_text(a, "definition")?;
+                let module = self.embedded_module(name)?;
+                self.remove_unused_definition(&module)?;
+                self.settle();
+                Ok(json!({"removed": name}))
+            }
+            _ => Err("Unknown subcircuit action.".into()),
+        }
     }
 
     pub(super) fn tool_add_components(&mut self, a: &Args) -> Reply {
@@ -203,12 +363,60 @@ impl Workbench {
     }
 
     fn region_arg(&self, a: &Args) -> Result<Region, String> {
-        let nodes = indices(a, "components", self.circuit.nodes.len())?.unwrap_or_default();
-        let wires = indices(a, "wires", self.circuit.wires.len())?.unwrap_or_default();
+        let circuit = self.visible_circuit();
+        let nodes = indices(a, "components", circuit.nodes.len())?.unwrap_or_default();
+        let wires = indices(a, "wires", circuit.wires.len())?.unwrap_or_default();
         if nodes.is_empty() && wires.is_empty() {
             return Err("name at least one item in `components` or `wires`".into());
         }
         Ok(selected_region(nodes, wires))
+    }
+
+    pub(super) fn tool_clipboard(&mut self, a: &Args) -> Reply {
+        let present = |key| a.get(key).is_some_and(|value| !value.is_null());
+        let has_items = present("components") || present("wires");
+        match text(a, "action")? {
+            Some(action @ ("copy" | "cut")) => {
+                if present("fragment") || present("at") {
+                    return Err("`fragment` and `at` apply to paste.".into());
+                }
+                let cut = action == "cut";
+                if cut {
+                    self.root_editable()?;
+                }
+                let region = if has_items {
+                    self.region_arg(a)?
+                } else {
+                    self.selection()
+                };
+                let fragment = self.copy_fragment(&region)?;
+                if cut {
+                    self.select_region(region);
+                    self.delete();
+                    self.settle();
+                }
+                Ok(json!({"fragment": fragment}))
+            }
+            Some("paste") => {
+                self.root_editable()?;
+                if has_items {
+                    return Err("`components` and `wires` apply to copy and cut.".into());
+                }
+                let fragment =
+                    text(a, "fragment")?.ok_or("Paste needs a `fragment` from copy or cut.")?;
+                let at = a
+                    .get("at")
+                    .filter(|at| !at.is_null())
+                    .map(point)
+                    .transpose()?
+                    .map(|Point(x, y)| eframe::egui::pos2(x as f32, y as f32));
+                self.paste_fragment(fragment, at)?;
+                self.settle();
+                let pasted = self.selection();
+                Ok(json!({"components": pasted.nodes, "wires": pasted.wires}))
+            }
+            _ => Err("`action` must be copy, cut or paste.".into()),
+        }
     }
 
     pub(super) fn tool_move_items(&mut self, a: &Args) -> Reply {
@@ -221,35 +429,40 @@ impl Workbench {
                 dy.map_or(Ok(0), super::coordinate)?,
             )),
         };
-        let turns = match text(a, "rotate")? {
+        let reverse = match text(a, "rotate")? {
             None => None,
-            Some("clockwise") => Some(1),
-            Some("counterclockwise") => Some(3),
+            Some("clockwise") => Some(false),
+            Some("counterclockwise") => Some(true),
             Some(other) => {
                 return Err(format!(
                     "rotate must be clockwise or counterclockwise, not `{other}`"
                 ));
             }
         };
-        if delta.is_none() && turns.is_none() {
+        if delta.is_none() && reverse.is_none() {
             return Err("give `dx`/`dy`, `rotate`, or both".into());
         }
         self.change_tool(Tool::Select);
         self.select_region(region);
-        if let Some(delta) = delta.filter(|&delta| delta != Point(0, 0)) {
-            self.transform_region(Transform::Translate(delta));
-        }
-        if let Some(turns) = turns {
-            if let (Some(Selected::Node(index)), true) = (self.selected, self.region.is_empty()) {
-                self.edit(|circuit| {
-                    let node = &circuit.nodes[index];
-                    circuit.move_node(index, node.pos, (node.rotation + turns) % 4);
+        match (reverse, delta.unwrap_or(Point(0, 0))) {
+            (Some(reverse), Point(0, 0)) => self.rotate(reverse),
+            (Some(reverse), delta) => {
+                let pivot = if let Some(Selected::Node(index)) = self.selected {
+                    self.circuit.nodes[index].pos
+                } else {
+                    let center = self.selection().bounds(&self.scene).center().to_vec2();
+                    let offset = eframe::egui::vec2(delta.0 as f32, delta.1 as f32);
+                    // Snap in the destination grid and express the pivot in the original view.
+                    paint::snap_offset(center + offset) - delta
+                };
+                self.transform_region(Transform::Rotate {
+                    pivot,
+                    turns: if reverse { 3 } else { 1 },
+                    delta,
                 });
-            } else {
-                let pivot =
-                    paint::snap_offset(self.selection().bounds(&self.scene).center().to_vec2());
-                self.transform_region(Transform::Rotate { pivot, turns });
             }
+            (None, Point(0, 0)) => {}
+            (None, delta) => self.transform_region(Transform::Translate(delta)),
         }
         self.settle();
         let moved = self.selection();
@@ -289,6 +502,76 @@ impl Workbench {
         }))
     }
 
+    pub(super) fn tool_wiring(&mut self, a: &Args) -> Reply {
+        self.root_editable()?;
+        let action = text(a, "action")?.ok_or("missing `action`")?;
+        let expected: &[&str] = match action {
+            "convert" => &["wire"],
+            "wire_preset" => &["component", "material", "awg"],
+            "cable_preset" => &["component", "cable"],
+            _ => return Err(format!("Unknown wiring action `{action}`.")),
+        };
+        if let Some((key, _)) = a.iter().find(|(key, value)| {
+            *key != "action" && !value.is_null() && !expected.contains(&key.as_str())
+        }) {
+            return Err(format!("`{key}` does not apply to `{action}`."));
+        }
+
+        let component = if action == "convert" {
+            let value = a.get("wire").ok_or("missing `wire`")?;
+            let wire = usize::try_from(integer(value, "a wire index")?)
+                .map_err(|_| "A wire index must be a non-negative integer.")?;
+            self.convert_physical_wire(wire)?
+        } else {
+            self.apply_wiring_preset(a, action)?
+        };
+        self.settle();
+        Ok(self.component_value(&self.circuit, component, true))
+    }
+
+    fn apply_wiring_preset(&mut self, a: &Args, action: &str) -> Result<usize, String> {
+        let index = node_index(
+            a.get("component").ok_or("missing `component`")?,
+            self.circuit.nodes.len(),
+        )?;
+        let mut node = self.circuit.nodes[index].clone();
+        match (action, node.kind) {
+            ("wire_preset", Kind::Analog(Part::PhysicalWire)) => {
+                let material = text(a, "material")?.ok_or("missing `material`")?;
+                let (conductor, _) = Conductor::ALL
+                    .into_iter()
+                    .find(|&(_, name)| name.eq_ignore_ascii_case(material))
+                    .ok_or("A wire conductor must be copper or aluminium.")?;
+                let gauge = a.get("awg").ok_or("missing `awg`")?;
+                let gauge = u8::try_from(integer(gauge, "a wire gauge")?)
+                    .ok()
+                    .filter(|gauge| AWG_PRESETS.contains(gauge))
+                    .ok_or("A wire preset uses an even gauge from 10 to 30 AWG.")?;
+                node.analog
+                    .set_extra(Part::PhysicalWire, 0, awg_resistance(gauge, conductor));
+            }
+            ("cable_preset", Kind::Analog(part @ (Part::Cable | Part::DistributedCable))) => {
+                let number = text(a, "cable")?.ok_or("missing `cable`")?;
+                let preset = CABLES
+                    .iter()
+                    .find(|preset| preset.number == number)
+                    .ok_or_else(|| format!("Unknown Belden cable `{number}`."))?;
+                preset.apply(part, &mut node.analog);
+            }
+            ("wire_preset", _) => return Err(format!("Component {index} is not a physical wire.")),
+            _ => {
+                return Err(format!(
+                    "Component {index} is not a cable or distributed cable."
+                ));
+            }
+        }
+        if node != self.circuit.nodes[index] {
+            self.edit_node(index, node);
+            self.property = None;
+        }
+        Ok(index)
+    }
+
     pub(super) fn tool_duplicate_items(&mut self, a: &Args) -> Reply {
         self.root_editable()?;
         let region = self.region_arg(a)?;
@@ -299,11 +582,9 @@ impl Workbench {
                 .map_or(Ok(crate::circuit::GRID), super::coordinate)?,
         );
         let fragment = region.fragment(&self.circuit);
-        self.change_tool(Tool::Select);
-        let mut copy = Region::default();
-        self.edit(|circuit| copy = Region::insert(circuit, fragment, delta));
-        self.select_region(copy.clone());
+        self.insert_region(fragment, delta);
         self.settle();
+        let copy = self.selection();
         Ok(json!({"components": copy.nodes, "wires": copy.wires}))
     }
 
@@ -523,24 +804,12 @@ impl Workbench {
                 return Err("`document` must be a native document, as text or as an object".into());
             }
         };
-        let mut replacement = Circuit::from_json(&document)?;
+        let replacement =
+            crate::format::decode_replacement(&document, self.path.as_deref(), &self.circuit)?;
         if replacement.analog.is_some() != self.circuit.analog.is_some() {
             return Err(
                 "The document has the other simulation domain. Use new_circuit first.".into(),
             );
-        }
-        // An in-memory document cannot resolve files, so unchanged file
-        // references keep the definition that is already loaded.
-        for node in &mut replacement.nodes {
-            if node.kind == Kind::Subcircuit
-                && node.module.is_none()
-                && let Some(loaded) = self.circuit.nodes.iter().find(|loaded| {
-                    loaded.module.is_some() && loaded.original_id == node.original_id
-                })
-            {
-                node.module = loaded.module.clone();
-                node.module_error = loaded.module_error.clone();
-            }
         }
         self.select(None);
         self.edit(|circuit| *circuit = replacement);
@@ -558,23 +827,33 @@ impl Workbench {
             return Err("Chip pin layouts apply to digital circuits.".into());
         }
         let mut editor = crate::workbench::ChipEditor::new(&self.circuit);
-        if let Some(enabled) = a.get("enabled").and_then(Value::as_bool) {
+        let enabled = a.get("enabled").and_then(Value::as_bool);
+        if let Some(enabled) = enabled {
             editor.enabled = enabled;
         }
+        let auto_number = super::flag(a, "auto_number");
+        let pins = a.get("pins").and_then(Value::as_array);
+        let package_changes = auto_number
+            || pins.is_some_and(|pins| !pins.is_empty())
+            || ["width", "pin_count", "pin_spacing"]
+                .iter()
+                .any(|&key| a.get(key).is_some_and(|value| !value.is_null()));
+        if package_changes && !editor.enabled {
+            return Err("Enable the chip package before changing its dimensions or pins.".into());
+        }
+        if auto_number {
+            editor.auto_number();
+        }
         let field = |key: &str, current: u16| -> Result<u16, String> {
-            Ok(u16::try_from(index_or(a, key, usize::from(current))?).unwrap_or(u16::MAX))
+            u16::try_from(index_or(a, key, usize::from(current))?)
+                .map_err(|_| format!("`{key}` is too large"))
         };
         editor.package = Package {
             width: field("width", editor.package.width)?,
             count: field("pin_count", editor.package.count)?,
             spacing: field("pin_spacing", editor.package.spacing)?,
         };
-        for entry in a
-            .get("pins")
-            .and_then(Value::as_array)
-            .into_iter()
-            .flatten()
-        {
+        for entry in pins.into_iter().flatten() {
             let index = node_index(
                 entry.get("component").ok_or("each pin needs `component`")?,
                 self.circuit.nodes.len(),
@@ -592,22 +871,18 @@ impl Workbench {
                 .ok_or_else(|| format!("component {index} is not an input, output or clock"))?;
             port.number = number;
         }
-        if let Some(issue) = editor.issue() {
-            return Err(issue.into());
+        if enabled.is_some() || package_changes {
+            if let Some(issue) = editor.issue() {
+                return Err(issue.into());
+            }
+            self.edit(|circuit| editor.apply(circuit));
+            self.settle();
         }
-        let pins: Vec<_> = editor
-            .ports
-            .iter()
-            .map(|port| (port.index, port.number))
-            .collect();
-        let (enabled, package) = (editor.enabled, editor.package);
-        self.edit(|circuit| circuit.configure_chip(enabled, package, &pins));
-        self.settle();
         Ok(json!({
-            "enabled": enabled,
-            "width": package.width,
-            "pin_count": package.count,
-            "pin_spacing": package.spacing,
+            "enabled": editor.enabled,
+            "width": editor.package.width,
+            "pin_count": editor.package.count,
+            "pin_spacing": editor.package.spacing,
             "pins": editor
                 .ports
                 .iter()
@@ -704,6 +979,11 @@ fn patch_node(
         patched.module = node.module.clone();
         patched.module_error = node.module_error.clone();
         patched.original_id = node.original_id.clone();
+    }
+    if let Some(module) = &patched.module
+        && let Some(overrides) = patched.parameter_overrides()
+    {
+        module.validate_overrides(overrides)?;
     }
     Ok(patched)
 }

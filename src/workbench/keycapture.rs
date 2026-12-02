@@ -27,6 +27,7 @@ pub(super) fn matrix_labels() -> impl Iterator<Item = [String; 8]> {
 
 pub(super) struct Capture {
     pub index: usize,
+    pub instance: Vec<usize>,
     pub mode: KeyboardMode,
     pub bounds: Rect,
     keys: BTreeSet<Key>,
@@ -44,6 +45,7 @@ impl Capture {
     pub(super) fn new(index: usize, mode: KeyboardMode, bounds: Rect) -> Self {
         Self {
             index,
+            instance: Vec::new(),
             mode,
             bounds,
             keys: BTreeSet::new(),
@@ -176,8 +178,27 @@ impl Capture {
     }
 }
 
+pub(super) fn supports_keystroke(mode: KeyboardMode, key: Key, modifiers: Modifiers) -> bool {
+    match mode {
+        KeyboardMode::Uart => {
+            uart_control(key, modifiers).is_some() || !uart_sequence(key).is_empty()
+        }
+        KeyboardMode::Ps2 => scan_code(key).is_some(),
+        KeyboardMode::Matrix => {
+            !modifiers.mac_cmd && (key == Key::Escape || MATRIX.iter().flatten().any(|&k| k == key))
+        }
+    }
+}
+
 fn uart_key(key: Key, modifiers: Modifiers, bytes: &mut Vec<u8>) {
-    use Key::*;
+    if let Some(byte) = uart_control(key, modifiers) {
+        bytes.push(byte);
+    } else {
+        bytes.extend_from_slice(uart_sequence(key));
+    }
+}
+
+fn uart_control(key: Key, modifiers: Modifiers) -> Option<u8> {
     if modifiers.ctrl
         && !modifiers.alt
         && !modifiers.mac_cmd
@@ -185,10 +206,14 @@ fn uart_key(key: Key, modifiers: Modifiers, bytes: &mut Vec<u8>) {
         && key.name().len() == 1
         && ch.is_ascii_uppercase()
     {
-        bytes.push(ch & 31);
-        return;
+        return Some(ch & 31);
     }
-    bytes.extend_from_slice(match key {
+    None
+}
+
+fn uart_sequence(key: Key) -> &'static [u8] {
+    use Key::*;
+    match key {
         Escape => b"\x1b",
         Enter => b"\r",
         Tab => b"\t",
@@ -208,7 +233,7 @@ fn uart_key(key: Key, modifiers: Modifiers, bytes: &mut Vec<u8>) {
         F3 => b"\x1bOR",
         F4 => b"\x1bOS",
         _ => b"",
-    });
+    }
 }
 
 fn emit(code: u16, down: bool, bytes: &mut Vec<u8>) {

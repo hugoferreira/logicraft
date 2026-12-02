@@ -223,3 +223,36 @@ fn only_loopback_addresses_are_served() {
         assert!(refusal.contains("loopback"), "{refusal}");
     }
 }
+
+#[test]
+fn a_quit_request_is_acknowledged_before_the_window_closes() {
+    let (ctx, mut editor) = window();
+    let (inbox, url) = listen("127.0.0.1:0", &ctx, TOKEN, Duration::from_secs(20)).unwrap();
+    let client = std::thread::spawn(move || {
+        let mut client = Client::new(&url);
+        client.initialize();
+        // The default circuit is saved, so the request is accepted.
+        client.call("quit", json!({}))
+    });
+    // The interface thread answers between frames.
+    while !client.is_finished() {
+        inbox.answer(&mut editor, &ctx, None);
+        std::thread::sleep(Duration::from_millis(1));
+    }
+    let reply = client.join().unwrap();
+    assert_ne!(reply["isError"], true, "{reply}");
+    let text = reply["content"][0]["text"].as_str().unwrap();
+    let ack: Value = serde_json::from_str(text).unwrap();
+    assert_eq!(ack, json!({"quit": true}));
+    // The reply arrived before the window closed: the close is armed but
+    // has not fired yet.
+    assert!(editor.mcp_quit_armed());
+    assert!(!editor.close_allowed());
+    // The close follows once its delivery window has passed.
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while !editor.close_allowed() {
+        assert!(Instant::now() < deadline, "the window never closed");
+        inbox.answer(&mut editor, &ctx, None);
+        std::thread::sleep(Duration::from_millis(1));
+    }
+}

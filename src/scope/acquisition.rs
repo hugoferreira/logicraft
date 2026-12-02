@@ -3,7 +3,7 @@ use crate::runtime::TriggerSpec;
 use std::{collections::VecDeque, ops::Range, sync::Arc, time::Duration};
 
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
-pub(super) enum Mode {
+pub(crate) enum Mode {
     #[default]
     Live,
     Auto,
@@ -12,7 +12,7 @@ pub(super) enum Mode {
 }
 
 impl Mode {
-    pub(super) fn label(self) -> &'static str {
+    pub(crate) fn label(self) -> &'static str {
         match self {
             Self::Live => "Live",
             Self::Auto => "Auto",
@@ -23,7 +23,7 @@ impl Mode {
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
-pub(super) enum Edge {
+pub(crate) enum Edge {
     #[default]
     Rising,
     Falling,
@@ -31,7 +31,7 @@ pub(super) enum Edge {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
-pub(super) struct Trigger {
+pub(crate) struct Trigger {
     pub mode: Mode,
     pub channel: usize,
     pub edge: Edge,
@@ -40,6 +40,16 @@ pub(super) struct Trigger {
     pub samples: usize,
     pub pretrigger: usize,
     pub holdoff_ms: f64,
+}
+
+impl Trigger {
+    pub(crate) fn set_channel(&mut self, channel: usize) {
+        if self.channel != channel {
+            self.channel = channel;
+            self.level = 0.0;
+            self.hysteresis = 0.0;
+        }
+    }
 }
 
 impl Default for Trigger {
@@ -58,7 +68,7 @@ impl Default for Trigger {
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
-pub(super) enum Persistence {
+pub(crate) enum Persistence {
     #[default]
     Off,
     Fade,
@@ -124,6 +134,18 @@ impl<T: Capture> Acquisition<T> {
         };
     }
 
+    /// Forgets sweeps that still contain the removed column, keeping the
+    /// arming so the worker can publish its remapped record.
+    pub(super) fn clear_channel_capture(&mut self) {
+        *self = Self {
+            trigger: self.trigger,
+            persistence: self.persistence,
+            arm_after: self.arm_after,
+            arming: self.arming,
+            ..Self::default()
+        };
+    }
+
     pub(super) fn clear_persistence(&mut self) {
         self.past.clear();
         if self.trigger.mode == Mode::Live {
@@ -138,6 +160,8 @@ impl<T: Capture> Acquisition<T> {
         }
     }
 
+    // O(R) time and O(1) scratch for R samples in the live and worker frames.
+    // Retains up to seven references to complete frames, without copying samples.
     pub(super) fn advance(&mut self, frame: &Arc<T>, now: f64, live_width: Option<usize>) {
         self.expire_persistence(now);
         let mode = self.trigger.mode;

@@ -11,6 +11,14 @@ workspace = true
 
 [dependencies]
 logicraft-circuit = { path = "../logicraft-circuit" }
+faer = { version = "0.24", optional = true, default-features = false, features = [
+    "std",
+    "sparse",
+    "sparse-linalg",
+] }
+
+[features]
+faer = ["dep:faer"]
 
 [dev-dependencies]
 logicraft-formats = { path = "../logicraft-formats" }
@@ -20,3 +28,8 @@ rstest.workspace = true
 [[bench]]
 name = "transient"
 harness = false
+
+[[bench]]
+name = "faer"
+harness = false
+required-features = ["faer"]

@@ -155,9 +155,13 @@ impl Workbench {
                 }
             });
         });
-        if rate != self.sample_rate {
-            self.sample_rate = rate;
-            self.command(Command::SampleRate(rate));
+        self.set_display_refresh_rate(rate);
+    }
+
+    pub(super) fn set_display_refresh_rate(&mut self, hz: u32) {
+        if hz != self.sample_rate {
+            self.sample_rate = hz;
+            self.command(Command::SampleRate(hz));
         }
     }
 

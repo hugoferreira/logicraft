@@ -65,6 +65,13 @@ impl Detector {
         self.spec
     }
 
+    /// Moves a surviving trigger to its new index after an earlier channel is removed.
+    pub(super) fn shift_channel_left(&mut self) {
+        if let Some(spec) = &mut self.spec {
+            spec.channel -= 1;
+        }
+    }
+
     /// Records one scope sample. Returns `true` when the sample completes the
     /// post-trigger part of a record.
     pub(super) fn sample(&mut self, value: Option<f64>) -> bool {
@@ -160,6 +167,26 @@ mod tests {
         assert!(completed(&mut detector, &[0, 1, 0, 1]).is_empty());
         detector.arm(detector.spec());
         assert_eq!(completed(&mut detector, &[0, 0, 0, 1]), [3]);
+    }
+
+    #[rstest]
+    fn shifting_a_trigger_preserves_pending_and_completed_single_records(spec: TriggerSpec) {
+        let mut detector = Detector::default();
+        detector.arm(Some(TriggerSpec {
+            channel: 2,
+            before: 0,
+            single: true,
+            ..spec
+        }));
+        assert!(completed(&mut detector, &[0, 1]).is_empty());
+        detector.shift_channel_left();
+        assert_eq!(detector.spec().unwrap().channel, 1);
+        assert_eq!(completed(&mut detector, &[1, 1]), [1]);
+        detector.release();
+
+        detector.shift_channel_left();
+        assert_eq!(detector.spec().unwrap().channel, 0);
+        assert!(completed(&mut detector, &[0, 1, 1, 1]).is_empty());
     }
 
     #[rstest]

@@ -1,4 +1,7 @@
 //! Application workloads that can be built unchanged against the public release.
+//!
+//! Pass `--only a,b,c` after `--` to run only the named fixtures;
+//! `benches/pgo.py` uses it to split the suite into training and holdout.
 use logic_workbench::format::CircuitDocument as _;
 use eframe::egui::{Rect, pos2};
 use logic_workbench::circuit::{Circuit, Kind, Node, Point, Signal, Wire};
@@ -11,7 +14,34 @@ use std::{fmt::Write, hint::black_box, path::Path, time::Instant};
 
 const SAMPLES: usize = 9;
 
+/// Fixture names selected by `--only a,b,c`; unset when the flag is absent.
+static ONLY: std::sync::OnceLock<Vec<String>> = std::sync::OnceLock::new();
+
+fn wanted(name: &str) -> bool {
+    ONLY.get()
+        .is_none_or(|only| only.iter().any(|item| item == name))
+}
+
+/// Collect the `--only a,b,c` fixture lists from the argument stream,
+/// ignoring every other argument.
+fn parse_only(args: impl IntoIterator<Item = String>) -> Vec<String> {
+    let mut args = args.into_iter();
+    let mut only = Vec::new();
+    while let Some(arg) = args.next() {
+        if arg == "--only" {
+            let value = args
+                .next()
+                .expect("--only needs a comma-separated fixture list");
+            only.extend(value.split(',').map(str::to_owned));
+        }
+    }
+    only
+}
+
 fn measure(name: &str, nodes: usize, updates: usize, mut action: impl FnMut()) {
+    if !wanted(name) {
+        return;
+    }
     action();
     let mut timings = [0.0; SAMPLES];
     for time in &mut timings {
@@ -135,6 +165,10 @@ fn measure_nested_edit() {
 
 fn main() {
     println!("{} · {SAMPLES} samples per fixture", std::env::consts::ARCH);
+    let only = parse_only(std::env::args().skip(1));
+    if !only.is_empty() {
+        let _ = ONLY.set(only);
+    }
     let circuit = schematic();
     let nodes = circuit.nodes.len();
     let native = circuit.to_json();

@@ -297,8 +297,12 @@ pub fn world_pos(point: Point) -> Pos2 {
 const INDEX_THRESHOLD: usize = 128;
 const LEAF_SIZE: usize = 12;
 
+/// A static spatial index over item bounds, built once per scene.
+///
+/// Items below [`INDEX_THRESHOLD`] are not indexed: [`Self::candidates`]
+/// returns them all in order and callers scan linearly.
 #[derive(Default)]
-struct BoundsIndex {
+pub struct BoundsIndex {
     length: usize,
     order: Vec<usize>,
     branches: Vec<BoundsBranch>,
@@ -311,7 +315,13 @@ struct BoundsBranch {
 }
 
 impl BoundsIndex {
-    fn new(length: usize, bounds: impl Fn(usize) -> Rect) -> Self {
+    /// Builds the index over `length` items.
+    ///
+    /// Complexity: `O(n log n)` expected time and `O(n)` auxiliary space
+    /// for `n = length` at or above [`INDEX_THRESHOLD`], from the median
+    /// partition at each of `O(log n)` tree levels; `O(1)` time and no
+    /// allocation below the threshold. Retained memory is `O(n)`.
+    pub fn new(length: usize, bounds: impl Fn(usize) -> Rect) -> Self {
         if length < INDEX_THRESHOLD {
             return Self {
                 length,
@@ -364,7 +374,18 @@ impl BoundsIndex {
         branches[index].escape = branches.len();
     }
 
-    fn candidates(&self, area: Rect) -> Candidates {
+    /// Candidate indices for `area`, in ascending index order.
+    ///
+    /// Candidates are a superset of the items whose bounds intersect `area`:
+    /// whole leaves are returned when their branch bounds intersect, and
+    /// below [`INDEX_THRESHOLD`] every index is returned. Callers filter by
+    /// the exact predicate they need.
+    ///
+    /// Complexity: `O(n)` worst-case time for `n` indexed items (every
+    /// branch visited when `area` covers the scene), `O(k log k)` to sort
+    /// the `k` candidates found, and `O(k)` space for the candidate list
+    /// handed back to the caller.
+    pub fn candidates(&self, area: Rect) -> Candidates {
         if self
             .branches
             .first()

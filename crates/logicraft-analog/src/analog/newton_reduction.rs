@@ -1,4 +1,4 @@
-use super::{Branch, Lu, Matrix, SparseRows, Stamp, refine_residual};
+use super::{Branch, FactorStats, Factorization, Lu, Matrix, SparseRows, Stamp, refine_residual};
 
 const MAX_PORTS: usize = 24;
 const MIN_ELIMINATED: usize = 8;
@@ -79,7 +79,11 @@ impl Response {
 }
 
 impl Reduction {
-    pub(super) fn new(matrix: &Matrix, branches: &[Option<Branch>]) -> Option<Self> {
+    pub(super) fn new(
+        matrix: &Matrix,
+        branches: &[Option<Branch>],
+        factorization: Factorization,
+    ) -> Option<Self> {
         let mut retained = vec![false; matrix.size()];
         for branch in branches
             .iter()
@@ -157,7 +161,7 @@ impl Reduction {
                 }
             }
         }
-        let mut linear_factor = linear_block.factor_cached()?;
+        let mut linear_factor = linear_block.factor_cached_with(factorization)?;
         let mut linear_rhs = vec![0.0; linear.len()];
         let mut linear_bias = vec![0.0; linear.len()];
         let mut correction = vec![0.0; linear.len()];
@@ -225,6 +229,12 @@ impl Reduction {
         }
         self.linear_bias.copy_from_slice(&self.linear_rhs);
         self.linear_factor.solve_in_place(&mut self.linear_bias)
+    }
+
+    /// Stored factor values and approximate storage for the eliminated
+    /// linear block, for comparing factorizations.
+    pub(super) fn linear_factor_stats(&self) -> Option<FactorStats> {
+        self.linear_factor.stats()
     }
 
     pub(super) fn port_count(&self) -> usize {

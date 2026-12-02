@@ -9,7 +9,8 @@ use crate::runtime::{
     HISTORY_LENGTH, MAX_HISTORY_LENGTH, SimulationFrame, TraceChannel, TriggerSpec,
 };
 use crate::widgets::{bar_button_sized, divider, icon_button};
-use acquisition::{Acquisition, Mode, Persistence, Sweep};
+pub(crate) use acquisition::{Edge, Mode, Persistence, Trigger};
+use acquisition::{Acquisition, Sweep};
 use eframe::egui::{
     self, Align2, FontId, Painter, Pos2, Rect, Sense, Stroke, Ui, Vec2, pos2, vec2,
 };
@@ -52,6 +53,7 @@ pub(crate) trait Capture {
     fn channels(&self) -> impl Iterator<Item = (usize, &str)>;
 }
 
+#[derive(Debug, PartialEq)]
 pub(crate) enum ScopeAction {
     Close,
     ToggleDock,
@@ -59,6 +61,7 @@ pub(crate) enum ScopeAction {
     ExportCsv,
     ExportVcd,
     TraceDepth(usize),
+    RemoveDigitalTrace(usize),
 }
 
 impl Capture for SimulationFrame {
@@ -221,6 +224,60 @@ impl<T: Capture> ScopeView<T> {
             && matches!(self.acquisition.trigger.mode, Mode::Normal | Mode::Single)
     }
 
+    pub(crate) fn trigger(&self) -> Trigger {
+        self.acquisition.trigger
+    }
+
+    pub(crate) fn set_trigger(&mut self, live: &T, trigger: Trigger, rearm: bool) {
+        if trigger == self.acquisition.trigger && !rearm {
+            return;
+        }
+        self.acquisition.trigger = trigger;
+        self.follow();
+        self.visible_samples = None;
+        let arm_after = live
+            .sample_count()
+            .checked_sub(1)
+            .filter(|_| trigger.mode == Mode::Single)
+            .map(|index| live.event_key(index));
+        self.acquisition.reset(arm_after);
+    }
+
+    pub(crate) fn persistence(&self) -> Persistence {
+        self.acquisition.persistence
+    }
+
+    pub(crate) fn set_persistence(&mut self, mode: Persistence, clear: bool) {
+        if mode != self.acquisition.persistence || clear {
+            self.acquisition.persistence = mode;
+            self.acquisition.clear_persistence();
+        }
+    }
+
+    pub(crate) fn is_frozen(&self) -> bool {
+        self.frozen.is_some()
+    }
+
+    pub(crate) fn set_frozen(&mut self, live: &Arc<T>, frozen: bool) {
+        if frozen == self.is_frozen() {
+            return;
+        }
+        if frozen {
+            self.frozen = Some(Arc::clone(self.frame(live)));
+        } else {
+            self.follow();
+        }
+    }
+
+    // O(R) time and O(1) scratch for R samples across the current frames.
+    pub(crate) fn update_capture(&mut self, live: &Arc<T>, now: f64) {
+        if self.is_frozen() {
+            self.acquisition.expire_persistence(now);
+        } else {
+            self.acquisition.advance(live, now, self.visible_samples);
+        }
+    }
+
     pub(crate) fn past_sweeps(&self, now: f64) -> impl Iterator<Item = (&Sweep<T>, f32)> + Clone {
         self.acquisition.past_sweeps(now)
     }
@@ -278,7 +335,7 @@ impl<T: Capture> ScopeView<T> {
         self.plot_drag = None;
     }
 
-    fn move_window(&mut self, frame: &Arc<T>, by: isize) {
+    pub(crate) fn move_window(&mut self, frame: &Arc<T>, by: isize) {
         let length = frame.sample_count();
         let range = self.visible_range(length);
         let end = range
@@ -291,7 +348,7 @@ impl<T: Capture> ScopeView<T> {
         }
     }
 
-    fn zoom(&mut self, length: usize, inward: bool) {
+    pub(crate) fn zoom(&mut self, length: usize, inward: bool) {
         let before = self.visible_range(length);
         let width = if inward {
             before.len().div_ceil(2).max(MIN_VISIBLE_SAMPLES)
@@ -390,12 +447,17 @@ impl<T: Capture> ScopeView<T> {
     }
 
     fn measurement_range(&self, length: usize) -> Range<usize> {
+        self.cursor_range(length)
+            .unwrap_or_else(|| self.visible_range(length))
+    }
+
+    pub(crate) fn cursor_range(&self, length: usize) -> Option<Range<usize>> {
         if let [Some(a), Some(b)] = self.markers
             && a.max(b) < length
         {
-            a.min(b)..a.max(b) + 1
+            Some(a.min(b)..a.max(b) + 1)
         } else {
-            self.visible_range(length)
+            None
         }
     }
 
@@ -419,12 +481,8 @@ impl<T: Capture> ScopeView<T> {
     ) -> Option<ScopeAction> {
         let mut action = None;
         let now = ui.input(|input| input.time);
-        let frozen = self.frozen.is_some();
-        if frozen {
-            self.acquisition.expire_persistence(now);
-        } else {
-            self.acquisition.advance(live, now, self.visible_samples);
-        }
+        self.update_capture(live, now);
+        let frozen = self.is_frozen();
         if let Some(delay) = self.acquisition.repaint_after(now, frozen) {
             ui.ctx().request_repaint_after(delay);
         }
@@ -553,7 +611,9 @@ impl<T: Capture> ScopeView<T> {
                         (AxisMode::Time, "Simulation time"),
                         (AxisMode::Updates, "Updates"),
                     ] {
-                        ui.selectable_value(&mut self.digital_axis, mode, name);
+                        if ui.selectable_label(self.digital_axis() == mode, name).clicked() {
+                            self.set_digital_axis(mode);
+                        }
                     }
                 });
             }
@@ -611,56 +671,45 @@ impl<T: Capture> ScopeView<T> {
     }
 
     fn trigger_settings(&mut self, ui: &Ui, live: &Arc<T>, anchor: Rect) {
-        let previous = self.acquisition.trigger;
-        let trigger = &mut self.acquisition.trigger;
+        let previous = self.trigger();
+        let mut trigger = previous;
         let armed = self.acquisition.latest.is_none();
         let rearm = trigger_panel::show(
             ui.ctx(),
             ui.id().with("trigger settings"),
             anchor,
             &mut self.trigger_open,
-            trigger,
+            &mut trigger,
             live.as_ref(),
             armed,
         );
-        let single = trigger.mode == Mode::Single;
-        if *trigger != previous || rearm {
-            self.follow();
-            self.visible_samples = None;
-            self.acquisition.reset(
-                single
-                    .then(|| {
-                        live.sample_count()
-                            .checked_sub(1)
-                            .map(|index| live.event_key(index))
-                    })
-                    .flatten(),
-            );
+        if trigger != previous || rearm {
+            self.set_trigger(live.as_ref(), trigger, rearm);
             ui.ctx().request_repaint();
         }
     }
 
     fn persistence_settings(&mut self, ui: &mut Ui) {
         ui.label("Keep earlier waveforms visible.");
-        let persistence = &mut self.acquisition.persistence;
-        let previous = *persistence;
+        let previous = self.persistence();
+        let mut persistence = previous;
         for (mode, label) in [
             (Persistence::Off, "Off"),
             (Persistence::Fade, "Fade over 750 ms"),
             (Persistence::Hold, "Hold last six"),
         ] {
-            ui.selectable_value(persistence, mode, label);
+            ui.selectable_value(&mut persistence, mode, label);
         }
-        if *persistence != previous || ui.button("Clear persistence").clicked() {
-            self.acquisition.clear_persistence();
+        let clear = ui.button("Clear persistence").clicked();
+        if persistence != previous || clear {
+            self.set_persistence(persistence, clear);
             ui.ctx().request_repaint();
         }
     }
 
     fn capture_controls(&mut self, ui: &mut Ui, live: &Arc<T>) {
-        let frame = Arc::clone(self.frame(live));
-        let length = frame.sample_count();
-        let frozen = self.frozen.is_some();
+        let length = self.frame(live).sample_count();
+        let frozen = self.is_frozen();
         let (icon, hint) = if frozen {
             (Icon::Play, "Go live and follow new samples")
         } else {
@@ -670,14 +719,9 @@ impl<T: Capture> ScopeView<T> {
             )
         };
         if icon_button(ui, icon, frozen, length > 0, hint).clicked() {
-            if frozen {
-                self.follow();
-            } else {
-                self.freeze(&frame);
-            }
+            self.set_frozen(live, !frozen);
         }
-        let frame = Arc::clone(self.frame(live));
-        let length = frame.sample_count();
+        let length = self.frame(live).sample_count();
         let range = self.visible_range(length);
         if icon_button(
             ui,
@@ -714,7 +758,7 @@ impl<T: Capture> ScopeView<T> {
         }
     }
 
-    fn fit_capture(&mut self, length: usize) {
+    pub(crate) fn fit_capture(&mut self, length: usize) {
         self.visible_samples = self.sweep().is_some().then_some(length);
         self.end = None;
     }
@@ -723,8 +767,20 @@ impl<T: Capture> ScopeView<T> {
         !self.hidden.contains(&column)
     }
 
-    pub(crate) fn show_signal(&mut self, column: usize) {
-        self.hidden.remove(&column);
+    pub(crate) fn set_signal_visibility(&mut self, column: usize, visible: bool) {
+        if visible {
+            self.hidden.remove(&column);
+        } else {
+            self.hidden.insert(column);
+        }
+    }
+
+    pub(crate) fn digital_axis(&self) -> AxisMode {
+        self.digital_axis
+    }
+
+    pub(crate) fn set_digital_axis(&mut self, mode: AxisMode) {
+        self.digital_axis = mode;
     }
 
     fn signal_picker<'a>(&mut self, ui: &mut Ui, channels: impl Iterator<Item = (usize, &'a str)>) {
@@ -742,11 +798,7 @@ impl<T: Capture> ScopeView<T> {
                     let (column, label) = channels[row];
                     let mut visible = self.is_visible(column);
                     if ui.checkbox(&mut visible, label).changed() {
-                        if visible {
-                            self.show_signal(column);
-                        } else {
-                            self.hidden.insert(column);
-                        }
+                        self.set_signal_visibility(column, visible);
                     }
                 }
             },
@@ -773,9 +825,9 @@ impl<T: Capture> ScopeView<T> {
                 ui.input(|input| (input.modifiers.shift, input.pointer.press_origin()));
             let origin = origin.or(response.interact_pointer_pos());
             self.plot_drag = Some(if std::mem::take(&mut self.select_range) || shift {
-                self.freeze(frame);
                 let anchor = origin.map_or(range.start, &sample_at);
-                self.markers = [Some(anchor); 2];
+                self.place_marker(frame, 0, anchor);
+                self.place_marker(frame, 1, anchor);
                 PlotDrag::Measure { anchor }
             } else {
                 PlotDrag::Pan {
@@ -804,7 +856,8 @@ impl<T: Capture> ScopeView<T> {
                 }
                 Some(PlotDrag::Measure { anchor }) => {
                     if let Some(pos) = response.interact_pointer_pos() {
-                        self.markers = [Some(anchor), Some(sample_at(pos))];
+                        self.place_marker(frame, 0, anchor);
+                        self.place_marker(frame, 1, sample_at(pos));
                     }
                     if response.drag_stopped_by(Primary) {
                         self.tool = ScopeTool::Measure;
@@ -870,9 +923,8 @@ impl<T: Capture> ScopeView<T> {
             .interact_pointer_pos()
             .filter(|_| response.clicked())
         {
-            self.freeze(frame);
             let marker = usize::from(ui.input(|input| input.modifiers.shift));
-            self.markers[marker] = Some(sample_at(pos));
+            self.place_marker(frame, marker, sample_at(pos));
             ui.ctx().request_repaint();
         }
         response
@@ -880,6 +932,11 @@ impl<T: Capture> ScopeView<T> {
 
     pub(crate) fn markers(&self) -> [Option<usize>; 2] {
         self.markers
+    }
+
+    pub(crate) fn place_marker(&mut self, frame: &Arc<T>, marker: usize, sample: usize) {
+        self.freeze(frame);
+        self.markers[marker] = Some(sample);
     }
 
     pub(crate) fn clear_markers(&mut self) {
@@ -938,6 +995,36 @@ pub(crate) fn paint_cursors(
 }
 
 impl TimingView {
+    /// Drops one channel from the view after the worker removed it: hidden
+    /// flags, the decoder and the trigger follow the surviving channels. A
+    /// trigger armed on the removed channel is disarmed, and a decoder that
+    /// needed it turns off. The retained sweep is cleared with the channel
+    /// set because its frame still lists the removed channel. The worker
+    /// can supply the surviving trigger's remapped record.
+    pub(crate) fn remove_channel(&mut self, column: usize) {
+        self.hidden = self
+            .hidden
+            .iter()
+            .filter_map(|&hidden| {
+                if hidden == column {
+                    None
+                } else if hidden > column {
+                    Some(hidden - 1)
+                } else {
+                    Some(hidden)
+                }
+            })
+            .collect();
+        self.decoder.remove_channel(column);
+        if self.acquisition.trigger.channel == column {
+            self.acquisition.trigger.mode = Mode::Live;
+        } else if self.acquisition.trigger.channel > column {
+            self.acquisition.trigger.channel -= 1;
+        }
+        self.follow();
+        self.acquisition.clear_channel_capture();
+    }
+
     pub(crate) fn tools_panel(&mut self, ui: &mut Ui, live: &Arc<SimulationFrame>) {
         if self.tool != ScopeTool::Decode {
             self.measurement_panel(ui, live);
@@ -977,10 +1064,14 @@ impl TimingView {
         }
     }
 
-    pub(crate) fn show(&mut self, ui: &mut Ui, live: &Arc<SimulationFrame>) {
+    pub(crate) fn show(
+        &mut self,
+        ui: &mut Ui,
+        live: &Arc<SimulationFrame>,
+    ) -> Option<ScopeAction> {
         if self.waiting_for_trigger() {
             ui.label("Waiting for a trigger and a complete sweep…");
-            return;
+            return None;
         }
         let frame = Arc::clone(self.frame(live));
         let range = self.visible_range(frame.trace.len());
@@ -991,7 +1082,7 @@ impl TimingView {
             } else {
                 "Waiting for simulation updates…"
             });
-            return;
+            return None;
         }
         let first = first_update(&frame);
         let trigger_index = self.trigger_index();
@@ -1146,7 +1237,7 @@ impl TimingView {
             .collect();
         if columns.is_empty() {
             ui.label(NO_VISIBLE_SIGNALS);
-            return;
+            return None;
         }
         let row_gap = ui.spacing().item_spacing.y;
         let row_height = (ui.available_height() / columns.len() as f32 - row_gap)
@@ -1168,6 +1259,7 @@ impl TimingView {
         if let Some(x) = hover_x {
             ruler_painter.vline(x, axis.y_range(), HOVER_GUIDE);
         }
+        let mut action = None;
         egui::ScrollArea::vertical().show_rows(ui, row_height, columns.len(), |ui, rows| {
             for row in rows {
                 let column = columns[row];
@@ -1214,6 +1306,10 @@ impl TimingView {
                     }
                     if ui.button("Show all signals").clicked() {
                         self.hidden.clear();
+                        ui.close();
+                    }
+                    if node.is_added_net() && ui.button("Remove trace").clicked() {
+                        action = Some(ScopeAction::RemoveDigitalTrace(column));
                         ui.close();
                     }
                 });
@@ -1291,6 +1387,7 @@ impl TimingView {
                 }
             }
         });
+        action
     }
 }
 
@@ -1342,8 +1439,8 @@ fn channel_gutter(width: f32) -> f32 {
     (width * 0.16).clamp(85.0, 112.0)
 }
 
-#[derive(Default, PartialEq)]
-enum AxisMode {
+#[derive(Clone, Copy, Default, PartialEq)]
+pub(crate) enum AxisMode {
     #[default]
     Auto,
     Time,

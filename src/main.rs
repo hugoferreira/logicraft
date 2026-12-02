@@ -1,8 +1,6 @@
 use eframe::egui;
-use logic_workbench::{mcp, snapshot, workbench};
+use logic_workbench::{mcp, snapshot, test_vectors, workbench};
 use std::path::PathBuf;
-
-const MIN_WINDOW_SIZE: [f32; 2] = [940.0, 650.0];
 
 fn main() -> eframe::Result {
     let mut screenshot = None;
@@ -10,6 +8,8 @@ fn main() -> eframe::Result {
     let mut view = None;
     let mut mcp_stdio = false;
     let mut mcp_http = None;
+    let mut test_vectors_path = None;
+    let mut kernel = None;
     let mut args = std::env::args_os().skip(1);
     while let Some(arg) = args.next() {
         if arg == "--screenshot" {
@@ -26,9 +26,52 @@ fn main() -> eframe::Result {
             mcp_http = Some(mcp::DEFAULT_HTTP_ADDRESS.to_owned());
         } else if let Some(address) = arg.to_str().and_then(|arg| arg.strip_prefix("--mcp-http=")) {
             mcp_http = Some(address.to_owned());
+        } else if arg == "--test-vectors" {
+            let Some(path) = args.next() else {
+                eprintln!("--test-vectors requires a circuit file path");
+                std::process::exit(2);
+            };
+            test_vectors_path = Some(PathBuf::from(path));
+        } else if arg == "--kernel" {
+            let Some(name) = args.next().and_then(|name| name.into_string().ok()) else {
+                eprintln!("--kernel requires a kernel name");
+                std::process::exit(2);
+            };
+            kernel = Some(name);
         } else if file.is_none() {
             file = Some(PathBuf::from(arg));
         }
+    }
+
+    if let Some(path) = test_vectors_path {
+        if mcp_stdio || mcp_http.is_some() || screenshot.is_some() || file.is_some() {
+            eprintln!(
+                "--test-vectors cannot be combined with --mcp, --mcp-http, --screenshot or a circuit file"
+            );
+            std::process::exit(2);
+        }
+        let kernels = match kernel {
+            None => test_vectors::ALL_KERNELS.to_vec(),
+            Some(name) => match test_vectors::parse_kernel(&name) {
+                Ok(kernel) => vec![kernel],
+                Err(error) => {
+                    eprintln!("{error}");
+                    std::process::exit(2);
+                }
+            },
+        };
+        match test_vectors::run(&path, &kernels) {
+            Ok(true) => return Ok(()),
+            Ok(false) => std::process::exit(1),
+            Err(error) => {
+                eprintln!("{error}");
+                std::process::exit(2);
+            }
+        }
+    }
+    if kernel.is_some() {
+        eprintln!("--kernel needs --test-vectors");
+        std::process::exit(2);
     }
 
     if mcp_stdio {
@@ -43,7 +86,7 @@ fn main() -> eframe::Result {
     let background = screenshot.is_some();
     let viewport = egui::ViewportBuilder::default()
         .with_inner_size(snapshot::WINDOW_SIZE)
-        .with_min_inner_size(MIN_WINDOW_SIZE)
+        .with_min_inner_size(snapshot::MIN_WINDOW_SIZE)
         .with_active(!background);
     #[cfg(target_os = "macos")]
     let viewport = viewport

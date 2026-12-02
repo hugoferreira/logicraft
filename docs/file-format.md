@@ -44,13 +44,14 @@ inherit the document version and default to the digital domain when omitted.
 | Member | Meaning |
 | --- | --- |
 | `format` | Always `"logicraft"`. |
-| `version` | Schema version, currently `3`. Versions `1` and `2` are still read. A higher version is rejected. |
+| `version` | Schema version. Documents with a multiplexer, demultiplexer, or decoder use `5`. Documents with explicit subcircuit pins or parameters, or with a retained subcircuit library, use `4` when they have no such parts. Other documents are written as `3`. Versions `1` through `5` are read. |
 | `domain` | `"digital"` or `"analog"`. Each circuit uses one simulation domain. Mixed-signal circuits are not supported. |
 | `simulation` | Analog only. Stores `stepNs` (1 to 10,000,000 ns, default 5,000 ns) and `integration` (`"trapezoidal"`, `"backwardEuler"`, or `"exactRcRl"` for **Hybrid**). Digital execution kernel selection is a session setting. |
 | `symbol` | How the circuit is drawn as a subcircuit: `generic`, `layout` (`default`, `simple`, `dil`, `custom`), `width`, `pinCount`, `pinSpacing`, and `pins` (label → offset) for the custom layout. |
 | `components` | Array of component objects. The writer emits one object per line. |
 | `wires` | Array of `[x1, y1, x2, y2]` segments. A wire connects only at its two ends, to a pin at the same point or to another wire that ends there. The writer emits one segment per line. |
 | `definitions` | Embedded subcircuits by name. Each has `symbol`, `components` and `wires`. Definitions refer to each other by name. |
+| `subcircuits` | Optional list of definition names kept in the document library even when no instances are placed. |
 
 ### Components
 
@@ -59,6 +60,7 @@ A component stores `kind`, `at`, and the properties that differ from the default
 - `kind` is the lower-camel-case name of the component, such as `jkFlipFlop`, `sevenSegment` or `analog.resistor`.
 - Coordinates are integers within ±10,000,000. The editor snaps to a 20-unit grid. The format also accepts off-grid positions.
 - A subcircuit has exactly one of `builtin` (a 74xx chip number), `definition` (a name in `definitions`) or `file` (a path to a native circuit, resolved against the referring file if relative).
+- With `symbol.explicitPorts` enabled, inputs, outputs, and clocks marked with a positive `portId` are the public pins. Older definitions infer pins from their labeled inputs, outputs, and clocks. A named constant with a positive `parameterId` exposes its value as a setting. A subcircuit instance can store a `parameters` object mapping those IDs to width-checked unsigned values.
 - A multi-throw analog switch stores its contact count as `throws` when it is not 2.
 - An analog logic gate stores its input count as `inputs` when it is not 2.
 - An analog counter stores its output count as `bits` when it is not 4, `directionPin` and `inhibitPin` when it shows those pins, and `decoded` when it raises one output per count.
@@ -92,6 +94,7 @@ A component stores `kind`, `at`, and the properties that differ from the default
 - A seven-segment display can put its packed input on one edge with `segmentBus` set to `left`, `right`, `top`, or `bottom`. `decimalPoint: false` removes the eighth bit. `segmentsActiveLow: true` selects active-low inputs when the common pin is disabled.
 - A DIP switch bank with `rememberSwitches: true` writes its current positions as `initial` when saved.
 - Memory contents (`rom`, `ram`) are comma-separated hexadecimal words with `count*word` runs.
+- `programMemory` on a ROM marks the target of a Digital test case's `program(...)` directive.
 - Integers above 2⁵³ − 1 are written as `"0x…"` strings, because other JSON tools read numbers as doubles. Both forms are accepted.
 - An SD card image is a path, relative to the file when the image is in the same folder tree.
 
@@ -117,6 +120,8 @@ Saving writes a temporary file in the target folder, syncs it, and renames it ov
 - A changed default, a renamed or removed kind, or a renamed or removed property fails. Omitted properties mean "default", so each of these changes the meaning of existing files and needs a `version` bump with a migration.
 - For a new kind or property, extend the fixture with `LOGICRAFT_UPDATE_FIXTURES=1 cargo test -p logicraft-formats defaults_and_kind_identifiers_match_the_pinned_schema`.
 
+Version 5 places the select pin of a multiplexer, demultiplexer, or decoder one grid interval below the last channel, outside the body, or one above the first channel when `flipSelector` is set. Earlier versions placed it inside the body, at the position Digital uses. When an earlier document is read, a wire that reached the old position through the new one is cut back to the new one, and anything else attached at the old position gets a wire between the two. A multiplexer or demultiplexer with more than two channels and an unflipped selector keeps its position. Imports from Digital get the same treatment. [Decoder](screenshots/selector-pin/2-to-4-decoder.png) · [Signal router](screenshots/selector-pin/signal-router.png) · [Bit selector](screenshots/selector-pin/bit-selector.png)
+
 Version 3 connects wires only at their ends in both domains. In versions 1 and 2, an analog circuit also connected a pin or a wire end that lay anywhere along a wire. When such an analog document is read, each wire is split at those points, so the same nets stay connected. Digital documents always connected at wire ends only and are read unchanged. Imports from CircuitJS1 and analog circuits in Digital's encoding get the same split.
 
 Version 2 places an inverted input in the same column as the other inputs of its component; version 1 placed it one grid interval (20 units) further out. When a version 1 document is read, each such input that had a wire or another pin at its old position gets a wire from there to its new position. Imports from Digital get the same wire.
@@ -137,7 +142,7 @@ text. For other non-XML input, detection falls back to the `.logicraft`,
 - Reads the version-1 and version-2 XML structure. [MECHANICS.md](../MECHANICS.md) lists the component rules.
 - Referenced `.dig` files, including those of a Digital installation, become embedded definitions.
 - An import looks for its dependencies beside the source and within the source library first. For a standalone copy, unresolved chip filenames are also looked up in Digital's `lib` folder using `DIGITAL_EXAMPLES` or the default macOS installation.
-- Test-case vectors are kept as `testData`.
+- Test-case vectors are kept as `testData`. A ROM marked `isProgramMemory` retains that flag as `programMemory`.
 - Clock frequencies above Digital's 500 kHz pacing threshold import in
   maximum-speed mode. A native clock can be set to a paced frequency up to
   10 MHz. [Clock controls](user-guide.md#configure-simulation)
@@ -214,5 +219,6 @@ An imported circuit starts unmodified. Closing it without saving leaves the
 source file intact. Logicraft saves conversions in its native format and
 does not export to Digital, Logisim-evolution, or CircuitJS1.
 
-**Open definition** on an embedded subcircuit opens an untitled, editable
+**Open a copy** on an embedded subcircuit opens an untitled, editable
 copy of the definition. The parent circuit retains its embedded definition.
+Use **Edit definition** to apply changes to the shared embedded definition.

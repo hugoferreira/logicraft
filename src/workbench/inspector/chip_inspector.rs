@@ -200,7 +200,7 @@ impl Workbench {
                     Property::settings("Package width").count(
                         ui,
                         &mut editor.package.width,
-                        2..=100,
+                        logicraft_circuit::Symbol::WIDTH,
                         " grid steps",
                     );
                     Property::settings("Pin spacing")
@@ -247,14 +247,7 @@ impl Workbench {
                         .on_hover_text("Assign pins in signal order starting at pin 1")
                         .clicked()
                     {
-                        for (i, port) in editor.ports.iter_mut().enumerate() {
-                            port.number = (i + 1).min(usize::from(MAX_PACKAGE_PINS)) as u16;
-                        }
-                        editor.package.count = editor
-                            .package
-                            .count
-                            .max(editor.ports.len().min(usize::from(MAX_PACKAGE_PINS)) as u16)
-                            .next_multiple_of(2);
+                        editor.auto_number();
                     }
                     section(right, "PIN ROWS · NOTCH AT TOP");
                     let count = editor.package.count;
@@ -307,16 +300,7 @@ impl Workbench {
         });
         if accept {
             let editor = self.chip_editor.take().unwrap();
-            let pins = if editor.enabled {
-                editor
-                    .ports
-                    .into_iter()
-                    .map(|port| (port.index, port.number))
-                    .collect()
-            } else {
-                Vec::new()
-            };
-            self.edit(|circuit| circuit.configure_chip(editor.enabled, editor.package, &pins));
+            self.edit(|circuit| editor.apply(circuit));
         } else if cancel || dialog.should_close() {
             self.chip_editor = None;
         }

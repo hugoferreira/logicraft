@@ -9,6 +9,44 @@ The figures here are measurements at the stated checkpoints. The
 [release comparison record](../benches/release-performance.md) tracks the
 application workloads and their revisions.
 
+## Alpha 6 versus Alpha 5
+
+These results compare the published Alpha 5 tag (`e71d122`) with the Alpha 6
+source snapshot (`0c32850`) on one Apple M1 Pro using Rust 1.99.0 and
+ThinLTO on both builds. The maximum-speed and rebuild figures are medians
+of six alternating pairs. The 1 MHz check uses four separate alternating
+pairs. The CPU benchmark checks that the terminal prints `6765` after the
+same 1,458 clock edges. The nested rebuild uses the same fixture source in
+both builds and checks that two of its 128 register instances retain their values.
+
+| Fixture | Kernel | Alpha 5 | Alpha 6 | Change |
+| --- | --- | ---: | ---: | ---: |
+| Crazy Small CPU boot replay | Full scan | 17,617 ns/edge | 17,921 ns/edge | +1.7% time |
+| Crazy Small CPU boot replay | Changed signals | 324.4 ns/edge | 343.6 ns/edge | +5.9% time |
+| Crazy Small CPU boot replay | Combinational plan | 337.8 ns/edge | 344.1 ns/edge | +1.9% time |
+| Crazy Small CPU worker, maximum speed | Changed signals | 1.355 MHz | 1.335 MHz | −1.5% rate |
+| Crazy Small CPU worker, maximum speed | Combinational plan | 1.384 MHz | 1.330 MHz | −3.9% rate |
+| Crazy Small CPU worker, 1 MHz requested | Changed signals | 996.4 kHz | 992.3 kHz | −0.4% rate |
+| Crazy Small CPU worker, 1 MHz requested | Combinational plan | 994.7 kHz | 995.2 kHz | +0.05% rate |
+| Rebuild a nested circuit after an edit | Changed signals | 607.4 µs | 575.3 µs | −5.3% time |
+
+The changed-signals boot replay took about 28 µs longer in total. Neither
+changed-signals nor combinational-plan recorded a clock-limited sample at
+the 1 MHz target. The installed Digital corpus test verified the CPU result
+and the Dadda multiplier across kernels. The installed CircuitJS1 corpus
+passed, and an imported full-wave rectifier produced 80 Hz ripple from a
+40 Hz input with no solver error.
+
+On each revision, run the CPU replay with `DIGITAL_EXAMPLES` pointing to
+the same Digital v0.31 installation. Add `CPU_CLOCK_HZ=1000000` to repeat
+the paced check. Use the Alpha 6 application harness on both builds to
+select the identical nested edit workload.
+
+```sh
+DIGITAL_EXAMPLES=/Applications/Digital/examples cargo bench --locked --bench execution -- --crazy-small-cpu
+cargo bench --locked --bench release_application -- --only nested-edit-rebuild
+```
+
 ## Alpha 5 versus Alpha 4
 
 The release comparison uses published Alpha 4 (`7ab098c`) and the Alpha 5
@@ -63,6 +101,166 @@ both release tags. [Application harness](../benches/release_application.rs) · [
 python3 benches/compare.py --baseline v0.1.0-alpha.4 --candidate v0.1.0-alpha.5 \
   --isolated-targets --rounds 3 --json
 ```
+
+### UART loopback recheck
+
+A paired replay on Linux x86_64 with rustc 1.100.1 confirms the
+slowdown. It compares Alpha 4 (`7ab098c`) against the published Alpha 5
+release (`e71d1224`). The release builds ran in three alternating pairs
+with separate Cargo target directories and nine samples per fixture.
+Both revisions delivered all 204 loopback bytes to the terminal screen.
+[Original investigation](https://github.com/hugoferreira/logicraft/pull/28)
+
+```sh
+python3 benches/compare.py --baseline 7ab098c --candidate e71d1224 \
+  --suite digital --rounds 3 --isolated-targets
+```
+
+| UART loopback | Alpha 4 | Alpha 5 | Time change |
+| --- | ---: | ---: | ---: |
+| Changed signals | 76.2 ns/update [74.5, 76.9] | 80.1 ns/update [79.1, 81.8] | +5.1% |
+| Full scan | 94.0 ns/update [93.4, 94.7] | 115.4 ns/update [110.8, 178.8] | +22.8% |
+| Combinational plan | 81.3 ns/update [79.1, 121.7] | 84.1 ns/update [81.8, 84.3] | +3.4% |
+
+The figures are medians of the three round medians. Brackets show the
+lowest and highest round medians. Even the two quickest Alpha 5 Full scan
+rounds (110.8 and 115.4 ns/update) exceeded every Alpha 4 round. The
+Combinational plan ranges overlap.
+
+Full scan also slowed on the clocked counter (445 → 562 ns/update) and
+the shared ROM bus (381 → 474 ns/update), both free of UART traffic.
+Changed signals improved by 11–36% on the other digital fixtures. Code
+inspection points to added work in Full scan's shared delta path. Alpha 5
+converts driven outputs to bit-plane `Lanes`, writes the driver table,
+and resolves splitter routes. Alpha 4 drove `Signal` values onto the nets
+directly. This comparison used each revision's release profile and did
+not isolate the cost of individual operations. Setup was timed separately.
+The bit planes also support the faster dirty scheduler and feed-forward
+executor. [Digital kernel implementation](simulation-kernels.md)
+
+### UART workaround and experiment
+
+Use **Changed signals**, the desktop default, for UART workloads. Under
+**Solver → Execution kernel**, select **Changed signals** if the circuit
+is running in Full scan. On an Apple M1 Pro with rustc 1.99.0, the
+unmodified `developer` build (`b6d14fa`) ran the loopback in 40.1 ns/update
+with Changed signals and 57.5 ns/update with Full scan. Both decoded all
+204 bytes. [Kernel settings](simulation-kernels.md)
+
+The direct UART input experiment (`8b78045`) reads one-bit inputs from
+the lane representation on circuits without splitter routes. These
+figures are medians from six paired release runs per comparison on the
+same M1 Pro. Every build decoded all 204 bytes in every kernel.
+
+| UART loopback | Alpha 4 | Developer | Experiment |
+| --- | ---: | ---: | ---: |
+| Full scan | 46.9 ns/update | 57.5 ns/update | 54.2 ns/update |
+| Changed signals | 37.2 ns/update | 40.1 ns/update | 35.8 ns/update |
+| Combinational plan | 39.4 ns/update | 42.8 ns/update | 37.6 ns/update |
+
+Keep the shortcut experimental. Across four paired runs, the Crazy
+Small CPU boot control took 3.4% longer with Changed signals and 2.5%
+longer with Combinational plan. Full scan's shared ROM control took about
+5% longer in the six-round suite. Further evaluation should start with
+warmed CPU controls and compare cycles and retired instructions alongside
+wall time to assess whether the slowdown reproduces.
+[Experiment](https://github.com/hugoferreira/logicraft/commit/8b78045a28951097aab4ccb5bb152e03c7fc8912)
+
+## Spatial index: BoundsIndex versus rstar
+
+The canvas hit-testing index (`BoundsIndex`, `src/render/scene.rs`) was
+compared against an rstar 0.12.2 `RTree` on grid schematics of 48, 768, and
+12,288 nodes, measuring construction, full rebuild, single-item update,
+query latency, and retained memory. Queries mix viewport windows with
+hit-test points (about one exact hit per query on average). The bench
+(`benches/spatial_index.rs`) asserts exact membership and ascending hit
+order against the baseline on every query — 5,135 queries across the three
+fixtures — and the rstar adapter returns the same exact ordered set the
+baseline's callers filter for. Figures are medians of three round medians;
+the range in brackets is the range of the three round medians.
+
+Conditions: Linux x86_64, rustc 1.100.1, `developer` at `b6d14fa`, release
+profile, nine samples per row. The runs shared a VM with parallel builds,
+so wall-clock figures on the large fixture are noisy: single-query samples
+span an order of magnitude and the large query rows invert between rounds.
+Only gaps far larger than that noise are reported as wins.
+
+| Parts measure | Tiny (48) BoundsIndex | Tiny rstar | Small (768) BoundsIndex | Small rstar | Large (12,288) BoundsIndex | Large rstar |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Build | 2 ns | 34.8 µs | 912 µs [554 µs–1.00 ms] | 758 µs [461 µs–1.47 ms] | 15.6 ms [6.55–18.6 ms] | 16.1 ms [9.36–28.3 ms] |
+| Rebuild | 2 ns | 19.0 µs | 113 µs [111–529 µs] | 380 µs [336–487 µs] | 18.6 ms [6.72–21.1 ms] | 10.7 ms [8.76–24.8 ms] |
+| Single-item update | 2 ns | 2.6 µs | 468 µs [376–910 µs] | 1.5 µs [1.4–8.9 µs] | 12.8 ms [6.13–24.1 ms] | 12.2 µs [11.3–14.0 µs] |
+| Query | 76 ns | 810 ns | 458 ns [167–470 ns] | 632 ns [259–828 ns] | 1.5 µs [0.88–2.8 µs] | 8.0 µs [0.89–8.5 µs] |
+| Retained memory | 0 B | 2,720 B | 11,264 B | 39,200 B | 180,224 B | 628,000 B |
+
+| Wires measure | Tiny (32) BoundsIndex | Tiny rstar | Small (512) BoundsIndex | Small rstar | Large (8,192) BoundsIndex | Large rstar |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Build | 2 ns | 1.9 µs | 50.5 µs [43.5–56.0 µs] | 93.8 µs [56.7–119.6 µs] | 12.1 ms [3.07–12.5 ms] | 12.3 ms [9.50–19.4 ms] |
+| Rebuild | 2 ns | 1.9 µs | 395 µs [111–395 µs] | 77.7 µs [72.3–343.5 µs] | 16.4 ms [4.31–18.8 ms] | 18.4 ms [3.54–25.4 ms] |
+| Single-item update | 2 ns | 7.7 µs | 374 µs [40.4–407.8 µs] | 8.8 µs [1.5–10.7 µs] | 17.9 ms [8.94–19.5 ms] | 14.0 µs [13.0–20.0 µs] |
+| Query | 61 ns | 1.0 µs | 89 ns [83–376 ns] | 582 ns [211 ns–1.4 µs] | 1.0 µs [0.94–3.8 µs] | 2.3 µs [2.2–8.4 µs] |
+| Retained memory | 0 B | 1,920 B | 9,216 B | 31,520 B | 147,456 B | 505,120 B |
+
+Below the 128-item threshold `BoundsIndex` builds nothing and returns every
+item as a candidate, so its build and memory are zero and its query is a
+linear scan — which is why it wins outright on the tiny fixture. Above the
+threshold it returns whole leaves whose branch bounds intersect the query,
+so callers filter a superset: 15.6 raw candidates per query against 1.0
+exact hits on the large parts fixture, 6.1 against 0.6 on wires. That small
+superset is why the baseline's query stays competitive: the tree's pruning
+saves little when the average query returns one item, and the tree pays
+traversal, allocation, and an index sort per query.
+
+Verdict: keep `BoundsIndex`. Build and rebuild are a wash at large size,
+query shows no reliable rstar advantage (the large rows invert between
+rounds within the noise), and rstar retains about 3.5× the memory plus a new
+dependency. rstar's one decisive win is the single-item update — about
+1000× faster at large size — but the app has no incremental-update path:
+`Scene::new` rebuilds both indexes wholesale on every circuit change, so
+that win has no consumer today. If incremental scene updates ever become a
+need, rstar is the verified candidate: same membership and hit order,
+measured here. [Spatial index bench](../benches/spatial_index.rs)
+
+## Sparse factorization evaluation (faer)
+
+Measured with `cargo bench --locked --bench faer --features faer
+-p logicraft-analog` on this VM (x86_64, shared CPU, Rust 1.100.1). Each
+figure is the median of nine samples per fixture, from two runs. The
+waveform check compares the faer solver against full Newton over the whole
+run. These figures compare factorizations on one machine and are not
+comparable with the M1 Pro figures above.
+
+| MOSFET/Zener fixture | Reduced setup, run 1 | Faer setup, run 1 | Reduced setup, run 2 | Faer setup, run 2 |
+| --- | ---: | ---: | ---: | ---: |
+| 24 stages | 127.4 µs | 152.0 µs | 97.5 µs | 145.5 µs |
+| 96 stages | 385.4 µs | 380.4 µs | 433.3 µs | 462.8 µs |
+| 384 stages | 8330.1 µs | 5380.0 µs | 3029.3 µs | 1221.7 µs |
+
+| MOSFET/Zener fixture | Reduced per step, run 1 | Faer per step, run 1 | Reduced per step, run 2 | Faer per step, run 2 |
+| --- | ---: | ---: | ---: | ---: |
+| 24 stages | 12.3 µs | 13.3 µs | 8.8 µs | 15.5 µs |
+| 96 stages | 22.2 µs | 22.0 µs | 46.1 µs | 155.7 µs |
+| 384 stages | 233.3 µs | 186.5 µs | 82.3 µs | 81.3 µs |
+
+| MOSFET/Zener fixture | Reduced factor | Faer factor |
+| --- | ---: | ---: |
+| 24 stages | 67 entries, 1840 bytes | 93 entries, 1888 bytes |
+| 96 stages | 283 entries, 7600 bytes | 381 entries, 7648 bytes |
+| 384 stages | 1147 entries, 30640 bytes | 1533 entries, 30688 bytes |
+
+Waveform agreement is exact for practical purposes: max ΔV ≈ 1.5e-15 V and
+max ΔI ≈ 1.8e-16 A on all three fixtures, far below the 1e-8 comparison
+tolerance. A faer solve that fails residual certification falls back to the
+portable kernel, and a singular linear block falls back to full Newton.
+
+The per-step comparison is inconclusive on this VM: the two runs disagree
+on every fixture (faer is slower at 24 stages in both runs, but the 96- and
+384-stage medians swing too widely between runs to call). The reliable
+signals are the factor fill (faer stores ~35% more entries at every size,
+for the same memory) and setup (faer faster only at 384 stages, in both
+runs). Not adopted: faer offers no reliable per-step win on these fixtures
+and worse fill. The faer path stays behind the `faer` feature for further
+evaluation.
 
 ## Digital kernel changes since the bit-plane merge
 

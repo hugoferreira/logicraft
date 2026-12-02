@@ -9,7 +9,7 @@ one simulation domain.
 > **Public alpha.** Expect gaps in import and component coverage, and changes
 > to the UI and file format. Keep the original files when converting a design.
 
-[Download Alpha 5 source](https://github.com/hugoferreira/logicraft/releases/tag/v0.1.0-alpha.5) · [Circuit labs](https://hugosereno.com/logicraft/)
+[Download Alpha 6 source](https://github.com/hugoferreira/logicraft/releases/tag/v0.1.0-alpha.6) · [Circuit labs](https://hugosereno.com/logicraft/)
 
 > **AI development disclosure.** I use AI coding agents to develop Logicraft. I respect anyone who chooses to avoid software developed this way, and I want you to know how Logicraft was built before you decide whether to use it.
 
@@ -124,6 +124,7 @@ the Alpha 5 boot replay went from **1,075 to 322 ns per edge**.
 - [User guide](docs/user-guide.md) for editing, examples, and imports.
 - [Digital component reference](MECHANICS.md) for gates, buses, processors, and peripherals.
 - [Documentation index](docs/README.md) for the file format, solver references, performance records, and development guides.
+- [Contributing guide](CONTRIBUTING.md) for reporting issues, running checks, and opening pull requests.
 
 ## License and attribution
 

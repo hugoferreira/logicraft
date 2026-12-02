@@ -7,7 +7,7 @@ mod digital;
 mod icons;
 
 pub(crate) use analog::{ELECTRON_SPACING, analog_node, captions_value, crt_screen, electron_dots};
-pub(crate) use bounds::{button_face, dip_bit_at, keypad_digit_at, node_rect};
+pub(crate) use bounds::{button_face, dip_bit_at, keypad_digit_at, local_bounds, node_rect};
 pub(crate) use digital::{NodeStyle, matrix_screen, node, register_badge, terminal_content};
 pub(crate) use icons::{Icon, component_icon, icon};
 
@@ -45,6 +45,16 @@ pub(crate) fn label(p: &Painter, pos: Pos2, align: Align2, text: &str, size: f32
 
 pub(crate) fn mono(p: &Painter, pos: Pos2, align: Align2, text: &str, size: f32, color: Color32) {
     p.text(pos, align, text, FontId::monospace(size), color);
+}
+
+/// Draws a segment in O(1) time and space. An open path keeps the supplied
+/// centerline, so adjoining strokes with different widths can't snap apart.
+pub(crate) fn schematic_segment(painter: &Painter, points: [Pos2; 2], stroke: Stroke, centered: bool) {
+    if centered {
+        painter.line(points.to_vec(), stroke);
+    } else {
+        painter.line_segment(points, stroke);
+    }
 }
 
 pub struct View {

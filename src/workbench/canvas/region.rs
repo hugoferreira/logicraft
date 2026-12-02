@@ -1,10 +1,11 @@
 //! Selection geometry and connection routing shared by drag previews and edits.
-use crate::format::CircuitDocument as _;
 use super::{
     Arc, Circuit, Context, GRID, HashMap, Module, Point, Rect, Scene, Selected, TEXT, Tool, Ui,
     View, Workbench, paint, section, text,
 };
 use crate::circuit::Wire;
+use crate::format::{CircuitDocument as _, MAX_COORDINATE, MAX_FILE_BYTES};
+use eframe::egui::Pos2;
 use std::collections::BTreeSet;
 
 pub(in crate::workbench) const CLIPBOARD_PREFIX: &str = "Logicraft selection\n";
@@ -111,9 +112,9 @@ impl Region {
         });
     }
 
-    pub(crate) fn insert(circuit: &mut Circuit, mut fragment: Circuit, delta: Point) -> Self {
-        let nodes = circuit.nodes.len()..circuit.nodes.len() + fragment.nodes.len();
-        let wires = circuit.wires.len()..circuit.wires.len() + fragment.wires.len();
+    // Amortized O(N + W) time and O(1) scratch for N added nodes and W added
+    // wires, excluding growth of the destination vectors.
+    fn insert(circuit: &mut Circuit, mut fragment: Circuit, delta: Point) {
         for node in &mut fragment.nodes {
             node.pos = node.pos + delta;
         }
@@ -123,10 +124,6 @@ impl Region {
         }
         circuit.nodes.extend(fragment.nodes);
         circuit.wires.extend(fragment.wires);
-        Self {
-            nodes: nodes.collect(),
-            wires: wires.collect(),
-        }
     }
 }
 
@@ -151,7 +148,7 @@ impl Workbench {
         self.selected.is_some() || !self.region.is_empty()
     }
 
-    pub(in crate::workbench) fn region_inspector(&self, ui: &mut Ui) {
+    pub(in crate::workbench) fn region_inspector(&mut self, ui: &mut Ui) {
         section(ui, "SELECTION");
         let nodes = self.region.nodes.len();
         let wires = self.region.wires.len();
@@ -165,6 +162,13 @@ impl Workbench {
             13.0,
             TEXT,
         );
+        if self.module_view().is_none()
+            && self.circuit.analog.is_none()
+            && nodes > 0
+            && ui.button("Create subcircuit…").clicked()
+        {
+            self.start_extraction();
+        }
     }
 
     pub(in crate::workbench) fn transform_region(&mut self, transform: Transform) {
@@ -184,11 +188,19 @@ impl Workbench {
         self.select_region(moved);
     }
 
-    fn insert_region(&mut self, fragment: Circuit, delta: Point) {
+    pub(in crate::workbench) fn insert_region(&mut self, fragment: Circuit, delta: Point) {
         self.change_tool(Tool::Select);
-        let mut region = Region::default();
-        self.edit(|circuit| region = Region::insert(circuit, fragment, delta));
-        self.select_region(region);
+        let first_node = self.circuit.nodes.len();
+        let mut first_wire = self.circuit.wires.len();
+        self.edit_joining_wires(
+            None,
+            |circuit| Region::insert(circuit, fragment, delta),
+            Some(&mut first_wire),
+        );
+        self.select_region(Region {
+            nodes: (first_node..self.circuit.nodes.len()).collect(),
+            wires: (first_wire..self.circuit.wires.len()).collect(),
+        });
     }
 
     pub(in crate::workbench) fn duplicate_selection(&mut self) {
@@ -199,55 +211,84 @@ impl Workbench {
     }
 
     pub(in crate::workbench) fn copy_selection(&self, ctx: &Context) -> bool {
-        if !self.has_selection() {
+        let Ok(text) = self.copy_fragment(&self.selection()) else {
             return false;
-        }
-        let mut fragment = self.selection().fragment(self.visible_circuit());
-        embed_modules(&mut fragment);
-        let text = fragment.to_json();
-        if text.len() as u64 > crate::format::MAX_FILE_BYTES {
-            return false;
-        }
-        ctx.copy_text(format!("{CLIPBOARD_PREFIX}{text}"));
+        };
+        ctx.copy_text(text);
         true
     }
 
-    pub(in crate::workbench) fn paste_selection(&mut self, ctx: &Context, text: &str) {
-        let Some(text) = text.strip_prefix(CLIPBOARD_PREFIX) else {
-            return;
-        };
-        if text.len() as u64 > crate::format::MAX_FILE_BYTES {
-            return;
+    pub(in crate::workbench) fn copy_fragment(&self, region: &Region) -> Result<String, String> {
+        if region.is_empty() {
+            return Err("Select at least one component or wire to copy.".into());
         }
-        let fragment = match Circuit::from_json(text) {
-            Ok(fragment) => fragment,
-            Err(error) => {
-                self.notice = Some(format!("Could not paste selection. {error}"));
-                return;
-            }
-        };
+        let mut fragment = region.fragment(self.visible_circuit());
+        embed_modules(&mut fragment);
+        let text = fragment.to_json();
+        if text.len() as u64 > MAX_FILE_BYTES {
+            return Err("The clipboard fragment exceeds the document size limit.".into());
+        }
+        Ok(format!("{CLIPBOARD_PREFIX}{text}"))
+    }
+
+    pub(in crate::workbench) fn paste_selection(&mut self, ctx: &Context, text: &str) {
+        let at = self.canvas_bounds.and_then(|rect| {
+            let pointer = ctx.input(|i| i.pointer.hover_pos()).filter(|&p| rect.contains(p))?;
+            let view = View {
+                origin: rect.center() + self.pan,
+                zoom: self.zoom,
+            };
+            Some(view.world(pointer))
+        });
+        if let Err(error) = self.paste_fragment(text, at) {
+            self.notice = Some(error);
+        }
+    }
+
+    pub(in crate::workbench) fn paste_fragment(
+        &mut self,
+        text: &str,
+        at: Option<Pos2>,
+    ) -> Result<(), String> {
+        let text = text
+            .strip_prefix(CLIPBOARD_PREFIX)
+            .ok_or("Expected a Logicraft clipboard fragment.")?;
+        if text.len() as u64 > MAX_FILE_BYTES {
+            return Err("The clipboard fragment exceeds the document size limit.".into());
+        }
+        let fragment =
+            Circuit::from_json(text).map_err(|error| format!("Could not paste selection. {error}"))?;
         if fragment.analog.is_some() != self.circuit.analog.is_some() {
-            self.notice = Some("Paste into a circuit of the same type.".into());
-            return;
+            return Err("Paste into a circuit of the same type.".into());
         }
         if fragment.nodes.is_empty() && fragment.wires.is_empty() {
-            return;
+            return Err("The clipboard fragment contains no components or wires.".into());
         }
-        let delta = self
-            .canvas_bounds
-            .and_then(|rect| {
-                let pointer = ctx
-                    .input(|i| i.pointer.hover_pos())
-                    .filter(|&p| rect.contains(p))?;
-                let view = View {
-                    origin: rect.center() + self.pan,
-                    zoom: self.zoom,
-                };
-                let anchor = Scene::new(&fragment).bounds.center();
-                Some(paint::snap_offset(view.world(pointer) - anchor))
-            })
-            .unwrap_or(Point(GRID, GRID));
+        let delta = if let Some(at) = at {
+            let offset = at - Scene::new(&fragment).bounds.center();
+            if !offset.is_finite()
+                || offset.x.abs().max(offset.y.abs()) > (2 * MAX_COORDINATE + i64::from(GRID)) as f32
+            {
+                return Err("The paste position is outside the circuit coordinate range.".into());
+            }
+            paint::snap_offset(offset)
+        } else {
+            Point(GRID, GRID)
+        };
+        let in_range = |Point(x, y)| {
+            (i64::from(x) + i64::from(delta.0)).abs() <= MAX_COORDINATE
+                && (i64::from(y) + i64::from(delta.1)).abs() <= MAX_COORDINATE
+        };
+        if !(fragment.nodes.iter().all(|node| in_range(node.pos))
+            && fragment.wires.iter().all(|&Wire(a, b)| in_range(a) && in_range(b)))
+        {
+            return Err(
+                "The paste would move components or wires outside the circuit coordinate range."
+                    .into(),
+            );
+        }
         self.insert_region(fragment, delta);
+        Ok(())
     }
 }
 
@@ -280,21 +321,30 @@ fn embed_modules(circuit: &mut Circuit) {
 #[derive(Clone, Copy)]
 pub(in crate::workbench) enum Transform {
     Translate(Point),
-    Rotate { pivot: Point, turns: u8 },
+    Rotate {
+        pivot: Point,
+        turns: u8,
+        delta: Point,
+    },
 }
 
 impl Transform {
+    // A rigid transform of one point uses O(1) time and space.
     fn point(self, point: Point) -> Point {
         match self {
             Self::Translate(delta) => point + delta,
-            Self::Rotate { pivot, turns } => {
+            Self::Rotate {
+                pivot,
+                turns,
+                delta,
+            } => {
                 let Point(x, y) = point - pivot;
-                pivot
-                    + if turns == 1 {
-                        Point(y, -x)
-                    } else {
-                        Point(-y, x)
-                    }
+                let rotated = if turns == 1 {
+                    Point(y, -x)
+                } else {
+                    Point(-y, x)
+                };
+                pivot + rotated + delta
             }
         }
     }
@@ -382,7 +432,12 @@ impl Motion {
         }
     }
 
-    pub(crate) fn apply(&self, circuit: &mut Circuit, mut region: Region, transform: Transform) -> Region {
+    pub(crate) fn apply(
+        &self,
+        circuit: &mut Circuit,
+        mut region: Region,
+        transform: Transform,
+    ) -> Region {
         for &index in &region.nodes {
             let node = &mut circuit.nodes[index];
             node.pos = transform.point(node.pos);

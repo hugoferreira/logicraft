@@ -1,5 +1,6 @@
+use super::document::write_export;
 use super::{BG, BLUE, BORDER, DIM, MINT, MINT_BG, MUTED, ORANGE, SURFACE, TEXT, mono, text};
-use crate::atomic_file::{self, Operation, Publish};
+use crate::atomic_file::Operation;
 use crate::bounded_file;
 use crate::circuit::{Kind, Node, Signal, mask};
 use crate::rom::{RomImage, export_words};
@@ -7,6 +8,7 @@ use crate::sim::RegisterWords;
 use eframe::egui::{
     self, Align2, Context, Key, Rect, RichText, Sense, Stroke, StrokeKind, Ui, pos2, vec2,
 };
+use std::path::Path;
 
 const ROW_HEIGHT: f32 = 22.0;
 const WINDOW_WORDS: usize = 1 << 16;
@@ -26,13 +28,17 @@ pub(super) struct Viewer {
     pub(super) patch: Option<(u32, crate::rom::RomImage, bool)>,
 }
 
-struct Memory<'a> {
+pub(super) struct Memory<'a> {
     node: &'a Node,
     ram: Option<&'a RegisterWords>,
 }
 
-impl Memory<'_> {
-    fn len(&self) -> usize {
+impl<'a> Memory<'a> {
+    pub(super) fn new(node: &'a Node, ram: Option<&'a RegisterWords>) -> Self {
+        Self { node, ram }
+    }
+
+    pub(super) fn len(&self) -> usize {
         self.ram
             .map_or(1 << self.node.address_bits, RegisterWords::len)
     }
@@ -41,7 +47,7 @@ impl Memory<'_> {
         usize::from(self.node.address_bits.div_ceil(4)).max(2)
     }
 
-    fn read(&self, address: usize) -> Signal {
+    pub(super) fn read(&self, address: usize) -> Signal {
         if self.node.kind.read_only_memory() {
             let word = self
                 .node
@@ -54,11 +60,14 @@ impl Memory<'_> {
         }
     }
 
-    fn last_write(&self) -> Option<usize> {
+    pub(super) fn last_write(&self) -> Option<usize> {
         self.ram.and_then(|words| words.last_write)
     }
 
-    fn export(
+    // Stream W words with constant scratch. ROM costs O(W + log(R + 1))
+    // for R stored runs. RAM costs O(W * (1 + log(P + 1) + log(R + 1)))
+    // with P sparse pages and R runs in its startup image.
+    pub(super) fn export(
         &self,
         output: impl std::io::Write,
         range: std::ops::Range<usize>,
@@ -79,6 +88,16 @@ impl Memory<'_> {
             })
         }
     }
+}
+
+/// Reads at most `remaining + 1` bytes. For B bytes read, decoding takes O(B)
+/// time and O(B) space, including the image.
+pub(super) fn import_binary(path: &Path, remaining: usize) -> Result<RomImage, String> {
+    let bytes = bounded_file::read(path, remaining).map_err(|error| match error {
+        bounded_file::Error::Open(error) | bounded_file::Error::Read(error) => error.to_string(),
+        bounded_file::Error::TooLarge => "The data exceeds memory at this address.".into(),
+    })?;
+    RomImage::from_bytes(&bytes).map_err(str::to_owned)
 }
 
 fn address(text: &str, len: usize) -> Option<usize> {
@@ -139,7 +158,7 @@ impl Viewer {
         if ram.is_some_and(RegisterWords::is_empty) {
             return false;
         }
-        let memory = Memory { node, ram };
+        let memory = Memory::new(node, ram);
         let len = memory.len();
         let digits = memory.digits();
         if self.selected >= len {
@@ -197,8 +216,6 @@ impl Viewer {
     }
 
     fn image_tools(&mut self, ui: &mut Ui, memory: &Memory<'_>, editable: bool) {
-        use crate::rom::RomImage;
-
         ui.collapsing("Memory image", |ui| {
             let start = self.selected as u32;
             let remaining = memory.len() - self.selected;
@@ -224,19 +241,7 @@ impl Viewer {
                         && ui.button("Import binary…").clicked()
                         && let Some(path) = rfd::FileDialog::new().pick_file()
                     {
-                        candidate = Some(
-                            bounded_file::read(&path, remaining)
-                                .map_err(|error| match error {
-                                    bounded_file::Error::Open(error)
-                                    | bounded_file::Error::Read(error) => error.to_string(),
-                                    bounded_file::Error::TooLarge => {
-                                        "The data exceeds memory at this address.".into()
-                                    }
-                                })
-                                .and_then(|bytes| {
-                                    RomImage::from_bytes(&bytes).map_err(str::to_owned)
-                                }),
-                        );
+                        candidate = Some(import_binary(&path, remaining));
                     }
                 });
             }
@@ -271,11 +276,8 @@ impl Viewer {
                         })
                         .save_file()
                 {
-                    let result = atomic_file::write_with(&path, Publish::Replace, |output| {
-                        memory.export(
-                            std::io::BufWriter::new(output),
-                            self.selected..self.selected + self.export_count,
-                        )
+                    let result = write_export(&path, |output| {
+                        memory.export(output, self.selected..self.selected + self.export_count)
                     });
                     self.error = result.err().map(|error| match error.operation {
                         Operation::Publish => {

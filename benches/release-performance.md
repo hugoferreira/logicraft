@@ -585,6 +585,27 @@ topology change, and untraced runs skip the trace cache entirely.
 All 20 raw fixture medians improved in this run. The paced worker
 measurements remained within 0.1% of the pre-change rates.
 
+## Profile-guided optimization
+
+`benches/pgo.py` compares the shipped ThinLTO release profile against a PGO build trained on a fixed corpus. Both binaries are built from revision `8dbef5d` with the same flags except for the profile data, and the holdout below was never executed while collecting profiles. Measurements were collected on Linux x86_64 with Rust 1.100.1, two alternating rounds per suite; a delta counts only when the per-round medians do not overlap, otherwise the verdict is noise. The Crazy Small CPU holdout is skipped here because `DIGITAL_EXAMPLES` is not set.
+
+| Holdout fixture | ThinLTO | PGO | Change | Verdict |
+| --- | ---: | ---: | ---: | ---: |
+| 6502-kernel (Dirty) | 290.0 ns/update | 218.7 ns/update | −24.6% | faster |
+| 6502-kernel (Planned) | 269.2 ns/update | 228.1 ns/update | −15.3% | faster |
+| mos-zener-24 | 50,728.2 ns/update | 52,608.3 ns/update | +3.7% | slower |
+| mos-zener-24-reduced | 8,707.2 ns/update | 9,302.5 ns/update | +6.8% | slower |
+| mos-zener-96 | 575,406.8 ns/update | 584,514.7 ns/update | +1.6% | slower |
+| mos-zener-96-reduced | 22,476.2 ns/update | 24,679.3 ns/update | +9.8% | slower |
+| mos-zener-384 | 8,495,764.9 ns/update | 8,938,415.5 ns/update | +5.2% | noise |
+| mos-zener-384-reduced | 80,697.3 ns/update | 83,981.5 ns/update | +4.1% | slower |
+| nested-edit-rebuild | 1,262,261.1 ns/update | 937,915.1 ns/update | −25.7% | faster |
+| ram-patch-16k | 30,816.3 ns/update | 38,403.3 ns/update | +24.6% | slower |
+| circuitjs-import | 1,064,644.5 ns/update | 1,060,118.1 ns/update | −0.4% | noise |
+| canvas-junction-scene | 288,156.4 ns/update | 251,698.4 ns/update | −12.7% | faster |
+
+PGO helps the 6502 kernel and the edit-rebuild and canvas workloads, and hurts the analog Newton solves and the RAM patch. The Newton solves and the RAM patch are held out, so their slowdowns are not a training artifact. Reproduce with `python3 benches/pgo.py --offline`.
+
 ## Reproduce the release comparisons
 
 ```sh

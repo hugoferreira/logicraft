@@ -7,6 +7,7 @@ use super::{
 };
 use crate::circuit::EditPositions;
 use crate::widgets::TabStrip;
+use std::collections::BTreeMap;
 use std::rc::Rc;
 
 pub(super) struct Tabs {
@@ -30,6 +31,34 @@ pub(super) struct ModuleView {
     pub(super) path: Vec<usize>,
     pub(super) module: Arc<Module>,
     pub(super) scene: Rc<Scene>,
+}
+
+impl ModuleView {
+    /// Finds an input among P public ports in O(P) time and O(1) space.
+    pub(super) fn drives_from_parent(&self, index: usize) -> bool {
+        self.parent_driven_nodes().any(|node| node == index)
+    }
+
+    /// Visits up to P public ports in O(P) time and O(1) space.
+    pub(super) fn parent_driven_nodes(&self) -> impl Iterator<Item = usize> + '_ {
+        self.module
+            .ports
+            .iter()
+            .filter(|port| port.driven_from_parent())
+            .map(|port| port.node)
+    }
+
+    /// Walks the D instance indices in O(D) time and O(1) auxiliary space.
+    pub(super) fn parameter_overrides<'a>(
+        &self,
+        root: &'a Circuit,
+    ) -> Option<&'a BTreeMap<u64, u64>> {
+        let (&index, parents) = self.path.split_last()?;
+        let owner = parents.iter().try_fold(root, |owner, &child| {
+            Some(&owner.nodes.get(child)?.module.as_ref()?.circuit)
+        })?;
+        owner.nodes.get(index)?.parameter_overrides()
+    }
 }
 
 #[derive(Clone)]
@@ -200,11 +229,11 @@ impl Workbench {
     }
 
     pub(super) fn close_active_view(&mut self) -> bool {
-        if self.tabs.active == 0 {
-            return false;
-        }
-        self.close_tab(self.tabs.active);
-        true
+        self.close_tab(self.tabs.active)
+    }
+
+    pub(super) fn rename_tab(&mut self, index: usize, title: &str) {
+        title.clone_into(&mut self.tabs.entries[index].title);
     }
 
     #[cfg(test)]
@@ -217,8 +246,27 @@ impl Workbench {
     }
 
     pub(super) fn visible_circuit(&self) -> &Circuit {
-        self.module_view()
+        self.circuit_in_tab(self.active_tab())
+    }
+
+    pub(super) fn circuit_in_tab(&self, tab: usize) -> &Circuit {
+        self.tabs.entries[tab]
+            .target
+            .as_ref()
             .map_or(&self.circuit, |view| &view.module.circuit)
+    }
+
+    // O(T * D) time for T tabs and maximum instance path depth D, with O(1) auxiliary space.
+    pub(super) fn module_tab_index(&self, parent: usize, component: usize) -> Option<usize> {
+        let parent_path: &[usize] = self.tabs.entries[parent]
+            .target
+            .as_ref()
+            .map_or(&[], |view| &view.path);
+        self.tabs.entries.iter().position(|tab| {
+            tab.target
+                .as_ref()
+                .is_some_and(|target| target.path.strip_prefix(parent_path) == Some(&[component]))
+        })
     }
 
     pub(super) fn visible_scene(&self) -> &Scene {
@@ -232,6 +280,13 @@ impl Workbench {
         }
     }
 
+    pub(super) fn observe_active_scope(&mut self) {
+        let path = self
+            .module_view()
+            .map_or_else(Vec::new, |view| view.path.clone());
+        self.command(super::Command::ObserveScope(path));
+    }
+
     fn save_tab(&mut self) {
         let tab = &mut self.tabs.entries[self.tabs.active];
         tab.pan = self.pan;
@@ -243,6 +298,8 @@ impl Workbench {
     }
 
     fn restore_tab(&mut self, index: usize) {
+        self.live_input = None;
+        self.table = None;
         self.tabs.active = index;
         let tab = &self.tabs.entries[index];
         self.pan = tab.pan;
@@ -255,7 +312,9 @@ impl Workbench {
         self.region = region;
         self.canvas_bounds = None;
         self.property = None;
+        self.conflict_cursor = None;
         self.change_tool(Tool::Select);
+        self.observe_active_scope();
     }
 
     pub(super) fn switch_tab(&mut self, target: usize) {
@@ -279,9 +338,9 @@ impl Workbench {
         self.restore_tab(self.tabs.entries.len() - 1);
     }
 
-    fn close_tab(&mut self, index: usize) {
+    pub(super) fn close_tab(&mut self, index: usize) -> bool {
         if index == 0 {
-            return;
+            return false;
         }
         self.save_tab();
         self.tabs.entries.remove(index);
@@ -290,6 +349,7 @@ impl Workbench {
         } else if self.tabs.active > index {
             self.tabs.active -= 1;
         }
+        true
     }
 
     pub(super) fn inspect_module_tab(&mut self, index: usize) {
@@ -301,18 +361,14 @@ impl Workbench {
         else {
             return;
         };
+        if let Some(existing) = self.module_tab_index(self.active_tab(), index) {
+            self.switch_tab(existing);
+            return;
+        }
         let mut path = self
             .module_view()
             .map_or_else(Vec::new, |view| view.path.clone());
         path.push(index);
-        if let Some(existing) = self.tabs.entries.iter().position(|tab| {
-            tab.target
-                .as_ref()
-                .is_some_and(|target| target.path == path)
-        }) {
-            self.switch_tab(existing);
-            return;
-        }
         let module = node.module.as_ref().unwrap().clone();
         let scene = self
             .tabs
@@ -337,6 +393,44 @@ impl Workbench {
         self.save_tab();
         self.tabs.entries.push(tab);
         self.restore_tab(self.tabs.entries.len() - 1);
+    }
+
+    /// The labels of the instances that lead to the active subcircuit view,
+    /// outermost first. Empty in the view of the circuit.
+    pub(super) fn module_view_trail(&self) -> Vec<&str> {
+        let mut trail = Vec::new();
+        let mut owner = &self.circuit;
+        for &index in self.module_view().map_or(&[][..], |view| &view.path) {
+            let Some(node) = owner.nodes.get(index) else {
+                break;
+            };
+            trail.push(node.display_label());
+            let Some(module) = &node.module else { break };
+            owner = &module.circuit;
+        }
+        trail
+    }
+
+    /// The tab of the view that holds the instance the active subcircuit
+    /// view shows, when that view is open.
+    pub(super) fn parent_view(&self) -> Option<usize> {
+        let (_, parent) = self.module_view()?.path.split_last()?;
+        self.tabs.entries.iter().position(|tab| {
+            tab.target
+                .as_ref()
+                .map_or(parent.is_empty(), |target| target.path == parent)
+        })
+    }
+
+    /// Switch to the parent view and select the instance this view shows.
+    pub(super) fn show_in_parent(&mut self) {
+        let Some(parent) = self.parent_view() else {
+            return;
+        };
+        let index = *self.module_view().unwrap().path.last().unwrap();
+        self.switch_tab(parent);
+        self.select(Some(Selected::Node(index)));
+        self.center_node(index);
     }
 
     pub(super) fn reconcile_module_tabs(&mut self, positions: EditPositions, wires_changed: bool) {
@@ -374,6 +468,7 @@ impl Workbench {
         });
         if let Some(index) = self.tabs.entries.iter().position(|tab| tab.id == active_id) {
             self.tabs.active = index;
+            self.observe_active_scope();
         } else {
             self.restore_tab(0);
         }
@@ -476,8 +571,11 @@ impl Workbench {
                             ui.separator();
                             if self.circuit.analog.is_some() {
                                 self.analog_signal_display(ui);
-                                ui.separator();
+                            } else {
+                                ui.checkbox(&mut self.panels.thick_bus_wires, "Thicker bus wires");
+                                ui.checkbox(&mut self.panels.show_bus_widths, "Bus width markers");
                             }
+                            ui.separator();
                             ui.label(RichText::new("Canvas background").strong());
                             for (background, name) in CanvasBackground::OPTIONS {
                                 if ui
@@ -497,7 +595,9 @@ impl Workbench {
             match action {
                 TabAction::Activate(index) => self.switch_tab(index),
                 TabAction::Duplicate(index) => self.duplicate_tab(index),
-                TabAction::Close(index) => self.close_tab(index),
+                TabAction::Close(index) => {
+                    self.close_tab(index);
+                }
             }
             ui.ctx().request_repaint();
         }

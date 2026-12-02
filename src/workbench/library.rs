@@ -4,6 +4,7 @@ use super::{
     MUTED, Margin, Rect, Response, RichText, SURFACE, Sense, TEXT, Tool, Ui, Workbench, bar_button,
     card_frame, chips, document, egui, icon, mono, paint, pos2, section, text, vec2, visible_rows,
 };
+use super::subcircuits::counted;
 use std::sync::LazyLock;
 
 #[derive(Clone, Copy, Default, PartialEq, Eq)]
@@ -367,13 +368,24 @@ impl Workbench {
                 });
         }
         ui.add_space(4.0);
-        let footer_height = if analog { 0.0 } else { 44.0 };
+        // A separator and two rows of buttons.
+        let footer_height = if analog {
+            0.0
+        } else {
+            2.0 * (33.0 + ui.spacing().item_spacing.y) + 10.0
+        };
         let full = ui.available_height();
         let groups = self.component_library.groups(analog);
         egui::ScrollArea::vertical()
             .max_height((full - footer_height).max(50.0))
             .auto_shrink([false, false])
             .show(ui, |ui| {
+                let embedded = !analog
+                    && matches!(
+                        self.component_library.filter,
+                        Library::All | Library::More
+                    )
+                    && self.document_subcircuits(ui);
                 for group in &*groups {
                     ui.add_space(4.0);
                     match group {
@@ -455,7 +467,7 @@ impl Workbench {
                         }
                     }
                 }
-                if groups.is_empty() {
+                if groups.is_empty() && !embedded {
                     text(ui, "No matching components.", 13.0, MUTED);
                 }
             });
@@ -465,12 +477,12 @@ impl Workbench {
         ui.separator();
         if bar_button(
             ui,
-            Icon::Plus,
+            Icon::Open,
             "Insert subcircuit…",
             ui.available_width(),
             self.placing_module
                 .as_ref()
-                .is_some_and(|module| !module.built_in),
+                .is_some_and(|module| !module.built_in && !module.embedded),
             true,
             "Choose a saved circuit to use as a component",
         )
@@ -478,6 +490,102 @@ impl Workbench {
         {
             self.choose_subcircuit();
         }
+        if bar_button(
+            ui,
+            Icon::Search,
+            "Subcircuit library…",
+            ui.available_width(),
+            false,
+            true,
+            "Search a folder of saved circuits",
+        )
+        .clicked()
+        {
+            self.open_subcircuit_library();
+        }
+    }
+
+    /// The definitions embedded in the document, as library rows that match
+    /// the search. Returns whether any row was drawn.
+    fn document_subcircuits(&mut self, ui: &mut Ui) -> bool {
+        let query = self.component_library.query.trim().to_lowercase();
+        let definitions: Vec<_> = self
+            .definition_usage()
+            .into_iter()
+            .filter(|usage| {
+                usage
+                    .module
+                    .path
+                    .to_string_lossy()
+                    .to_lowercase()
+                    .contains(&query)
+            })
+            .collect();
+        if definitions.is_empty() {
+            return false;
+        }
+        ui.add_space(4.0);
+        section(ui, "Document subcircuits");
+        for usage in definitions {
+            let definition = usage.module;
+            let name = definition.path.to_string_lossy();
+            let placing = self.tool == Tool::Place(Kind::Subcircuit)
+                && self
+                    .placing_module
+                    .as_ref()
+                    .is_some_and(|module| Arc::ptr_eq(module, &definition));
+            let detail = format!(
+                "{} · {}",
+                counted(definition.ports.len(), "pin"),
+                if usage.instances == 0 {
+                    "not placed".to_owned()
+                } else {
+                    counted(usage.instances, "instance")
+                },
+            );
+            let response = definition_library_item(ui, &name, &detail, placing);
+            let mut edit = false;
+            let mut remove = false;
+            response.context_menu(|ui| {
+                if ui.button("Place").clicked() {
+                    self.change_tool(Tool::Place(Kind::Subcircuit));
+                    self.placing_module = Some(definition.clone());
+                    ui.close();
+                }
+                if ui.button("Edit definition").clicked() {
+                    edit = true;
+                    ui.close();
+                }
+                if ui
+                    .add_enabled(usage.removable, egui::Button::new("Remove from document"))
+                    .on_disabled_hover_text(if usage.instances > 0 {
+                        "Remove every instance of this definition first."
+                    } else {
+                        "Another definition in this document contains it."
+                    })
+                    .clicked()
+                {
+                    remove = true;
+                    ui.close();
+                }
+            });
+            if response.clicked() {
+                self.change_tool(Tool::Place(Kind::Subcircuit));
+                self.placing_module = Some(definition.clone());
+            }
+            let result = if edit {
+                self.open_definition_editor(ui.ctx(), definition)
+            } else if remove {
+                self.remove_unused_definition(&definition)
+            } else {
+                Ok(())
+            };
+            if let Err(error) = result {
+                self.notice = Some(error);
+            }
+        }
+        ui.add_space(5.0);
+        true
     }
 
     fn choose_subcircuit(&mut self) {
@@ -492,7 +600,11 @@ impl Workbench {
         let Some(path) = dialog.pick_file() else {
             return;
         };
-        match crate::import::module(&path) {
+        self.place_subcircuit_file(&path);
+    }
+
+    pub(super) fn place_subcircuit_file(&mut self, path: &std::path::Path) {
+        match crate::import::module(path) {
             Ok(module) => {
                 if let Some(parent) = self.path.as_ref().and_then(|path| path.canonicalize().ok())
                     && module.depends_on(&parent)
@@ -550,20 +662,59 @@ fn chip_library_item(ui: &mut Ui, chip: &chips::Chip, selected: bool) -> Respons
         13.0,
         TEXT,
     );
-    let description = paint::one_line(
-        &painter,
-        chip.description,
+    library_row_detail(&painter, rect, chip.description);
+    response.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, true, chip.number));
+    response.on_hover_text(format!("{} · {}", chip.number, chip.description))
+}
+
+/// The second line of a two-line library row.
+fn library_row_detail(painter: &egui::Painter, rect: Rect, detail: &str) {
+    let x = rect.left() + LIBRARY_LABEL_X;
+    let detail = paint::one_line(
+        painter,
+        detail,
         FontId::proportional(11.0),
         MUTED,
         (rect.right() - x - 3.0).max(1.0),
     );
     painter.galley(
-        pos2(x, rect.top() + 26.0 - description.size().y / 2.0),
-        description,
+        pos2(x, rect.top() + 26.0 - detail.size().y / 2.0),
+        detail,
         MUTED,
     );
-    response.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, true, chip.number));
-    response.on_hover_text(format!("{} · {}", chip.number, chip.description))
+}
+
+/// A definition embedded in the document. Clicking it places an instance.
+fn definition_library_item(ui: &mut Ui, name: &str, detail: &str, selected: bool) -> Response {
+    let (rect, response) = ui.allocate_exact_size(vec2(ui.available_width(), 36.0), Sense::click());
+    if ui.is_rect_visible(rect) {
+        let painter = library_row(
+            ui,
+            rect,
+            Kind::Subcircuit,
+            MINT,
+            selected,
+            response.hovered(),
+        );
+        let x = rect.left() + LIBRARY_LABEL_X;
+        let title = paint::one_line(
+            &painter,
+            name,
+            FontId::proportional(13.0),
+            TEXT,
+            (rect.right() - x - 3.0).max(1.0),
+        );
+        painter.galley(
+            pos2(x, rect.top() + 10.0 - title.size().y / 2.0),
+            title,
+            TEXT,
+        );
+        library_row_detail(&painter, rect, detail);
+    }
+    response.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, true, name));
+    response.on_hover_text(format!(
+        "{name} · {detail}\nClick to place. Right-click to edit or remove."
+    ))
 }
 
 #[cfg(test)]
@@ -598,11 +749,11 @@ mod tests {
             .copied()
             .collect();
         assert_eq!(analog.len(), AnalogPart::ALL.len() + 3);
-        let expected = AnalogPart::ALL
-            .iter()
-            .copied()
-            .map(Kind::Analog)
-            .chain([Kind::Tunnel, Kind::Note, Kind::Rectangle]);
+        let expected = AnalogPart::ALL.iter().copied().map(Kind::Analog).chain([
+            Kind::Tunnel,
+            Kind::Note,
+            Kind::Rectangle,
+        ]);
         for kind in expected {
             assert_eq!(
                 analog.iter().filter(|&&entry| entry == kind).count(),

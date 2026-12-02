@@ -984,6 +984,26 @@ took 2.45 ms, compared with 0.21 ms for the numerical path. Over the
 first 64 steps the numerical path had a peak error of 450 mV. Hybrid
 matched the analytic reference at the precision of the comparison.
 
+Run `cargo bench --locked --bench execution -- --analog-op-amp-current-limit`
+for a follower with the same 1 µs time constant and 1 V/µs slew limit
+driving a 100 Ω load, where the 25 mA source limit binds at 2.5 V out:
+the 10 V step crosses the limit 2.5 µs into the first 5 µs step, so
+every step falls back to the numerical path and exact stepping resumes
+only after the drive reenters the verified region. On Linux x86_64
+with 384 series load resistors, the numerical companion took 27–31 ms
+per step and Hybrid took 0.29 ms, using the median of nine samples in
+each of two runs. Hybrid setup took 17–25 ms, compared with 0.3–0.4 ms
+for the numerical path. With a single load resistor both paths took
+5–8 µs per step: the guard and fallback overhead dominates a trivial
+circuit. Over the first 64 steps both paths sit on the 2.5 V limit. A
+100 ns trapezoidal reference locates the crossing at 2.5 µs, and the
+reentry at 57.6 µs after the input drops to zero; the fallback agrees
+with a run that starts on the numerical path at every 5 µs sample.
+The largest Hybrid deviation from the analytic endpoint is 0.47 V at
+the reentry step, the backward-Euler companion's own error; after
+exact stepping resumes, the inherited error decays with the 1 µs time
+constant.
+
 #### Configurable diode, BJT, and MOSFET
 
 The three configurable devices stamp their shared model's terminal currents
@@ -1097,6 +1117,8 @@ Select an analog connection and choose **Convert to physical wire** to replace t
 **Distributed cable** uses separate signal and return pins at each end. It takes characteristic impedance, propagation delay per metre and one-way loss per metre. Each differential mode wave travels for \(\ell\tau'\) and its voltage is multiplied by \(10^{-\ell a'/20}\), where \(a'\) is the positive loss in dB/m. Each port is referenced to its own return. This is a single-mode model with frequency-independent loss. Use the lumped model when galvanic return continuity or DC drop in the shield matters. Distributed simulation covers differential propagation and reflections. [Reflection equations](https://www.keysight.com/content/dam/keysight/en/doc/gate/application-notes/5992-0190.pdf)
 
 Both cable types offer Belden 1505A (RG-59) and 9201 (RG-58) presets. The Inspector copies editable nominal values and keeps the entered length. Distributed presets use the attenuation specified at 1 MHz as a constant. The 9201 delay is calculated from its 66% velocity factor, and the lumped loop inductance is estimated from \(Z_0^2C'\). [1505A datasheet](https://catalog.belden.com/techdatam/1505A.pdf) · [9201 datasheet](https://catalog.belden.com/techdata/en/9201_techdata.pdf)
+
+Through MCP, use `wiring {"action":"convert","wire":0}` with a wire index from `get_circuit`. Split a segment first if it is too long for the physical wire component. Apply a preset with `wiring {"action":"wire_preset","component":5,"material":"copper","awg":20}` or `wiring {"action":"cable_preset","component":6,"cable":"1505A"}`. Presets preserve length and pin positions. [MCP tools](mcp.md#tools)
 
 ### VGA RGB termination example
 

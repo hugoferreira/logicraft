@@ -37,6 +37,10 @@ impl<'a> References<'a> {
         self.descend(Some(path))
     }
 
+    pub(crate) fn is_root(&self) -> bool {
+        self.parent.is_none()
+    }
+
     pub(crate) fn embedded(&self) -> Result<References<'_>, ReferenceError> {
         self.descend(None)
     }

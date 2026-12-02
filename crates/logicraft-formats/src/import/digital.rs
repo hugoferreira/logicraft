@@ -24,7 +24,7 @@ use std::{
     collections::HashMap,
     fs,
     path::{Path, PathBuf},
-    sync::{Arc, LazyLock},
+    sync::{Arc, LazyLock, OnceLock},
 };
 
 const PIN_SPACING_KEY: &str = "logicraftPinSpacing";
@@ -117,6 +117,8 @@ pub fn parse(xml: &str) -> Result<(Circuit, Report), String> {
     }
     // Digital puts an inverted input one grid interval further out.
     circuit.connect_moved_pins();
+    // Digital places the select pin inside the body.
+    circuit.connect_moved_selectors();
     Ok((circuit, report))
 }
 
@@ -461,6 +463,9 @@ fn apply_attribute(
         "logicraftPinLayout" => {
             node.pin_layout = PinLayout::from_native_id(value_text).unwrap_or_default();
         }
+        "isProgramMemory" if node.kind.read_only_memory() => {
+            node.program_memory = value_text == "true";
+        }
         "Data" if node.kind.read_only_memory() => match rom_image(value) {
             Ok(image) => node.rom = Some(Arc::new(image)),
             Err(_) => {
@@ -500,7 +505,7 @@ fn apply_attribute(
             node.unsupported_options |= value_text == "true";
             report.dropped(id, key);
         }
-        "blown" if node.kind.can_blow() => {
+        "Blown" | "blown" if node.kind.can_blow() => {
             node.initial = u64::from(value_text == "true");
         }
         "invertOutput" if node.kind == Kind::StartupReset => {
@@ -806,7 +811,7 @@ pub struct Loader {
     library: PathBuf,
     cache: HashMap<PathBuf, Arc<Module>>,
     files_by_name: Option<HashMap<String, Option<PathBuf>>>,
-    installed_library: Option<PathBuf>,
+    installed_library: OnceLock<Option<PathBuf>>,
     installed_files: Option<HashMap<String, Option<PathBuf>>>,
     pub report: Report,
 }
@@ -827,9 +832,11 @@ impl Loader {
         }) {
             return Self::for_examples(examples);
         }
-        // A copied .dig can still refer to standard chips from Digital's
-        // installation. Keep its own sibling files ahead of that library.
-        let installed_library = Library::Digital.locations().find_map(|folder| {
+        Self::with_library(parent, OnceLock::new())
+    }
+
+    fn find_installed_library() -> Option<PathBuf> {
+        Library::Digital.locations().find_map(|folder| {
             let folder = folder.canonicalize().ok()?;
             let library = if folder.join("examples").is_dir() {
                 folder.join("lib")
@@ -837,11 +844,10 @@ impl Loader {
                 folder.parent()?.join("lib")
             };
             library.is_dir().then_some(library)
-        });
-        Self::with_library(parent, installed_library)
+        })
     }
 
-    fn with_library(library: &Path, installed_library: Option<PathBuf>) -> Self {
+    fn with_library(library: &Path, installed_library: OnceLock<Option<PathBuf>>) -> Self {
         Self {
             library: library.to_owned(),
             cache: HashMap::new(),
@@ -855,7 +861,7 @@ impl Loader {
     pub fn for_examples(examples: &Path) -> Self {
         Self::with_library(
             examples,
-            examples.parent().map(|directory| directory.join("lib")),
+            OnceLock::from(examples.parent().map(|directory| directory.join("lib"))),
         )
     }
 
@@ -919,7 +925,12 @@ impl Loader {
         {
             return path.clone();
         }
-        let library = self.installed_library.as_ref()?;
+        // Probe Digital's installation only after local files cannot satisfy
+        // a reference. Standalone circuits need no installed chip library.
+        let library = self
+            .installed_library
+            .get_or_init(Self::find_installed_library)
+            .as_ref()?;
         self.installed_files
             .get_or_insert_with(|| index_files(library))
             .get(normalized)
@@ -1088,6 +1099,41 @@ fn point(node: Option<roxmltree::Node<'_, '_>>) -> Result<Point, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn digital_import_preserves_blown_diodes_and_fuses() {
+        for kind in [Kind::DiodeForward, Kind::DiodeBackward, Kind::Fuse] {
+            for (key, blown) in [("Blown", true), ("Blown", false), ("blown", true)] {
+                let id = kind.id();
+                let xml = format!(
+                    r#"<circuit><visualElements><visualElement>
+                        <elementName>{id}</elementName>
+                        <elementAttributes><entry><string>{key}</string><boolean>{blown}</boolean></entry></elementAttributes>
+                        <pos x="0" y="0"/>
+                    </visualElement></visualElements></circuit>"#
+                );
+                let circuit = from_xml(&xml).unwrap();
+                assert_eq!(circuit.nodes[0].kind, kind);
+                assert_eq!(circuit.nodes[0].initial, u64::from(blown), "{id} {key}");
+            }
+        }
+    }
+
+    #[test]
+    fn standalone_circuits_and_sibling_references_skip_library_discovery() {
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("Root.dig");
+        let sibling = directory.path().join("Sibling.dig");
+        fs::write(&sibling, "<circuit/>").unwrap();
+        let mut loader = Loader::for_path(&path);
+
+        loader.read_root(&path, Some("<circuit/>")).unwrap();
+        assert_eq!(
+            loader.resolve(directory.path(), "Sibling.dig"),
+            Some(sibling)
+        );
+        assert!(loader.installed_library.get().is_none());
+    }
 
     #[test]
     fn legacy_element_lookup_preserves_aliases_and_subcircuit_suffixes() {

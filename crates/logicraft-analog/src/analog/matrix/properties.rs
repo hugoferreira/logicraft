@@ -45,7 +45,7 @@ proptest! {
                 .unwrap_or(0.0)
         });
         for cached in [false, true] {
-            let factor = if cached { matrix.factor_cached() } else { matrix.factor() }
+            let mut factor = if cached { matrix.factor_cached() } else { matrix.factor() }
                 .ok_or_else(|| TestCaseError::fail("strictly diagonally dominant system was rejected"))?;
             if size < DENSE_KERNEL_MIN_SIZE {
                 prop_assert!(matches!(factor.kernel, LuKernel::Portable { .. }), "expected a portable factor");

@@ -2,6 +2,9 @@
 
 use super::{Parameters, Part};
 
+/// Gauge choices shown in the wire preset menu.
+pub const AWG_PRESETS: [u8; 11] = [10, 12, 14, 16, 18, 20, 22, 24, 26, 28, 30];
+
 /// Bare round conductor at 20 °C. AWG follows the standard diameter progression.
 pub fn awg_resistance(gauge: u8, material: Conductor) -> f64 {
     let diameter_m = 0.000_127 * 92_f64.powf((36.0 - f64::from(gauge)) / 39.0);
@@ -27,6 +30,7 @@ impl Conductor {
 }
 
 pub struct CablePreset {
+    pub number: &'static str,
     pub name: &'static str,
     resistance: [f64; 2],
     inductance: f64,
@@ -40,6 +44,7 @@ pub struct CablePreset {
 /// loop inductance from Z₀ and capacitance and delay from velocity factor.
 pub const CABLES: [CablePreset; 2] = [
     CablePreset {
+        number: "1505A",
         name: "Belden 1505A · RG-59",
         resistance: [0.03281, 0.0124678],
         inductance: 0.351067,
@@ -49,6 +54,7 @@ pub const CABLES: [CablePreset; 2] = [
         loss_at_1_mhz: 0.00984,
     },
     CablePreset {
+        number: "9201",
         name: "Belden 9201 · RG-58",
         resistance: [0.0338, 0.023],
         inductance: 0.252824,

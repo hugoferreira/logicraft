@@ -904,6 +904,7 @@ pub struct Node {
     pub terminal: TerminalSettings,
     pub number_format: NumberFormat,
     pub module: Option<Arc<Module>>,
+    pub module_setting: Option<Arc<crate::subcircuit::ModuleSetting>>,
     pub module_error: Option<String>,
     /// Overrides the symbol layout that the definition asks for.
     pub module_layout: Option<SymbolLayout>,
@@ -923,6 +924,8 @@ pub struct Node {
     pub shift_right: bool,
     pub shift_mode: ShiftMode,
     pub rom: Option<Arc<RomImage>>,
+    /// Digital test programs can replace this ROM for an isolated test run.
+    pub program_memory: bool,
     pub ram_image: Option<Arc<RomImage>>,
     pub sd_card: SdSettings,
     pub pin_layout: PinLayout,
@@ -1053,6 +1056,7 @@ impl Node {
             terminal: TerminalSettings::default(),
             number_format: NumberFormat::Automatic,
             module: None,
+            module_setting: None,
             module_error: None,
             module_layout: None,
             chip_view: false,
@@ -1071,6 +1075,7 @@ impl Node {
             shift_right: false,
             shift_mode: ShiftMode::Logical,
             rom: None,
+            program_memory: false,
             ram_image: None,
             sd_card: SdSettings::default(),
             pin_layout: PinLayout::Default,
@@ -1138,8 +1143,10 @@ impl Node {
         self.count_width() + u8::from(self.signed)
     }
 
+    /// Checks fixed-size component fields in O(1) time and space.
     pub fn library_options_unsupported(&self) -> bool {
         self.unsupported_options
+            || self.kind == Kind::Clock && self.bits != 1
             || self.kind == Kind::Multiply && self.bits > 32
             || self.kind == Kind::BitExtend && self.output_bits <= self.bits
             || self.kind == Kind::BitSelect && self.selector_bits > MAX_BIT_INDEX_BITS
@@ -1148,6 +1155,16 @@ impl Node {
     pub fn can_float(&self) -> bool {
         self.kind == Kind::Input
             && (self.three_state || self.high_z || self.bidirectional == Some(true))
+    }
+
+    pub fn toggle_bit_count(&self) -> Option<u8> {
+        match self.kind {
+            Kind::DipSwitch => Some(self.bits.min(MAX_BUS_WIDTH)),
+            Kind::DigitKeypad if self.keypad_mode == KeypadMode::Bus => {
+                Some(self.bits.min(KEY_BITS))
+            }
+            _ => None,
+        }
     }
 
     pub fn next_single_bit_value(&self, signal: Signal) -> Signal {
@@ -1303,6 +1320,40 @@ impl Node {
 
     pub fn pins(&self) -> Vec<Pin> {
         self.pins_in(false)
+    }
+
+    /// The row of the last channel of a multiplexer, demultiplexer or decoder.
+    /// Two channels stand two grid steps apart.
+    pub fn last_channel_row(&self) -> i32 {
+        let count = self.channel_count();
+        if count == 2 { 2 * GRID } else { (count - 1) * GRID }
+    }
+
+    /// Offset of the select pin of a multiplexer, demultiplexer or decoder:
+    /// one grid step below the last channel, or above the first when flipped,
+    /// so that it lies outside the body. `inside` gives the position of
+    /// format versions up to 4 and of Digital, which is inside the body.
+    fn selector_offset(&self, inside: bool) -> Point {
+        let count = self.channel_count();
+        let y = match (inside, self.flip_selector) {
+            (true, true) => 0,
+            (true, false) if self.kind == Kind::Decoder && count > 2 => (count - 1) * GRID,
+            (true, false) => count * GRID,
+            (false, true) => -GRID,
+            (false, false) => self.last_channel_row() + GRID,
+        };
+        Point(GRID, y)
+    }
+
+    /// Where the select pin was inside the body and where it is now, when the
+    /// two differ.
+    fn moved_selector(&self) -> Option<(Point, Point)> {
+        if !self.kind.has_selector() || self.pin_layout_columns().is_some() {
+            return None;
+        }
+        let old = self.transform(self.selector_offset(true));
+        let new = self.transform(self.selector_offset(false));
+        (old != new).then_some((old, new))
     }
 
     /// Where each pin that left its version 1 position was, and where it is.
@@ -2047,21 +2098,8 @@ impl Node {
         if self.kind.has_selector() {
             let count = self.channel_count();
             let center = count / 2 * GRID;
-            let selector_row = if self.kind == Kind::Decoder && count > 2 {
-                count - 1
-            } else {
-                count
-            };
-            let selector = input(
-                GRID,
-                if self.flip_selector {
-                    0
-                } else {
-                    selector_row * GRID
-                },
-                "Select",
-                Some(self.selector_bits),
-            );
+            let Point(x, y) = self.selector_offset(false);
+            let selector = input(x, y, "Select", Some(self.selector_bits));
             let row = |i| if count == 2 { i * 2 * GRID } else { i * GRID };
             let channel = |i| Some(i as u16);
             if self.kind == Kind::Mux {
@@ -2114,14 +2152,22 @@ pub struct Circuit {
     pub nodes: Vec<Node>,
     pub wires: Vec<Wire>,
     pub symbol: Symbol,
+    /// Reusable definitions kept in this document even with no placements.
+    pub subcircuits: Vec<Arc<Module>>,
 }
 
 /// An inverse edit stores only the portions of a design that changed.
 pub struct CircuitEdit {
-    nodes: Option<Splice<Node>>,
+    nodes: Option<NodeEdit>,
     wires: Option<Splice<Wire>>,
     symbol: Option<Symbol>,
     analog: Option<Option<AnalogSettings>>,
+    subcircuits: Option<Vec<Arc<Module>>>,
+}
+
+enum NodeEdit {
+    Splice(Splice<Node>),
+    InitialValues(Vec<(usize, u64)>),
 }
 
 /// Unchanged ends of a contiguous sequence edit. Same-length edits keep
@@ -2232,36 +2278,63 @@ impl<T: PartialEq> Splice<T> {
 
 impl CircuitEdit {
     pub fn between(previous: Circuit, current: &Circuit) -> Option<Self> {
-        let nodes = Splice::between(previous.nodes, &current.nodes);
+        let nodes = Splice::between(previous.nodes, &current.nodes).map(NodeEdit::Splice);
         let wires = Splice::between(previous.wires, &current.wires);
         let symbol = (previous.symbol != current.symbol).then_some(previous.symbol);
         let analog = (previous.analog != current.analog).then_some(previous.analog);
-        (nodes.is_some() || wires.is_some() || symbol.is_some() || analog.is_some()).then_some(
-            Self {
-                nodes,
-                wires,
-                symbol,
-                analog,
-            },
-        )
+        let subcircuits =
+            (previous.subcircuits != current.subcircuits).then_some(previous.subcircuits);
+        (nodes.is_some()
+            || wires.is_some()
+            || symbol.is_some()
+            || analog.is_some()
+            || subcircuits.is_some())
+        .then_some(Self {
+            nodes,
+            wires,
+            symbol,
+            analog,
+            subcircuits,
+        })
     }
 
     pub fn node(index: usize, previous: Node) -> Self {
         Self {
-            nodes: Some(Splice {
+            nodes: Some(NodeEdit::Splice(Splice {
                 start: index,
                 replaced: 1,
                 values: vec![previous],
-            }),
+            })),
             wires: None,
             symbol: None,
             analog: None,
+            subcircuits: None,
+        }
+    }
+
+    /// Records the previous startup values at distinct existing node indices.
+    /// Applying the edit swaps K values in O(K) time and O(1) auxiliary space.
+    pub fn initial_values(previous: Vec<(usize, u64)>) -> Self {
+        Self {
+            nodes: Some(NodeEdit::InitialValues(previous)),
+            wires: None,
+            symbol: None,
+            analog: None,
+            subcircuits: None,
         }
     }
 
     pub fn apply(self, circuit: &mut Circuit) -> Self {
         Self {
-            nodes: self.nodes.map(|change| change.apply(&mut circuit.nodes)),
+            nodes: self.nodes.map(|change| match change {
+                NodeEdit::Splice(change) => NodeEdit::Splice(change.apply(&mut circuit.nodes)),
+                NodeEdit::InitialValues(mut values) => {
+                    for (index, initial) in &mut values {
+                        std::mem::swap(initial, &mut circuit.nodes[*index].initial);
+                    }
+                    NodeEdit::InitialValues(values)
+                }
+            }),
             wires: self.wires.map(|change| change.apply(&mut circuit.wires)),
             symbol: self
                 .symbol
@@ -2269,11 +2342,14 @@ impl CircuitEdit {
             analog: self
                 .analog
                 .map(|previous| std::mem::replace(&mut circuit.analog, previous)),
+            subcircuits: self
+                .subcircuits
+                .map(|previous| std::mem::replace(&mut circuit.subcircuits, previous)),
         }
     }
 
     pub fn node_positions(&self, len: usize) -> EditPositions {
-        if let Some(change) = &self.nodes {
+        if let Some(NodeEdit::Splice(change)) = &self.nodes {
             EditPositions {
                 before: len - change.replaced + change.values.len(),
                 after: len,
@@ -2318,8 +2394,7 @@ impl Circuit {
         Self {
             nodes,
             wires,
-            analog: None,
-            symbol: Symbol::default(),
+            ..Self::default()
         }
     }
 
@@ -2355,13 +2430,26 @@ impl Circuit {
     /// this is what connects a part or a wire that touches the middle of
     /// another wire. Returns whether a wire was split.
     pub fn join_contacts(&mut self) -> bool {
-        self.join_contacts_where(|_, _| true)
+        self.join_contacts_where(|_, _| true, None)
     }
 
     /// [`Self::join_contacts`] for the contacts an edit made: those of a pin
     /// or a wire that `previous` does not have at the same place. A contact
     /// that was already there stays as it was.
     pub fn join_new_contacts(&mut self, previous: &Self) -> bool {
+        self.join_new_contacts_tracking(previous, None)
+    }
+
+    /// Like `join_new_contacts`, but can update the index where appended
+    /// wires begin after earlier wires split or overlapping pieces are merged.
+    /// Building the previous point and wire sets takes expected O(P + W)
+    /// time and space for P previous pin/end contacts and W previous wires,
+    /// in addition to the contact-splitting pass.
+    pub fn join_new_contacts_tracking(
+        &mut self,
+        previous: &Self,
+        appended_at: Option<&mut usize>,
+    ) -> bool {
         use std::collections::HashSet;
         let old_points: HashSet<Point> = previous.contact_points().collect();
         let old_wires: HashSet<(Point, Point)> = previous
@@ -2369,10 +2457,13 @@ impl Circuit {
             .iter()
             .map(|wire| (wire.0.min(wire.1), wire.0.max(wire.1)))
             .collect();
-        self.join_contacts_where(|wire, point| {
-            !old_points.contains(&point)
-                || !old_wires.contains(&(wire.0.min(wire.1), wire.0.max(wire.1)))
-        })
+        self.join_contacts_where(
+            |wire, point| {
+                !old_points.contains(&point)
+                    || !old_wires.contains(&(wire.0.min(wire.1), wire.0.max(wire.1)))
+            },
+            appended_at,
+        )
     }
 
     /// The points that connect: every pin and both ends of every wire.
@@ -2383,7 +2474,14 @@ impl Circuit {
             .chain(self.wires.iter().flat_map(|wire| [wire.0, wire.1]))
     }
 
-    fn join_contacts_where(&mut self, joins: impl Fn(Wire, Point) -> bool) -> bool {
+    // For C pin/end contacts before deduplication, W wires and S output
+    // pieces, worst-case time is O(C log(C + 1) + W * C log(C + 1)), with
+    // expected constant-time hash lookups, and scratch space is O(C + S).
+    fn join_contacts_where(
+        &mut self,
+        joins: impl Fn(Wire, Point) -> bool,
+        appended_at: Option<&mut usize>,
+    ) -> bool {
         let mut points: Vec<Point> = self.contact_points().collect();
         points.sort_unstable();
         points.dedup();
@@ -2406,7 +2504,12 @@ impl Circuit {
         };
         let mut split = false;
         let mut wires = Vec::with_capacity(self.wires.len());
-        for &wire in &self.wires {
+        let first_appended = appended_at.as_deref().copied();
+        let mut split_boundary = None;
+        for (index, &wire) in self.wires.iter().enumerate() {
+            if first_appended == Some(index) {
+                split_boundary = Some(wires.len());
+            }
             let Wire(a, b) = wire;
             let mut cuts: Vec<Point> = if a.1 == b.1 {
                 between(rows.get(&a.1), a.0, b.0)
@@ -2444,7 +2547,20 @@ impl Circuit {
         if split {
             // Overlapping wires split into equal pieces.
             let mut seen = std::collections::HashSet::new();
-            wires.retain(|wire| seen.insert((wire.0.min(wire.1), wire.0.max(wire.1))));
+            let key = |wire: &Wire| (wire.0.min(wire.1), wire.0.max(wire.1));
+            if let Some(appended_at) = appended_at {
+                let boundary = split_boundary.unwrap_or(wires.len());
+                let mut index = 0;
+                *appended_at = 0;
+                wires.retain(|wire| {
+                    let keep = seen.insert(key(wire));
+                    *appended_at += usize::from(index < boundary && keep);
+                    index += 1;
+                    keep
+                });
+            } else {
+                wires.retain(|wire| seen.insert(key(wire)));
+            }
             self.wires = wires;
         }
         split
@@ -2473,13 +2589,73 @@ impl Circuit {
         }
     }
 
+    /// Reconnects each moved selector to the wire ends and pins at its old
+    /// position. A lone incoming wire can be shortened if it passes through
+    /// the new position. Shared contacts retain their old junction.
+    ///
+    /// For N components, P pins, S moved selectors and W original wires,
+    /// expected time is O(N + P + S * (W + S)) with O(N + S) scratch.
+    pub fn connect_moved_selectors(&mut self) {
+        let moves: Vec<_> = self.nodes.iter().map(Node::moved_selector).collect();
+        let mut old_pin_counts: HashMap<_, usize> =
+            moves.iter().flatten().map(|&(old, _)| (old, 0)).collect();
+        if old_pin_counts.is_empty() {
+            return;
+        }
+        for (node, motion) in self.nodes.iter().zip(&moves) {
+            for (pin, at) in node.positioned_pins() {
+                let old_at = match motion {
+                    Some((old, new)) if pin.name == "Select" && at == *new => *old,
+                    _ => at,
+                };
+                if let Some(count) = old_pin_counts.get_mut(&old_at) {
+                    *count += 1;
+                }
+            }
+        }
+
+        for (old, new) in moves.into_iter().flatten() {
+            let mut contacts = self.wires.iter().enumerate().filter(|(_, wire)| {
+                wire.0 != wire.1 && (wire.0 == old || wire.1 == old)
+            });
+            let first = contacts.next().map(|(index, &wire)| (index, wire));
+            let shared = old_pin_counts[&old] > 1 || contacts.next().is_some();
+            if let Some((index, wire)) = first
+                && !shared
+                && wire.contains(new)
+            {
+                self.wires[index] = if wire.0 == old {
+                    Wire(new, wire.1)
+                } else {
+                    Wire(wire.0, new)
+                };
+            } else if (first.is_some() || shared)
+                && !self.wires.iter().any(|wire| *wire == Wire(old, new) || *wire == Wire(new, old))
+            {
+                // Native digital wires connect at endpoints. Avoid splitting
+                // unrelated wires that happen to cross the bridge endpoints.
+                self.wires.push(Wire(old, new));
+            }
+        }
+        self.wires.retain(|wire| wire.0 != wire.1);
+    }
+
     fn node_wire_remap(&self, index: usize, replacement: &Node) -> HashMap<Point, Point> {
         let old = &self.nodes[index];
         let new_pins = replacement.pins();
         let mut remap = HashMap::new();
         for (i, pin) in old.pins().into_iter().enumerate() {
             let old_point = old.transform(pin.offset);
-            let same = if old.kind.fan_in() && !pin.output {
+            let same = if let (Some(old_module), Some(new_module), Some(channel)) =
+                (&old.module, &replacement.module, pin.channel)
+                && let Some(port) = old_module.ports.get(usize::from(channel))
+            {
+                new_pins.iter().find(|next| {
+                    next.channel
+                        .and_then(|id| new_module.ports.get(usize::from(id)))
+                        .is_some_and(|next_port| port.matches(next_port))
+                })
+            } else if old.kind.fan_in() && !pin.output {
                 new_pins.get(i).filter(|p| !p.output)
             } else {
                 new_pins
@@ -2718,6 +2894,86 @@ mod inverted_pin_tests {
     }
 
     #[test]
+    fn select_pins_stand_outside_the_body_in_every_configuration() {
+        for kind in [Kind::Mux, Kind::Demux, Kind::Decoder] {
+            for selector_bits in 1..=3 {
+                for flip_selector in [false, true] {
+                    let mut node = Node::new(kind, Point(0, 0), "");
+                    node.selector_bits = selector_bits;
+                    node.flip_selector = flip_selector;
+                    let pins = node.pins();
+                    let select = pins.iter().find(|pin| pin.name == "Select").unwrap();
+                    let rows: Vec<_> = pins
+                        .iter()
+                        .filter(|pin| pin.name != "Select")
+                        .map(|pin| pin.offset.1)
+                        .collect();
+                    let expected = if flip_selector {
+                        rows.iter().min().unwrap() - GRID
+                    } else {
+                        node.last_channel_row() + GRID
+                    };
+                    assert_eq!(select.offset, Point(GRID, expected), "{kind:?} {selector_bits}");
+                    assert!(rows.iter().all(|&row| (row - expected).abs() >= GRID));
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn moved_select_pins_keep_what_was_attached_in_any_orientation() {
+        for (rotation, mirrored) in [(0, false), (1, false), (2, true), (3, true)] {
+            for flip_selector in [false, true] {
+                let mut decoder = Node::new(Kind::Decoder, Point(100, 100), "");
+                decoder.selector_bits = 2;
+                decoder.flip_selector = flip_selector;
+                decoder.rotation = rotation;
+                decoder.mirrored = mirrored;
+                let (old, new) = decoder.moved_selector().unwrap();
+                let beyond = Point(2 * new.0 - old.0, 2 * new.1 - old.1) + (new - old);
+                let aside = old + Point(new.1 - old.1, new.0 - old.0);
+
+                // A wire that came in through the new position is cut back to it.
+                let mut through = Circuit {
+                    nodes: vec![decoder.clone()],
+                    wires: vec![Wire(beyond, old)],
+                    ..Default::default()
+                };
+                through.connect_moved_selectors();
+                assert_eq!(through.wires, [Wire(beyond, new)], "{rotation} {flip_selector}");
+
+                // A wire that came in from the side keeps its end and gains a link.
+                let mut sideways = Circuit {
+                    nodes: vec![decoder.clone()],
+                    wires: vec![Wire(aside, old)],
+                    ..Default::default()
+                };
+                sideways.connect_moved_selectors();
+                assert_eq!(sideways.wires.len(), 2, "{rotation} {flip_selector}");
+                assert!(sideways.wires.contains(&Wire(aside, old)));
+                assert!(
+                    sideways
+                        .wires
+                        .iter()
+                        .any(|wire| wire.contains(old) && wire.contains(new))
+                );
+
+                // Nothing attached: nothing added.
+                let mut alone = Circuit {
+                    nodes: vec![decoder],
+                    ..Default::default()
+                };
+                alone.connect_moved_selectors();
+                assert!(alone.wires.is_empty());
+            }
+        }
+        // A multiplexer with more than two channels keeps its select position.
+        let mut mux = Node::new(Kind::Mux, Point(0, 0), "");
+        mux.selector_bits = 2;
+        assert_eq!(mux.moved_selector(), None);
+    }
+
+    #[test]
     fn moved_pins_are_wired_to_what_was_attached_in_any_orientation() {
         for (rotation, mirrored) in [(0, false), (1, false), (2, true), (3, true)] {
             let mut gate = Node::new(Kind::And, Point(100, 100), "");
@@ -2822,7 +3078,9 @@ mod contact_tests {
         assert!(!unchanged.join_new_contacts(&before));
 
         let mut edited = before.clone();
-        edited.nodes.push(Node::new(Kind::Output, Point(80, 0), "Y"));
+        edited
+            .nodes
+            .push(Node::new(Kind::Output, Point(80, 0), "Y"));
         edited.wires.push(wire((40, 30), (90, 30)));
         assert!(edited.join_new_contacts(&before));
         assert_eq!(

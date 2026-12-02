@@ -4619,3 +4619,156 @@ fn crt_loads_rgb_independently_against_its_own_return() {
         near(sample.pin_currents[1].iter().sum(), 0.0, 1e-12);
     }
 }
+
+#[test]
+fn configurable_op_amp_hybrid_crosses_current_limit_inside_step() {
+    use super::op_amp::{Effect, OpAmpSettings, Parameter, Preset};
+    // Generic preset: 25 mA source/sink limits, +/-12 V supplies. Finite gain
+    // off, 1 MHz bandwidth (1 us closed-loop time constant), 1 V/us slew
+    // both directions. A 100 ohm follower load binds the current limit at
+    // 2.5 V out, reached 2.5 us into the first 5 us step: the crossing the
+    // exact affine path cannot integrate through, so the guard must reject
+    // the step and the numerical companion must take it.
+    let mut model = OpAmpSettings::from_preset(Preset::Generic);
+    model.set_enabled(Effect::FiniteGain, false);
+    model.set_enabled(Effect::Bandwidth, true);
+    model.set_enabled(Effect::SlewRate, true);
+    model
+        .set_value(Parameter::UnityGainBandwidth, 1e6 / TAU)
+        .unwrap();
+    model.set_value(Parameter::PositiveSlewRate, 1.0).unwrap();
+    model.set_value(Parameter::NegativeSlewRate, 1.0).unwrap();
+    let make = |integration, input| {
+        let mut circuit = configurable_op_amp(model, input, 100.0, true, true);
+        circuit.analog.as_mut().unwrap().integration = integration;
+        circuit
+    };
+    for sign in [1.0, -1.0] {
+        let limit = sign * 2.5;
+        let allows_step = |solver: &Solver| {
+            let mut candidate = vec![0.0; solver.solution.len()];
+            solver.exact_op_amp.as_ref().unwrap().advance(
+                &solver.branches,
+                &mut candidate,
+                solver.settings.step(),
+            )
+        };
+        // Hybrid run: six limited steps, then the input drops to zero.
+        let mut circuit = make(Integration::ExactRcRl, sign * 10.0);
+        let mut solver = solve(&circuit);
+        assert!(solver.exact_op_amp.is_some());
+        let mut hybrid = Vec::new();
+        for _ in 0..6 {
+            assert!(!allows_step(&solver));
+            let sample = step(&mut solver);
+            near(sample.voltage(OUTPUT).unwrap(), limit, 1e-12);
+            hybrid.push(sample.voltage(OUTPUT).unwrap());
+        }
+        circuit.nodes[1].analog.set_value(Part::DcRail, 0.0);
+        solver = solver.after_switch(&circuit);
+        for _ in 0..5 {
+            assert!(!allows_step(&solver));
+            let sample = step(&mut solver);
+            near(sample.voltage(OUTPUT).unwrap(), limit, 1e-12);
+            hybrid.push(sample.voltage(OUTPUT).unwrap());
+        }
+        // The drive reenters the verified region on the next step: the
+        // backward-Euler companion leaves it at 5/6 V, inside the limit.
+        assert!(!allows_step(&solver));
+        let sample = step(&mut solver);
+        near(sample.voltage(OUTPUT).unwrap(), sign * 5.0 / 6.0, 1e-12);
+        hybrid.push(sample.voltage(OUTPUT).unwrap());
+        // Exact stepping resumes, decaying with the 1 us time constant.
+        for index in 1..=3 {
+            assert!(allows_step(&solver));
+            let sample = step(&mut solver);
+            let expected = sign * 5.0 / 6.0 * (-5.0 * f64::from(index)).exp();
+            near(sample.voltage(OUTPUT).unwrap(), expected, 1e-12);
+            hybrid.push(sample.voltage(OUTPUT).unwrap());
+        }
+        // The same fixture run on the numerical path from the start agrees
+        // with the Hybrid fallback at every 5 us sample while Hybrid is
+        // falling back (through the reentry step); after exact stepping
+        // resumes the two paths diverge by the numerical method's own error.
+        let mut circuit = make(Integration::BackwardEuler, sign * 10.0);
+        let mut solver = solve(&circuit);
+        assert!(solver.exact_op_amp.is_none());
+        let mut numerical = Vec::new();
+        for _ in 0..6 {
+            numerical.push(step(&mut solver).voltage(OUTPUT).unwrap());
+        }
+        circuit.nodes[1].analog.set_value(Part::DcRail, 0.0);
+        solver = solver.after_switch(&circuit);
+        for _ in 0..6 {
+            numerical.push(step(&mut solver).voltage(OUTPUT).unwrap());
+        }
+        assert_eq!(numerical.len(), 12);
+        for (left, right) in hybrid.iter().take(12).zip(&numerical) {
+            near(*left, *right, 1e-12);
+        }
+        // Independent 100 ns trapezoidal reference over the full timeline:
+        // it locates both crossings, passes continuously through them, and
+        // agrees with the Hybrid endpoints at every 5 us boundary.
+        let mut circuit = make(Integration::Trapezoidal, sign * 10.0);
+        circuit.analog.as_mut().unwrap().step_ns = 100;
+        let mut solver = solve(&circuit);
+        let mut previous = 0.0_f64;
+        let mut cross_up = None;
+        let mut max_jump = 0.0_f64;
+        let mut boundaries = Vec::new();
+        for index in 1..=300 {
+            let sample = step(&mut solver);
+            let value = sample.voltage(OUTPUT).unwrap();
+            max_jump = max_jump.max((value - previous).abs());
+            if previous.abs() < 2.5 && value.abs() >= 2.5 {
+                cross_up = Some(sample.time);
+            }
+            if index % 50 == 0 {
+                boundaries.push(value);
+            }
+            previous = value;
+        }
+        // The ramp reaches the 2.5 V limit 2.5 us in: the crossing falls on
+        // the 2.5 us fine step, inside Hybrid's first step.
+        let cross_up = cross_up.unwrap();
+        assert!((cross_up - 2.5e-6).abs() < 5e-8, "{cross_up}");
+        circuit.nodes[1].analog.set_value(Part::DcRail, 0.0);
+        solver = solver.after_switch(&circuit);
+        let mut previous = limit;
+        let mut cross_down = None;
+        for index in 1..=500 {
+            let sample = step(&mut solver);
+            let value = sample.voltage(OUTPUT).unwrap();
+            max_jump = max_jump.max((value - previous).abs());
+            if previous.abs() >= 2.5 && value.abs() < 2.5 {
+                cross_down = Some(sample.time);
+            }
+            if index % 50 == 0 {
+                boundaries.push(value);
+            }
+            previous = value;
+        }
+        // The drive ramps down from 30 V at 1 V/us after the switch, so the
+        // analytic reentry is 57.5 us; the 57.5 us fine sample still sits a
+        // hair above the limit in floating point, so the reference detects
+        // the first sub-limit sample at 57.6 us, inside Hybrid's twelfth step.
+        let cross_down = cross_down.unwrap();
+        assert!((cross_down - 57.6e-6).abs() < 5e-8, "{cross_down}");
+        // No jump anywhere on the fine trace: the largest adjacent change
+        // is one slew-limited fine step (0.1 V).
+        assert!(max_jump <= 0.1 + 1e-9, "{max_jump}");
+        // The fine reference agrees with the Hybrid endpoints at every 5 us
+        // boundary while limited.
+        for value in &boundaries[0..11] {
+            near(*value, limit, 1e-12);
+        }
+        // The peak Hybrid error against the fine reference is the reentry
+        // step, where the backward-Euler companion carries its own error;
+        // it stays below 0.5 V and equals the pure numerical run's.
+        let mut peak_error = 0.0_f64;
+        for (left, right) in hybrid.iter().zip(&boundaries) {
+            peak_error = peak_error.max((left - right).abs());
+        }
+        assert!(peak_error < 0.5, "{peak_error}");
+    }
+}

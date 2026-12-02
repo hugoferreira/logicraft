@@ -15,6 +15,8 @@ cargo run --release --locked -- crates/logicraft-formats/examples/analog/fullrec
 
 Turn off **Automatic symbol labels** in **View options** to hide the generated names on digital logic gates, clocks and speakers. Custom labels stay visible.
 
+In a digital circuit, turn on **Thicker bus wires** to distinguish multibit wires. **Bus width markers** adds a slash and bit count on segments with room for the label. The two **View options** settings apply across the diagram and start off in a new session.
+
 ## Configure simulation
 
 Click **Solver** in the main toolbar to open **Simulation settings**. The panel has two tabs.
@@ -59,6 +61,16 @@ For solver settings, analog signal display, and model coverage, see [Analog simu
 Open the [VGA ghosting example](../examples/vga-crt-ghosting.logicraft) to see
 a delayed reflection on the analog CRT raster. The [VGA termination fixture](../examples/vga-termination.logicraft)
 compares matched and mismatched cable loads on the scope.
+
+## Build a reusable block
+
+Drag-select a digital region and choose **Create subcircuit…** in the Inspector or the canvas context menu. Name the block and review the names, directions, and widths of the inferred pins. The dialog reports an empty or repeated pin name and shows the name the block will get when the one you typed is taken. The block replaces the selection and keeps the boundary connected.
+
+**Document subcircuits** at the top of the component library, under the **All** and **Circuits** filters, lists every definition stored in the document with its pin and instance counts. Click a row to place another instance. Right-click it to edit the definition, or to remove a definition that has no instances left.
+
+Double-click a block to see that instance's live signals. The view is read-only and names its path from the circuit, such as **Circuit › Adder › Half adder**. **Show in parent** returns to the containing view with the block selected, while that view is still open. Use **Edit definition** to change the shared schematic. A bar above the editor names the definition, the documents it is nested in, and how many instances share it. **Apply** updates them in one undoable edit, and **Discard…** asks before dropping changes. Use **Make unique** on a selected block to give that instance its own definition. In the definition editor, mark terminals as **Public pin** and mark labeled constants with **Expose value as parameter**. The parent Inspector shows each instance's parameter values and whether its definition is stored in the document or linked from a file.
+
+For circuits saved separately, use **Insert subcircuit…** to pick one file, or open **Subcircuit library…** and choose a folder of native `.logicraft` files. Its subfolders are included, and each circuit is listed by its path inside the folder. Search by name or folder and click a result, or press Return for the first one, to place it. The folder is remembered across launches. [Subcircuit design and execution](subcircuits.md) [No folder](screenshots/subcircuit-library/library-no-folder.png) · [Folder with subfolders](screenshots/subcircuit-library/library-nested-folders.png) · [Search](screenshots/subcircuit-library/library-search-folder.png)
 
 ## Bring in an existing design
 

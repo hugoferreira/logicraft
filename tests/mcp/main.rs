@@ -3,6 +3,7 @@
 use logic_workbench::workbench::mcp::definitions;
 use serde_json::{Value, json};
 use std::io::{BufRead, BufReader, Write};
+use std::path::Path;
 use std::process::{Child, ChildStdin, Command, Stdio};
 use std::sync::mpsc::{self, Receiver};
 use std::time::{Duration, Instant};
@@ -21,7 +22,18 @@ struct Server {
 
 impl Server {
     fn start(arguments: &[&str]) -> Self {
-        let mut child = Command::new(env!("CARGO_BIN_EXE_logic-workbench"))
+        Self::start_with_data_dir(arguments, None)
+    }
+
+    fn start_with_data_dir(arguments: &[&str], directory: Option<&Path>) -> Self {
+        let mut command = Command::new(env!("CARGO_BIN_EXE_logic-workbench"));
+        if let Some(directory) = directory {
+            command
+                .env("HOME", directory)
+                .env("APPDATA", directory)
+                .env("XDG_DATA_HOME", directory);
+        }
+        let mut child = command
             .arg("--mcp")
             .args(arguments)
             .stdin(Stdio::piped())
@@ -162,6 +174,36 @@ fn the_handshake_names_the_server_and_lists_every_tool() {
 }
 
 #[test]
+fn an_oversized_screenshot_returns_an_error_and_leaves_the_session_open() {
+    if std::env::var(GPU_ENV).as_deref() != Ok("1") {
+        eprintln!("skipped: set {GPU_ENV}=1 to draw screenshots");
+        return;
+    }
+    let mut server = Server::ready();
+    server.call("set_simulation", json!({"running":false}));
+    let document = server.call("get_circuit", json!({}));
+    let failed = server.result("screenshot", json!({"width":4096,"height":480,"scale":3}));
+    assert_eq!(failed["isError"], true);
+    let message = failed["content"][0]["text"].as_str().unwrap();
+    assert!(
+        message.contains("12288") && message.contains("texture limit"),
+        "{message}"
+    );
+    assert_eq!(server.call("get_circuit", json!({})), document);
+
+    let folder = tempfile::tempdir().unwrap();
+    let path = folder.path().join("after-rejection.png");
+    let captured = server.result(
+        "screenshot",
+        json!({"width":960,"height":650,"scale":0.5,"path":path}),
+    );
+    assert_ne!(captured["isError"], true, "{captured}");
+    assert_eq!(captured["content"][0]["mimeType"], "image/png");
+    assert_eq!(image::image_dimensions(path).unwrap(), (480, 325));
+    assert!(server.finish());
+}
+
+#[test]
 fn a_circuit_is_built_simulated_saved_and_read_back() {
     let mut server = Server::ready();
     server.call("new_circuit", json!({"discard_changes": true}));
@@ -209,6 +251,46 @@ fn a_circuit_is_built_simulated_saved_and_read_back() {
         (&reopened["components"], &reopened["domain"]),
         (&json!(3), &json!("digital"))
     );
+    assert!(server.finish());
+}
+
+#[test]
+fn a_narrow_screenshot_preserves_the_canvas_and_side_panels() {
+    if std::env::var(GPU_ENV).as_deref() != Ok("1") {
+        eprintln!("skipped: set {GPU_ENV}=1 to draw screenshots");
+        return;
+    }
+    let mut server = Server::ready();
+    server.call("set_simulation", json!({"running":false}));
+    let document = server.call("get_circuit", json!({}));
+    let panels = server.call("set_view", json!({}))["panels"].clone();
+    assert_eq!(panels["library"], true);
+    assert_eq!(panels["inspector"], true);
+    let folder = tempfile::tempdir().unwrap();
+    let mut capture = |name: &str, width, height, scale| {
+        let path = folder.path().join(name);
+        let reply = server.result(
+            "screenshot",
+            json!({"width":width,"height":height,"scale":scale,"fit":true,"path":path}),
+        );
+        assert_ne!(reply["isError"], true, "{reply}");
+        image::open(path).unwrap().to_rgb8()
+    };
+    let regular = capture("regular.png", 940.0, 940.0, 1.0);
+    let narrow = capture("narrow.png", 480.0, 480.0, 1.0);
+    assert_eq!(narrow.dimensions(), (480, 480));
+    // At one quarter of the image height, these samples are inside the
+    // library, the left side of the canvas, and the Inspector. Compare the
+    // fills of the same layout in both images, away from text and wires.
+    for column in [20, 38, 92] {
+        let regular_fill = regular.get_pixel(regular.width() * column / 100, regular.height() / 4);
+        let narrow_fill = narrow.get_pixel(narrow.width() * column / 100, narrow.height() / 4);
+        assert_eq!(narrow_fill, regular_fill, "fill at {column}% of the width");
+    }
+    let scaled = capture("scaled.png", 960.5, 480.5, 1.5);
+    assert_eq!(scaled.dimensions(), (1441, 721));
+    assert_eq!(server.call("get_circuit", json!({})), document);
+    assert_eq!(server.call("set_view", json!({}))["panels"], panels);
     assert!(server.finish());
 }
 
@@ -291,6 +373,46 @@ fn bad_input_is_answered_and_the_session_continues() {
 }
 
 #[test]
+fn a_screenshot_uses_the_open_definition_title_and_run_state() {
+    if std::env::var(GPU_ENV).as_deref() != Ok("1") {
+        eprintln!("skipped: set {GPU_ENV}=1 to draw screenshots");
+        return;
+    }
+    let mut server = Server::ready();
+    let circuit = server.call("get_circuit", json!({"wires":false}));
+    let gate = &circuit["components"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|component| component["kind"] == "xor")
+        .expect("the starting half adder has an XOR gate")["index"];
+    server.call(
+        "subcircuit",
+        json!({"action":"extract","name":"Sum block","components":[gate]}),
+    );
+    server.call("set_simulation", json!({"running":true}));
+    server.call(
+        "subcircuit",
+        json!({"action":"edit","definition":"Sum block"}),
+    );
+    server.call("set_simulation", json!({"running":false}));
+
+    let result = server.result("screenshot", json!({"width":960,"height":650,"fit":true}));
+    assert_ne!(result["isError"], true, "{result}");
+    assert_eq!(result["content"][0]["mimeType"], "image/png");
+    assert_eq!(
+        result["content"][1]["text"],
+        "960 × 650 px screenshot of “Sum block”, simulation paused"
+    );
+    assert_eq!(server.call("get_status", json!({}))["title"], "Sum block");
+    server.call("subcircuit", json!({"action":"cancel"}));
+    let parent = server.call("get_status", json!({}));
+    assert_eq!(parent["title"], "Half-adder");
+    assert_eq!(parent["running"], true);
+    assert!(server.finish());
+}
+
+#[test]
 fn a_screenshot_is_a_png_of_the_requested_size() {
     if std::env::var(GPU_ENV).as_deref() != Ok("1") {
         eprintln!("skipped: set {GPU_ENV}=1 to draw screenshots");
@@ -317,4 +439,132 @@ fn a_screenshot_is_a_png_of_the_requested_size() {
     // Width and height are the first fields of the IHDR chunk.
     assert_eq!(&png[16..24], [0, 0, 6, 64, 0, 0, 4, 176]);
     assert!(server.finish());
+}
+
+#[test]
+fn subcircuit_library_remembers_nested_files_and_places_same_named_circuits() {
+    let temp = tempfile::tempdir().unwrap();
+    let storage = temp.path().join("settings");
+    let library = temp.path().join("library");
+    let paths = [
+        (
+            Path::new("Inputs").join("Fast").join("Gate.logicraft"),
+            "Fast input",
+        ),
+        (Path::new("Logic").join("Gate.logicraft"), "Logic input"),
+    ];
+    for (relative, label) in &paths {
+        let file = library.join(relative);
+        std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+        std::fs::write(
+            &file,
+            json!({
+                "format": "logicraft", "version": 2, "domain": "digital",
+                "components": [
+                    {"kind": "input", "at": [0, 0], "label": label},
+                    {"kind": "output", "at": [200, 0], "label": "Output"},
+                ],
+                "wires": [[0, 0, 200, 0]],
+            })
+            .to_string(),
+        )
+        .unwrap();
+    }
+    std::fs::write(library.join("Notes.txt"), "not a native circuit").unwrap();
+    #[cfg(unix)]
+    std::os::unix::fs::symlink(&library, library.join("junction")).unwrap();
+
+    let start = || {
+        let mut server = Server::start_with_data_dir(&[], Some(&storage));
+        server.initialize();
+        server
+    };
+    let mut server = start();
+    let chosen = server.call(
+        "subcircuit",
+        json!({"action": "set_library", "folder": library}),
+    );
+    assert_eq!(chosen["entries"].as_array().unwrap().len(), 2, "{chosen}");
+    assert!(server.finish());
+
+    let mut server = start();
+    let found = server.call("subcircuit", json!({"action": "library", "query": "gAtE"}));
+    assert_eq!(found, chosen);
+    for (entry, (relative, _)) in found["entries"].as_array().unwrap().iter().zip(&paths) {
+        assert_eq!(entry["name"], "Gate.logicraft");
+        assert_eq!(
+            Path::new(entry["relative_path"].as_str().unwrap()),
+            relative
+        );
+        assert_eq!(
+            Path::new(entry["file"].as_str().unwrap()),
+            library.canonicalize().unwrap().join(relative)
+        );
+    }
+    let fast = server.call("subcircuit", json!({"action": "library", "query": "FAST"}));
+    assert_eq!(fast["entries"], json!([found["entries"][0]]));
+
+    let unchanged = server.result(
+        "subcircuit",
+        json!({"action": "set_library", "folder": temp.path().join("missing")}),
+    );
+    assert_eq!(unchanged["isError"], true);
+    assert_eq!(
+        server.call("subcircuit", json!({"action": "library"})),
+        found
+    );
+
+    server.call("new_circuit", json!({"discard_changes": true}));
+    let placed = server.call(
+        "add_components",
+        json!({"components": [
+            {"kind": "subcircuit", "file": found["entries"][0]["file"], "at": [0, 0]},
+            {"kind": "subcircuit", "file": found["entries"][1]["file"], "at": [500, 0]},
+        ]}),
+    );
+    let added = placed["added"].as_array().unwrap();
+    assert_eq!(added.len(), paths.len(), "{placed}");
+    for (component, (_, label)) in added.iter().zip(&paths) {
+        assert!(
+            component["pins"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|pin| pin["name"] == *label),
+            "{component}"
+        );
+    }
+
+    std::fs::rename(&library, temp.path().join("moved-library")).unwrap();
+    let missing = server.call("subcircuit", json!({"action": "library"}));
+    assert_eq!(missing["folder"], chosen["folder"]);
+    assert_eq!(missing["entries"], json!([]));
+    assert!(
+        missing["error"]
+            .as_str()
+            .unwrap()
+            .contains("Could not read")
+    );
+    assert!(server.finish());
+}
+
+#[test]
+fn a_quit_request_is_acknowledged_then_the_session_exits() {
+    let mut server = Server::ready();
+    let reply = server.call("quit", json!({}));
+    assert_eq!(reply, json!({"quit": true}));
+    // The session exits on its own, without its input closing first.
+    let deadline = Instant::now() + PATIENCE;
+    loop {
+        match server.child.try_wait() {
+            Ok(Some(status)) => {
+                assert!(status.success(), "the session exits cleanly");
+                return;
+            }
+            Ok(None) if Instant::now() < deadline => {
+                std::thread::sleep(Duration::from_millis(10));
+            }
+            _ => panic!("the session is still running after an acknowledged quit"),
+        }
+    }
 }

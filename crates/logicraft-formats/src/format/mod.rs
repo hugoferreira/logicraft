@@ -27,7 +27,10 @@ use std::{
 };
 
 pub const FORMAT: &str = "logicraft";
-pub const VERSION: u64 = 3;
+pub const VERSION: u64 = 5;
+/// The last version whose multiplexers, demultiplexers and decoders have the
+/// select pin inside the body. Later versions place it at the edge.
+const LAST_INNER_SELECTORS: u64 = 4;
 /// The last version in which a pin or a wire end anywhere along a wire of an
 /// analog circuit is connected to it. Later versions connect only at wire ends.
 const LAST_ANALOG_CONTACTS_ALONG_WIRES: u64 = 2;
@@ -37,7 +40,7 @@ const LAST_OFFSET_INVERTED_PINS: u64 = 1;
 pub const EXTENSION: &str = "logicraft";
 /// Largest document, in bytes, that a reader accepts.
 pub const MAX_FILE_BYTES: u64 = 64 << 20;
-const MAX_COORDINATE: i64 = 10_000_000;
+pub const MAX_COORDINATE: i64 = 10_000_000;
 /// Integers above this value are written as hexadecimal strings, because
 /// other JSON tools read numbers as IEEE doubles.
 const MAX_SAFE_INTEGER: u64 = (1 << 53) - 1;
@@ -206,6 +209,43 @@ pub fn decode(text: &str) -> Result<Circuit, String> {
     Circuit::from_json(text)
 }
 
+/// Encodes a document for transfer in memory without losing linked file
+/// identities. Resolved file paths use their absolute locations.
+pub fn encode_with_links(circuit: &Circuit) -> String {
+    write_document(
+        circuit,
+        paths::Destination::File {
+            canonical_directory: None,
+        },
+    )
+}
+
+/// Reads a replacement with the same reference rules as a native file.
+/// A saved document provides the base for relative links. Keep already loaded
+/// top-level definitions by exact path so editing the circuit does not reload them.
+pub fn decode_replacement(
+    text: &str,
+    origin: Option<&Path>,
+    current: &Circuit,
+) -> Result<Circuit, String> {
+    let origin = origin.map(|path| {
+        path.canonicalize()
+            .or_else(|_| {
+                let directory = atomic_file::parent_directory(path).canonicalize()?;
+                Ok(directory.join(path.file_name().unwrap_or_default()))
+            })
+            .or_else(|_: std::io::Error| std::path::absolute(path))
+            .unwrap_or_else(|_| path.to_owned())
+    });
+    let references = References::root(origin.as_deref(), REFERENCE_LIMIT);
+    read_document(
+        text,
+        origin.as_deref().and_then(Path::parent),
+        &mut Files::for_replacement(current),
+        &references,
+    )
+}
+
 /// Opens a native document and resolves its file references.
 pub fn load(path: &Path) -> Result<Circuit, String> {
     Circuit::load(path)
@@ -224,6 +264,8 @@ pub fn component_json(node: &Node, explicit: bool) -> String {
         destination: paths::Destination::Memory,
         explicit,
         definitions: Vec::new(),
+        subcircuit_settings: false,
+        selectors: false,
     };
     let mut out = String::new();
     write::inline_object(&mut out, &writer.node(node));
@@ -267,12 +309,14 @@ impl CircuitDocument for Circuit {
             .nodes
             .iter()
             .position(|node| node.module.is_some() || !node.sd_card.image.is_empty());
-        let canonical_directory =
-            first_reference.and_then(|_| atomic_file::parent_directory(path).canonicalize().ok());
+        let canonical_directory = (first_reference.is_some() || !self.subcircuits.is_empty())
+            .then(|| atomic_file::parent_directory(path).canonicalize().ok())
+            .flatten();
         let referenced_nodes = first_reference.map_or(&[][..], |start| &self.nodes[start..]);
         let mut modules = referenced_nodes
             .iter()
             .filter_map(|node| node.module.as_deref())
+            .chain(self.subcircuits.iter().map(Arc::as_ref))
             .peekable();
         if modules.peek().is_some() {
             let target = path.canonicalize().ok().or_else(|| {

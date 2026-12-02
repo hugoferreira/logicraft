@@ -6,9 +6,33 @@ use rstest::{fixture, rstest};
 use serde_json::{Value, json};
 use solidcraft_mcp_server::check_arguments;
 
+mod atomic_move;
+mod wiring;
+mod clipboard;
+mod scoped_keyboard;
+mod subcircuit_documents;
 mod coverage;
+mod scope_validation;
+mod example_folders;
+mod model_curves;
+mod instance_clocks;
 mod equivalence;
+mod truth_tables;
+mod keyboard_input;
+mod linked_documents;
+mod navigation;
+mod current_samples;
 mod properties;
+mod remembered_inputs;
+mod scope_control;
+mod speaker_audio;
+mod scope_view;
+mod scoped_tones;
+mod scoped_inputs;
+mod scoped_toggles;
+mod scoped_buttons;
+mod subcircuit_signals;
+mod view_options;
 
 struct Session {
     ctx: Context,
@@ -104,6 +128,169 @@ impl Session {
 #[fixture]
 fn session() -> Session {
     Session::new()
+}
+
+#[test]
+fn live_ram_write_targets_only_the_active_nested_instance() {
+    use crate::circuit::{Circuit, Kind, Node, Point};
+    use crate::subcircuit::{self, Module};
+    use std::sync::Arc;
+
+    let define = |name: &str, mut nodes: Vec<Node>| {
+        nodes.push(Node::new(Kind::Input, Point(0, 0), "A"));
+        let circuit = Circuit {
+            nodes,
+            ..Circuit::default()
+        };
+        Arc::new(Module::from_circuit(name.into(), circuit).unwrap())
+    };
+    let mut ram = Node::new(Kind::Sram, Point(200, 0), "RAM");
+    ram.bits = 8;
+    ram.address_bits = 4;
+    let leaf = define(
+        "Leaf",
+        vec![ram, Node::new(Kind::Rom, Point(200, 200), "ROM")],
+    );
+    let outer = define("Outer", vec![subcircuit::component(leaf, Point(200, 0))]);
+    let circuit = Circuit {
+        nodes: vec![
+            subcircuit::component(outer.clone(), Point(200, 0)),
+            subcircuit::component(outer, Point(200, 400)),
+        ],
+        ..Circuit::default()
+    };
+    let mut session = Session::new();
+    session.editor.load(circuit, "Two nested instances".into(), None);
+    session.call("set_simulation", json!({"running": false}));
+    let original = session.editor.mcp_document();
+    let open = |session: &mut Session, instance| {
+        session.call("set_view", json!({"tab": 0, "open_subcircuit": instance}));
+        session.call("set_view", json!({"open_subcircuit": 0}));
+    };
+    let read = |session: &mut Session, expected| {
+        let memory = session.call("memory_read", json!({"component": 0, "start": 5, "count": 1}));
+        assert_eq!(memory["words"], json!([expected]));
+    };
+
+    open(&mut session, 0);
+    read(&mut session, "00");
+    let write = session.call(
+        "memory_write",
+        json!({"component": 0, "start": 5, "words": ["A5"]}),
+    );
+    assert_eq!(write["words_written"], 1);
+    read(&mut session, "A5");
+    assert!(
+        session
+            .error("memory_write", json!({"component": 0, "start": 5, "words": ["1FF"]}))
+            .contains("too wide")
+    );
+    read(&mut session, "A5");
+
+    open(&mut session, 1);
+    read(&mut session, "00");
+    assert!(
+        session
+            .error("memory_write", json!({"component": 0, "words": ["B7"], "startup": true}))
+            .contains("read-only")
+    );
+    assert!(
+        session
+            .error("memory_write", json!({"component": 1, "words": ["C4"]}))
+            .contains("read-only")
+    );
+    read(&mut session, "00");
+    open(&mut session, 0);
+    read(&mut session, "A5");
+
+    session.call("set_view", json!({"tab": 0}));
+    assert_eq!(session.editor.mcp_document(), original);
+    assert!(!session.editor.dirty());
+    assert!(!session.editor.history.can_undo());
+    session.call("set_simulation", json!({"restart": true}));
+    open(&mut session, 0);
+    read(&mut session, "00");
+}
+
+#[test]
+fn subcircuit_tools_share_extraction_definition_edits_and_undo() {
+    let mut session = Session::new();
+    session.half_adder();
+    let original = session.editor.mcp_document();
+    let preview = session.call(
+        "subcircuit",
+        json!({"action":"extract","components":[2,3],"preview":true}),
+    );
+    let ports = preview["ports"].as_array().unwrap();
+    assert_eq!(ports.len(), 4);
+    for (direction, count) in [("input", 2), ("output", 2)] {
+        assert_eq!(
+            ports
+                .iter()
+                .filter(|port| port["direction"] == direction)
+                .count(),
+            count
+        );
+    }
+    let undo_len = session.editor.history.undo_len();
+    let error = session.error(
+        "subcircuit",
+        json!({"action": "extract", "components": [2, 3], "port_names": ["A", " A ", "C", "D"]}),
+    );
+    assert!(error.contains("need distinct labels"), "{error}");
+    assert_eq!(session.editor.history.undo_len(), undo_len);
+    assert_eq!(session.editor.mcp_document(), original);
+    let block = session.call(
+        "subcircuit",
+        json!({"action":"extract","components":[2,3],"name":"Half adder"}),
+    );
+    let instance = block["index"].as_u64().unwrap();
+    let placed = session.call(
+        "add_components",
+        json!({"components":[{"kind":"subcircuit","definition":"Half adder","at":[480,400]}]}),
+    );
+    assert!(placed["added"].as_array().is_some());
+    let before_edit = session.editor.mcp_document();
+    session.call("subcircuit", json!({"action":"edit","component":instance}));
+    session.draw();
+    let draft: Value = serde_json::from_str(&session.editor.mcp_document()).unwrap();
+    let port = draft["components"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .position(|node| node["kind"] == "output" && node["portId"].is_number())
+        .unwrap();
+    session.call(
+        "update_component",
+        json!({"component":port,"set":{"label":"SUM renamed"}}),
+    );
+    session.call("subcircuit", json!({"action":"apply"}));
+    assert!(session.editor.mcp_document().contains("SUM renamed"));
+    session.call("undo", json!({}));
+    assert_eq!(session.editor.mcp_document(), before_edit);
+    let placements: Vec<_> = session
+        .editor
+        .circuit
+        .nodes
+        .iter()
+        .enumerate()
+        .filter_map(|(index, node)| node.module.is_some().then_some(index))
+        .collect();
+    session.call("remove_items", json!({"components":placements}));
+    let saved = session.editor.mcp_document();
+    assert!(saved.contains("\"version\": 4"));
+    session.call("replace_circuit", json!({"document":saved}));
+    let library = session.call("subcircuit", json!({}));
+    assert_eq!(library["definitions"][0]["definition"], "Half adder");
+    session.call(
+        "subcircuit",
+        json!({"action":"edit","definition":"Half adder"}),
+    );
+    session.call("subcircuit", json!({"action":"cancel"}));
+    session.call(
+        "add_components",
+        json!({"components":[{"kind":"subcircuit","definition":"Half adder","at":[480,400]}]}),
+    );
 }
 
 #[rstest]
@@ -303,6 +490,87 @@ fn unsaved_edits_are_kept_until_the_caller_discards_or_saves_them(mut session: S
 }
 
 #[rstest]
+#[case::clock("clock", false)]
+#[case::input("input", false)]
+#[case::saved_dip("dipSwitch", true)]
+#[case::bus_keypad("digitKeypad", true)]
+#[case::analog_toggle("analog.switch", false)]
+fn press_rejects_hold_and_release_on_click_controls(
+    mut session: Session,
+    #[case] kind: &str,
+    #[case] needs_bit: bool,
+) {
+    let domain = if kind.starts_with("analog.") {
+        "analog"
+    } else {
+        "digital"
+    };
+    session.call(
+        "new_circuit",
+        json!({"domain":domain,"discard_changes":true}),
+    );
+    session.call("set_simulation", json!({"running":false}));
+    let mut component = json!({"kind":kind,"at":[0,0]});
+    if kind == "dipSwitch" {
+        component["rememberSwitches"] = true.into();
+    }
+    if kind == "digitKeypad" {
+        component["keypadMode"] = "bus".into();
+    }
+    session.call("add_components", json!({"components":[component]}));
+    let document = session.editor.mcp_document();
+    let undo = session.editor.history.undo_len();
+    let updates = session.call("get_status", json!({}))["updates"].clone();
+    let mut args = json!({"component":0});
+    if needs_bit {
+        args["bit"] = 0.into();
+    }
+    for action in ["press", "release"] {
+        let mut rejected = args.clone();
+        rejected["action"] = action.into();
+        let error = session.error("press", rejected);
+        assert!(error.contains("click"), "{error}");
+        assert_eq!(session.call("get_status", json!({}))["updates"], updates);
+        assert_eq!(session.editor.mcp_document(), document);
+        assert_eq!(session.editor.history.undo_len(), undo);
+    }
+    assert_eq!(session.call("press", args)["action"], "click");
+}
+
+#[rstest]
+#[case::input("input", "set_inputs", 0)]
+#[case::clock("clock", "one bit", 1)]
+fn press_rejects_wide_targets_and_leaves_the_worker_available(
+    mut session: Session,
+    #[case] kind: &str,
+    #[case] reason: &str,
+    #[case] writable: usize,
+) {
+    session.call("new_circuit", json!({"discard_changes":true}));
+    session.call("set_simulation", json!({"running":false}));
+    session.call(
+        "add_components",
+        json!({"components":[
+            {"kind":kind,"at":[0,0],"bits":4},
+            {"kind":"input","at":[0,80],"bits":4},
+        ]}),
+    );
+    let updates = session.call("get_status", json!({}))["updates"].clone();
+
+    assert!(
+        session
+            .error("press", json!({"component":0}))
+            .contains(reason)
+    );
+    assert_eq!(session.call("get_status", json!({}))["updates"], updates);
+    let written = session.call(
+        "set_inputs",
+        json!({"values":[{"component":writable,"value":9}]}),
+    );
+    assert_eq!(written["set"][0]["value"]["value"], 9);
+}
+
+#[rstest]
 fn an_analog_example_reports_voltages_and_scope_measurements(mut session: Session) {
     let examples = session.call("list_examples", json!({"query": "rc filter"}));
     assert_eq!(examples["examples"][0]["id"], "analog:rc");
@@ -332,6 +600,38 @@ fn an_analog_example_reports_voltages_and_scope_measurements(mut session: Sessio
     let source = session.call("read_signals", json!({"components": [0]}));
     assert!(source["components"][0]["pins"][0]["voltage"].is_number());
     assert!(session.error("truth_table", json!({})).contains("digital"));
+}
+
+#[rstest]
+fn momentary_switches_hold_release_and_click_without_editing_the_document(mut session: Session) {
+    session.call(
+        "new_circuit",
+        json!({"domain":"analog","discard_changes":true}),
+    );
+    session.call("set_simulation", json!({"running":false}));
+    session.call(
+        "add_components",
+        json!({"components":[{"kind":"analog.pushSwitch","at":[0,0]}]}),
+    );
+    let document = session.editor.mcp_document();
+    let undo = session.editor.history.undo_len();
+
+    let held = session.call("press", json!({"component":0,"action":"press"}));
+    assert_eq!(held["position"], 1);
+    let released = session.call("press", json!({"component":0,"action":"release"}));
+    assert_eq!(released["position"], 0);
+
+    let before_click = session.call("get_status", json!({}))["updates"]
+        .as_u64()
+        .unwrap();
+    let clicked = session.call("press", json!({"component":0}));
+    assert_eq!(clicked["position"], 0);
+    assert_eq!(
+        session.call("get_status", json!({}))["updates"],
+        before_click + 2
+    );
+    assert_eq!(session.editor.mcp_document(), document);
+    assert_eq!(session.editor.history.undo_len(), undo);
 }
 
 #[rstest]
@@ -365,6 +665,65 @@ fn rom_contents_are_written_as_an_edit_and_read_back(mut session: Session) {
 }
 
 #[rstest]
+fn memory_import_checks_the_destination_before_reading_or_parsing(mut session: Session) {
+    use crate::circuit::{Circuit, Kind, Node, Point};
+
+    let mut rom = Node::new(Kind::Rom, Point(0, 0), "ROM");
+    rom.bits = 8;
+    rom.address_bits = 4;
+    let circuit = Circuit {
+        nodes: vec![rom],
+        ..Circuit::default()
+    };
+    session.editor.load(circuit, "Memory import".into(), None);
+    let folder = tempfile::tempdir().unwrap();
+    let path = folder.path().join("image.bin");
+    let original = session.editor.mcp_document();
+    let overflow = session.error(
+        "memory_write",
+        json!({"component": 0, "start": 16, "file": path}),
+    );
+    assert!(overflow.contains("exceeds memory"), "{overflow}");
+
+    let oversized_words = session.error(
+        "memory_write",
+        json!({"component": 0, "start": 14, "words": ["invalid", 1, 2]}),
+    );
+    assert!(
+        oversized_words.contains("exceeds memory"),
+        "{oversized_words}"
+    );
+    let bad_word = session.error(
+        "memory_write",
+        json!({"component": 0, "start": 14, "words": [1, "invalid"]}),
+    );
+    assert!(bad_word.contains("not a hexadecimal word"), "{bad_word}");
+
+    std::fs::write(&path, [0xA5, 0xFF, 0x42]).unwrap();
+    let oversized = session.error(
+        "memory_write",
+        json!({"component": 0, "start": 14, "file": path}),
+    );
+    assert!(oversized.contains("exceeds memory"), "{oversized}");
+    assert_eq!(session.editor.mcp_document(), original);
+    assert!(!session.editor.history.can_undo());
+
+    std::fs::write(&path, [0xA5, 0xFF]).unwrap();
+    let written = session.call(
+        "memory_write",
+        json!({"component": 0, "start": 14, "file": path}),
+    );
+    assert_eq!(written["words_written"], 2);
+    let read = session.call(
+        "memory_read",
+        json!({"component": 0, "start": 14, "count": 2}),
+    );
+    assert_eq!(read["words"], json!(["A5", "FF"]));
+    session.call("undo", json!({}));
+    assert_eq!(session.editor.mcp_document(), original);
+}
+
+#[rstest]
 fn the_view_follows_selection_and_analysis_requests(mut session: Session) {
     session.half_adder();
     let view = session.call(
@@ -385,3 +744,129 @@ fn the_view_follows_selection_and_analysis_requests(mut session: Session) {
     session.call("set_view", json!({"analysis": "none"}));
     assert!(session.error("scope_read", json!({})).contains("closed"));
 }
+
+#[rstest]
+fn removing_a_digital_trace_keeps_the_other_channels_and_their_rows(mut session: Session) {
+    session.half_adder();
+    let opened = session.call("scope_configure", json!({"open": true}));
+    assert_eq!(opened["open"], true);
+    let channels = opened["channels"].as_array().unwrap();
+    assert_eq!(channels.len(), 4);
+    let traced = session.call(
+        "scope_configure",
+        json!({"add": [{"at": {"component": 0, "pin": 0}, "label": "A net"}]}),
+    );
+    let channels = traced["channels"].as_array().unwrap();
+    assert_eq!(channels.len(), 5);
+    assert_eq!(channels[4]["label"], "A net");
+    session.call(
+        "set_inputs",
+        json!({"values": [{"component": 0, "value": 0}]}),
+    );
+    session.call(
+        "set_inputs",
+        json!({"values": [{"component": 0, "value": 1}]}),
+    );
+    session.call(
+        "set_inputs",
+        json!({"values": [{"component": 0, "value": 0}]}),
+    );
+    let before = session.call("scope_read", json!({"last": 64}));
+    let rows_before = before["rows"].as_array().unwrap().to_owned();
+    assert!(rows_before.len() >= 3);
+    assert!(
+        rows_before
+            .iter()
+            .all(|row| row["values"].as_array().unwrap().len() == 5)
+    );
+    let removed = session.call("scope_configure", json!({"remove": [4]}));
+    let channels = removed["channels"].as_array().unwrap();
+    assert_eq!(channels.len(), 4);
+    assert_eq!(channels[3]["label"], "CARRY");
+    let after = session.call("scope_read", json!({"last": 64}));
+    let rows_after = after["rows"].as_array().unwrap();
+    assert_eq!(rows_after.len(), rows_before.len());
+    for (after, before) in rows_after.iter().zip(&rows_before) {
+        assert_eq!(after["update"], before["update"]);
+        assert_eq!(after["time_s"], before["time_s"]);
+        let values_after = after["values"].as_array().unwrap();
+        let values_before = before["values"].as_array().unwrap();
+        assert_eq!(values_after, &values_before[..4]);
+    }
+    // Built-in channels and unknown channels are refused.
+    let error = session.error("scope_configure", json!({"remove": [0]}));
+    assert!(error.contains("follows the circuit"), "{error}");
+    let error = session.error("scope_configure", json!({"remove": [99]}));
+    assert!(error.contains("does not exist"), "{error}");
+}
+
+#[rstest]
+fn removing_digital_traces_uses_one_channel_list(mut session: Session) {
+    session.half_adder();
+    session.call(
+        "scope_configure",
+        json!({"add": [
+            {"at": {"component": 0, "pin": 0}, "label": "A net"},
+            {"at": {"component": 1, "pin": 0}, "label": "B net"}
+        ]}),
+    );
+    let error = session.error("scope_configure", json!({"remove": [0, 5]}));
+    assert!(error.contains("follows the circuit"), "{error}");
+    let channels = session.call("scope_configure", json!({}));
+    assert_eq!(channels["channels"][4]["label"], "A net");
+    assert_eq!(channels["channels"][5]["label"], "B net");
+
+    let removed = session.call("scope_configure", json!({"remove": [4, 4]}));
+    let channels = removed["channels"].as_array().unwrap();
+    assert_eq!(channels.len(), 5);
+    assert_eq!(channels[4]["label"], "B net");
+}
+
+#[rstest]
+fn quit_acknowledges_then_closes_after_its_reply_is_due(mut session: Session) {
+    let reply = session.call("quit", json!({}));
+    assert_eq!(reply, json!({"quit": true}));
+    assert!(session.editor.mcp_quit_armed());
+    // The close waits for the delivery window, so it is not due yet.
+    session.editor.mcp_close_if_due(&session.ctx);
+    assert!(session.editor.mcp_quit_armed());
+    assert!(!session.editor.close_allowed());
+    std::thread::sleep(std::time::Duration::from_millis(600));
+    session.editor.mcp_close_if_due(&session.ctx);
+    assert!(!session.editor.mcp_quit_armed());
+    assert!(session.editor.close_allowed());
+}
+
+#[rstest]
+fn quit_refuses_unsaved_edits_until_they_are_discarded(mut session: Session) {
+    session.half_adder();
+    let refused = session.error("quit", json!({}));
+    assert!(refused.contains("unsaved"), "{refused}");
+    assert!(!session.editor.mcp_quit_armed());
+    let reply = session.call("quit", json!({"discard_changes": true}));
+    assert_eq!(reply, json!({"quit": true}));
+}
+
+#[rstest]
+fn quit_refuses_an_open_definition_draft(mut session: Session) {
+    session.half_adder();
+    let block = session.call(
+        "subcircuit",
+        json!({"action": "extract", "components": [2, 3], "name": "Half adder"}),
+    );
+    let instance = block["index"].as_u64().unwrap();
+    session.call(
+        "subcircuit",
+        json!({"action": "edit", "component": instance}),
+    );
+    // Discarding the circuit does not override a draft: it must be applied
+    // or cancelled first.
+    let refused = session.error("quit", json!({"discard_changes": true}));
+    assert!(refused.contains("Apply or cancel"), "{refused}");
+    assert!(!session.editor.mcp_quit_armed());
+    session.call("subcircuit", json!({"action": "cancel"}));
+    let reply = session.call("quit", json!({"discard_changes": true}));
+    assert_eq!(reply, json!({"quit": true}));
+}
+
+mod model_library;

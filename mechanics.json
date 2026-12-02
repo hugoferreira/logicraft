@@ -325,7 +325,7 @@
     {
       "name": "Routing terminal positions",
       "group": "routing",
-      "value": "20-unit row spacing, 40-unit output column, selector at x=20",
+      "value": "20-unit row spacing, 40-unit output column, selector at x=20, moved to the body edge on import",
       "source": "MuxerShape.getPins PC 0x001e–0x0032; DemuxerShape.getPins PC 0x001e–0x002f"
     },
     {

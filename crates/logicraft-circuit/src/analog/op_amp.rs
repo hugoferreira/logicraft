@@ -4,15 +4,17 @@ use std::ops::RangeInclusive;
 pub enum Preset {
     Ideal,
     Generic,
+    Lm101a,
 }
 
 impl Preset {
-    pub const ALL: [Self; 2] = [Self::Ideal, Self::Generic];
+    pub const ALL: [Self; 3] = [Self::Ideal, Self::Generic, Self::Lm101a];
 
     pub fn label(self) -> &'static str {
         match self {
             Self::Ideal => "Ideal",
             Self::Generic => "Generic",
+            Self::Lm101a => "LM101A",
         }
     }
 
@@ -20,6 +22,7 @@ impl Preset {
         match self {
             Self::Ideal => 1,
             Self::Generic => 2,
+            Self::Lm101a => 3,
         }
     }
 

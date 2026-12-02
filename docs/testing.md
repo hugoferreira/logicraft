@@ -77,8 +77,9 @@ The [MCP tools](mcp.md) are tested at three levels. None needs a display.
 - The equivalence cases perform one action through the canvas and through a tool on two workbenches and compare the circuits and history depth.
 - `every_bundled_example_survives_reading_and_writing_back_through_the_tools` round-trips each example through `get_circuit`, `replace_circuit`, and `update_component`.
 - `the_guide_lists_exactly_the_served_tools` and `every_declared_argument_is_read_by_a_tool` fail when the guide, a schema, and the sources disagree.
+- `scope_read` decodes an I²C write and a repeated-start register read, checks that the MOSI and MISO bytes of an SD-card command share the same sample spans, and exercises SPI edge selection, bit order, and chip-select gating through the tools.
 - The two workbench properties run 96 cases by default because each case opens a workbench and draws a frame. `PROPTEST_CASES` overrides the count.
-- The screenshot case of the stdio target needs a graphics adapter. Set `LOGICRAFT_TEST_GPU=1` to run it.
+- The screenshot cases of the stdio target need a graphics adapter. Set `LOGICRAFT_TEST_GPU=1` to check PNG size and the caption during a subcircuit definition edit.
 
 ```sh
 PROPTEST_CASES=2048 cargo test --locked -p logic-workbench --lib mcp::tests::properties
@@ -95,7 +96,7 @@ Five defects were planted one at a time to check the suite. Each failed at least
 | Readings taken without waiting for the simulation worker | Two stdio cases |
 | Window replies without the selection | Window transport case |
 
-Not covered by automated tests: a call against a real window, the installed Digital and CircuitJS1 libraries through the tools, and I²C and SPI decoding through `scope_read`. The stdio target has run on macOS only.
+Not covered by automated tests: a call against a real window, and the installed Digital and CircuitJS1 libraries through the tools. The stdio target has run on macOS only.
 
 Whether a model can complete tasks with the tools is measured by the [agent evaluations](../evals/README.md). They start model sessions, so they run on demand and not in `cargo test`. Their graders are checked without a model by `python3 evals/run.py --self-check`.
 

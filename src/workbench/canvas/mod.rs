@@ -2,12 +2,12 @@
 pub(super) mod region;
 
 use super::{
-    Align2, AnalogPart, AnalogTraceTarget, Analysis, Arc, BG, BLUE, BORDER, Circuit, Color32,
-    Command, Context, DIM, GRID, HashMap, HashSet, HeldControl, Icon, KeyboardMode, KeypadMode,
+    Align2, AnalogPart, AnalogTraceTarget, Analysis, Arc, BG, BLUE, BORDER, ButtonMode, Circuit,
+    Color32, Command, Context, DIM, GRID, HashMap, HashSet, HeldControl, Icon, KeyboardMode, KeypadMode,
     Kind, MINT, MUTED, Module, Node, ORANGE, Painter, Point, PointerButton, Pos2, RECTANGLE_SIZE,
     RED, Rect, Region, RichText, SURFACE, Scene, Selected, Sense, Signal, Stroke, StrokeKind, TEXT,
     TOP, TimingView, Tool, Transform, Ui, Vec2, View, Workbench, analog_ui, egui, fast_clock, icon,
-    keycapture, label, mask, mono, paint, pos2, section, signal_color, subcircuit, text,
+    keycapture, label, mono, paint, pos2, section, signal_color, subcircuit, text,
     toggling_label, vec2, world_pos,
 };
 use region::Motion;
@@ -94,6 +94,7 @@ impl RectangleResize {
 /// Background drawn on each side of a wire, which separates it from a wire
 /// it crosses.
 const CROSSING_GAP: f32 = 4.0;
+const BUS_WIRE_WEIGHT: f32 = 1.5;
 
 /// The stretch of a wire that gets a background outline. The outline stops
 /// short of both ends, where it would cut into a wire that meets this one at
@@ -106,6 +107,32 @@ fn crossing_gap([start, end]: [Pos2; 2], width: f32) -> Option<[Pos2; 2]> {
         let step = along / length * inset;
         [start + step, end - step]
     })
+}
+
+/// Draws one slash and bit count in O(1) time and space, since buses are at
+/// most 64 bits. Short segments leave too little room around their contacts.
+fn paint_bus_width(painter: &Painter, [start, end]: [Pos2; 2], bits: u8, color: Color32) {
+    let center = start.lerp(end, 0.5);
+    let delta = end - start;
+    if delta.length_sq() < 44.0 * 44.0 || !painter.clip_rect().contains(center) {
+        return;
+    }
+    // Reverse the slash for diagonal wires rising to the right so the mark
+    // crosses the wire at the same angle regardless of endpoint order.
+    let (slash, caption, align) = if delta.x * delta.y < 0.0 {
+        (vec2(5.0, 6.0), vec2(-8.0, -8.0), Align2::RIGHT_BOTTOM)
+    } else {
+        (vec2(5.0, -6.0), vec2(8.0, -8.0), Align2::LEFT_BOTTOM)
+    };
+    painter.line_segment([center - slash, center + slash], Stroke::new(1.4, color));
+    mono(
+        painter,
+        center + caption,
+        align,
+        &bits.to_string(),
+        11.0,
+        TEXT,
+    );
 }
 
 /// The label a part gets when it is placed among `existing` parts.
@@ -309,41 +336,34 @@ impl Workbench {
                         self.inspect_module_tab(index);
                         return;
                     }
-                    if editable
-                        && node.kind == Kind::DipSwitch
-                        && let Some(bit) = paint::dip_bit_at(view, node, pointer)
-                    {
-                        if node.remember_dip {
-                            let value = (node.initial ^ (1 << bit)) & mask(node.bits);
-                            self.set_live_input(index, Signal::Bits(value, node.bits));
-                        } else {
-                            self.command(Command::ToggleBit(index, bit));
+                    let toggle = match node.kind {
+                        Kind::DipSwitch => paint::dip_bit_at(view, node, pointer),
+                        Kind::DigitKeypad if node.keypad_mode == KeypadMode::Bus => {
+                            paint::keypad_digit_at(view, node, pointer)
                         }
+                        _ => None,
+                    };
+                    if let Some(bit) = toggle {
+                        self.toggle_visible_bit(index, bit);
                         return;
                     }
-                    if editable
-                        && node.kind == Kind::DigitKeypad
-                        && node.keypad_mode != KeypadMode::Tone
-                        && let Some(digit) = paint::keypad_digit_at(view, node, pointer)
-                    {
-                        self.command(Command::ToggleBit(index, digit));
-                        return;
-                    }
-                    if editable
-                        && (node.kind == Kind::Keyboard
-                            || node.kind == Kind::Terminal && node.terminal.tx)
+                    if (node.kind == Kind::Keyboard
+                        || node.kind == Kind::Terminal && node.terminal.tx)
                         && self.keyboard_capture.is_none()
+                        && self.view_scope().is_some()
                     {
                         let mode = if node.kind == Kind::Terminal {
                             KeyboardMode::Uart
                         } else {
                             node.terminal.keyboard_mode
                         };
-                        self.keyboard_capture = Some(keycapture::Capture::new(
+                        let mut capture = keycapture::Capture::new(
                             index,
                             mode,
                             paint::node_rect(view, node),
-                        ));
+                        );
+                        capture.instance = self.keyboard_instance();
+                        self.keyboard_capture = Some(capture);
                         return;
                     }
                     if editable
@@ -351,9 +371,9 @@ impl Workbench {
                         && body == Some(index)
                     {
                         self.command(Command::ToggleAnalogSwitch(index));
-                    } else if editable && node.kind == Kind::Clock && body == Some(index) {
-                        self.pulse_clock(index);
-                    } else if editable && self.running && node.kind == Kind::Input {
+                    } else if node.kind == Kind::Clock && body == Some(index) {
+                        self.pulse_visible_clock(index);
+                    } else if node.kind == Kind::Input && (self.running || !editable) {
                         self.activate_source(index);
                     }
                 }
@@ -434,7 +454,7 @@ impl Workbench {
         let can_resize = editable && self.tool == Tool::Select;
         let shift = ui.input(|i| i.modifiers.shift);
         let mut button_gesture = self.held_control.is_some();
-        if can_resize {
+        if self.tool == Tool::Select {
             let events = ui.input(|input| {
                 input
                     .events
@@ -460,15 +480,20 @@ impl Workbench {
                     && let Some(index) = self.hit_node(&view, pos)
                     && !self.region.contains(Selected::Node(index))
                 {
-                    let node = &self.circuit.nodes[index];
-                    let control = if node.kind.button()
-                        && paint::button_face(&view, node).contains(pos)
-                    {
-                        Some((
-                            HeldControl::Button(index),
-                            Command::ButtonPressed(index, true),
-                        ))
-                    } else if node.kind == Kind::Analog(AnalogPart::PushSwitch) {
+                    let node = &self.visible_circuit().nodes[index];
+                    let control =
+                        if node.kind.button() && paint::button_face(&view, node).contains(pos) {
+                            let instance = self.module_view().map(|view| view.path.clone());
+                            let command = Self::button_command(instance.clone(), index, true);
+                            Some((
+                                HeldControl::Button {
+                                    index,
+                                    instance,
+                                    hold: node.button.mode == ButtonMode::Hold,
+                                },
+                                command,
+                            ))
+                    } else if editable && node.kind == Kind::Analog(AnalogPart::PushSwitch) {
                         Some((
                             HeldControl::AnalogButton(index),
                             Command::AnalogSwitchPressed(index, true),
@@ -476,9 +501,13 @@ impl Workbench {
                     } else if node.kind == Kind::DigitKeypad && node.keypad_mode == KeypadMode::Tone
                     {
                         paint::keypad_digit_at(&view, node, pos).map(|key| {
+                            let instance = self.module_view().map(|view| view.path.clone());
                             (
-                                HeldControl::ToneKey(index),
-                                Command::KeypadTone(index, Some(key)),
+                                HeldControl::ToneKey {
+                                    index,
+                                    instance: instance.clone(),
+                                },
+                                Self::tone_key_command(instance, index, Some(key)),
                             )
                         })
                     } else {
@@ -767,6 +796,34 @@ impl Workbench {
                     self.inspect_module_tab(i);
                     ui.close();
                 }
+                if editable
+                    && let Some(Selected::Node(i)) = self.selected
+                    && let Some(module) = self.circuit.nodes.get(i).and_then(|node| {
+                        node.module.as_ref().filter(|module| module.embedded)
+                    })
+                    && ui.button("Edit definition").clicked()
+                {
+                    if let Err(error) = self.open_definition_editor(ui.ctx(), module.clone()) {
+                        self.notice = Some(error);
+                    }
+                    ui.close();
+                }
+                // Public pins and exposed parameters stay in their definition.
+                if editable
+                    && self.circuit.analog.is_none()
+                    && {
+                        let nodes = self.selection().nodes;
+                        !nodes.is_empty()
+                            && nodes.iter().all(|&i| {
+                                let node = &self.circuit.nodes[i];
+                                node.port_id().is_none() && node.parameter_id().is_none()
+                            })
+                    }
+                    && ui.button("Create subcircuit…").clicked()
+                {
+                    self.start_extraction();
+                    ui.close();
+                }
                 if self.has_selection() {
                     ui.separator();
                     if ui.button("Copy").clicked() {
@@ -900,8 +957,14 @@ impl Workbench {
                 }
             }
         }
-        if let Some(capture) = &mut self.keyboard_capture {
-            let bounds = paint::node_rect(&view, &self.circuit.nodes[capture.index]);
+        let keyboard_bounds = self
+            .keyboard_capture
+            .as_ref()
+            .and_then(|capture| self.visible_circuit().nodes.get(capture.index))
+            .map(|node| paint::node_rect(&view, node));
+        if let Some(bounds) = keyboard_bounds
+            && let Some(capture) = &mut self.keyboard_capture
+        {
             capture.bounds = bounds;
             painter.rect_stroke(
                 bounds.expand(2.0),
@@ -918,10 +981,7 @@ impl Workbench {
                 ORANGE,
             );
         }
-        if let Some(point) = self.inspector_pin.or(self
-            .conflict_cursor
-            .filter(|&point| self.sample.signals.issue_at(point).is_some()))
-        {
+        if let Some(point) = self.highlighted_point() {
             let center = view.at(point);
             painter.circle_filled(center, 10.0, MINT.gamma_multiply(0.20));
             painter.circle_stroke(center, 8.0, Stroke::new(1.5, MINT));
@@ -945,6 +1005,7 @@ impl Workbench {
                         selected: true,
                         ghost: true,
                         show_symbol_labels: self.panels.show_symbol_labels,
+                        ..Default::default()
                     },
                     |_| Signal::Z,
                 );
@@ -981,7 +1042,9 @@ impl Workbench {
             let control = (editable && self.tool == Tool::Select)
                 .then(|| self.hit_node(&view, pos))
                 .flatten()
-                .map(|index| &self.circuit.nodes[index]);
+                // The hit is in the visible circuit, which is a definition
+                // in the frame that opens a subcircuit view.
+                .and_then(|index| self.circuit.nodes.get(index));
             let dip_bit = control
                 .filter(|node| node.kind == Kind::DipSwitch)
                 .and_then(|node| paint::dip_bit_at(&view, node, pos));
@@ -1042,13 +1105,28 @@ impl Workbench {
             }
         }
         if !editable {
+            let mut trail = vec!["Circuit".to_owned()];
+            trail.extend(
+                self.module_view_trail()
+                    .into_iter()
+                    .map(|name| crate::workbench::subcircuits::elided(name, 28).into_owned()),
+            );
+            // Leave room for the navigation map in the opposite corner.
+            let path = paint::one_line(
+                &painter,
+                &trail.join("  ›  "),
+                egui::FontId::proportional(16.0),
+                TEXT,
+                rect.width() - 230.0,
+            );
+            painter.galley(rect.min + vec2(21.0, 22.0), path, TEXT);
             label(
                 &painter,
-                rect.min + vec2(21.0, 22.0),
+                rect.min + vec2(21.0, 45.0),
                 Align2::LEFT_TOP,
-                "Subcircuit · live view",
-                16.0,
-                TEXT,
+                "Live view · read-only",
+                12.0,
+                MUTED,
             );
         }
         if self.visible_circuit().nodes.is_empty()
@@ -1170,6 +1248,9 @@ impl Workbench {
         }
 
         let electrons = self.electron_display.enabled && circuit.analog.is_some();
+        let thick_buses = self.panels.thick_bus_wires && circuit.analog.is_none();
+        let bus_widths =
+            self.panels.show_bus_widths && circuit.analog.is_none() && view.zoom >= 0.65;
         let highlighted_net = self.highlighted_net();
         let wire_color = |point, signal| {
             if electrons && !self.electron_display.show_voltage {
@@ -1194,7 +1275,24 @@ impl Workbench {
             if !wire_clip.intersects(Rect::from_two_pos(world_pos(wire.0), world_pos(wire.1))) {
                 return;
             }
-            let signal = at(point);
+            let net = scope.and_then(|scope| self.sample.signals.read_net(scope, point));
+            let signal = net.as_ref().map_or(
+                if scope.is_some() {
+                    Signal::Z
+                } else {
+                    Signal::Unknown
+                },
+                |net| net.signal(),
+            );
+            let bits = if thick_buses || bus_widths {
+                net.as_ref()
+                    .and_then(|net| net.width())
+                    .filter(|&bits| bits > 1)
+            } else {
+                None
+            };
+            let highlighted = highlighted_net.is_some()
+                && net.is_some_and(|net| Some(net.index) == highlighted_net);
             let layer = match signal {
                 Signal::Z => 0,
                 Signal::Unknown | Signal::PartialBus { .. } => 1,
@@ -1202,7 +1300,14 @@ impl Workbench {
                 Signal::Bits(_, _) => 3,
                 Signal::Conflict => 4,
             };
-            layers[layer].push((selected, point, [view.at(wire.0), view.at(wire.1)], signal));
+            layers[layer].push((
+                selected,
+                highlighted,
+                point,
+                [view.at(wire.0), view.at(wire.1)],
+                signal,
+                bits,
+            ));
         };
         for index in wires {
             let wire = circuit.wires[index];
@@ -1224,25 +1329,38 @@ impl Workbench {
             motion.bridge_segments(transform, |point, wire| queue_wire(point, wire, false));
         }
         let width = (2.0 * view.zoom).clamp(1.3, 4.4);
-        for (selected, point, points, signal) in layers.into_iter().flatten() {
-            let highlighted = highlighted_net.is_some()
-                && scope.and_then(|scope| self.sample.signals.scoped_net(scope, point))
-                    == highlighted_net;
+        let bus_weight = width * BUS_WIRE_WEIGHT;
+        for (selected, highlighted, point, points, signal, bits) in layers.into_iter().flatten() {
+            let width = if thick_buses && bits.is_some() {
+                bus_weight
+            } else {
+                width
+            };
+            let color = wire_color(point, signal);
             if highlighted || selected {
-                painter.line_segment(
+                paint::schematic_segment(
+                    painter,
                     points,
                     Stroke::new(width + 7.0, MINT.gamma_multiply(0.36)),
+                    thick_buses,
                 );
             } else if let Some(gap) = crossing_gap(points, width) {
-                painter.line_segment(gap, Stroke::new(width + CROSSING_GAP, BG));
+                paint::schematic_segment(
+                    painter,
+                    gap,
+                    Stroke::new(width + CROSSING_GAP, BG),
+                    thick_buses,
+                );
             }
-            painter.line_segment(
+            paint::schematic_segment(
+                painter,
                 points,
-                Stroke::new(
-                    if selected { width + 1.3 } else { width },
-                    wire_color(point, signal),
-                ),
+                Stroke::new(if selected { width + 1.3 } else { width }, color),
+                thick_buses,
             );
+            if bus_widths && let Some(bits) = bits {
+                paint_bus_width(painter, points, bits, color);
+            }
         }
         if electrons
             && group_motion.is_none()
@@ -1274,6 +1392,12 @@ impl Workbench {
             if wire_clip.contains(world_pos(shifted)) {
                 let radius = if count >= 3 {
                     (3.0 * view.zoom).clamp(1.5, 6.0)
+                } else if thick_buses
+                    && scope
+                        .and_then(|scope| self.sample.signals.scoped_width(scope, point))
+                        .is_some_and(|bits| bits > 1)
+                {
+                    bus_weight / 2.0
                 } else {
                     width / 2.0
                 };
@@ -1296,15 +1420,30 @@ impl Workbench {
             }
             let signal = if scope == Some(0) && node.kind == Kind::DigitKeypad {
                 self.sample.signals.source_value(index)
+            } else if node.kind == Kind::DigitKeypad
+                && node.keypad_mode == KeypadMode::Tone
+                && let Some(scope) = scope
+            {
+                self.sample.signals.tone_key_value(scope, index)
             } else if scope == Some(0) {
                 self.signal(index)
             } else {
                 part.primary_pin.map_or(Signal::Z, at)
             };
+            let bus_port_width = if thick_buses && (node.kind.source() || node.kind.sink()) {
+                scope.zip(part.primary_pin)
+                    .and_then(|(scope, pin)| self.sample.signals.scoped_width(scope, pin))
+                    .filter(|&bits| bits > 1)
+                    .map(|_| bus_weight)
+            } else {
+                None
+            };
             let style = paint::NodeStyle {
                 selected,
                 ghost: false,
                 show_symbol_labels: self.panels.show_symbol_labels,
+                center_pin_leads: thick_buses,
+                bus_port_width,
             };
             if overview {
                 let body = view.project_rect(part.body.translate(offset));

@@ -92,6 +92,10 @@ pub enum Family {
 impl Family {
     pub const ALL: [Self; 4] = [Self::OpAmp, Self::Diode, Self::Bjt, Self::Mosfet];
 
+    pub fn from_key(key: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|family| family.key() == key)
+    }
+
     fn key(self) -> &'static str {
         match self {
             Self::OpAmp => "opAmp",
@@ -368,9 +372,7 @@ impl Library {
                 .and_then(|id| u16::try_from(id).ok())
                 .filter(|&revision| revision != 0)
                 .ok_or("Expected a positive preset revision.")?;
-            let family = Family::ALL
-                .into_iter()
-                .find(|family| raw.get("family").and_then(Value::as_str) == Some(family.key()))
+            let family = raw.get("family").and_then(Value::as_str).and_then(Family::from_key)
                 .ok_or("Unknown model family.")?;
             if !ids.insert((family, id)) {
                 return Err(format!("Duplicate preset ID {id} for {}.", family.label()).into());

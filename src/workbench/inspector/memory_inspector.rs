@@ -215,6 +215,25 @@ impl Workbench {
         }
     }
 
+    pub(in crate::workbench) fn patch_live_memory(
+        &mut self,
+        index: usize,
+        start: u32,
+        image: RomImage,
+    ) -> Result<(), String> {
+        let scope = self.view_scope().ok_or("The active subcircuit is not simulated.")?;
+        if self.sample.signals.register_words(scope, index).is_none() {
+            return Err("The selected memory is not available in the simulation.".into());
+        }
+        self.command(Command::PatchRam {
+            scope,
+            node: index,
+            start,
+            image,
+        });
+        Ok(())
+    }
+
     pub(in crate::workbench) fn memory_dialog(&mut self, ctx: &Context) {
         let Some(mut viewer) = self.memory_viewer.take() else {
             return;
@@ -249,13 +268,8 @@ impl Workbench {
                     self.edit_node(viewer.index, draft);
                     self.property = None;
                     viewer.revision = self.runtime.revision();
-                } else if let Some(scope) = self.view_scope() {
-                    self.command(Command::PatchRam {
-                        scope,
-                        node: viewer.index,
-                        start,
-                        image,
-                    });
+                } else if let Err(error) = self.patch_live_memory(viewer.index, start, image) {
+                    self.notice = Some(error);
                 }
             }
             self.memory_viewer = Some(viewer);

@@ -193,13 +193,24 @@ fn plausible(tool: &str, key: &str, schema: &Value) -> BoxedStrategy<Value> {
         return prop::sample::select(options.clone()).boxed();
     }
     match (tool, key) {
-        // The memories of the 6502 example and the keyboard of the UART one.
-        ("memory_read" | "memory_write", "component") => {
+        // Include the memories of the 6502 example.
+        ("memory_read", "component") => {
             return prop::sample::select(vec![15u64, 19, 0])
                 .prop_map(Value::from)
                 .boxed();
         }
-        ("type_text", "component") => return (0u64..2).prop_map(Value::from).boxed(),
+        ("memory_write", "component") => return Just(json!(0)).boxed(),
+        ("press", "component") => return (0u64..2).prop_map(Value::from).boxed(),
+        ("type_text" | "press_key", "component") => return (0u64..2).prop_map(Value::from).boxed(),
+        ("press_key", "key") => return word(&["ArrowUp", "Enter", "F1", "C", "nope"]),
+        ("press_key", "modifiers") => {
+            return (any::<bool>(), any::<bool>(), any::<bool>(), any::<bool>())
+                .prop_map(|(shift, ctrl, alt, super_key)| {
+                    json!({"shift": shift, "ctrl": ctrl, "alt": alt, "super": super_key})
+                })
+                .boxed();
+        }
+        ("model_curve", "component") => return (0u64..4).prop_map(Value::from).boxed(),
         ("set_inputs", "values") => {
             return prop::collection::vec((0u64..3, 0u64..3), 1..3)
                 .prop_map(|values| {
@@ -214,22 +225,32 @@ fn plausible(tool: &str, key: &str, schema: &Value) -> BoxedStrategy<Value> {
     }
     match key {
         "components" if schema["items"]["type"] == "object" => {
-            prop::collection::vec(component_object(), 1..4).prop_map(Value::from).boxed()
+            prop_oneof![
+                point_value().prop_map(|at| json!([{"kind": "input", "at": at}])),
+                prop::collection::vec(component_object(), 1..4).prop_map(Value::from),
+            ].boxed()
         }
         "components" | "wires" | "remove" => indices().boxed(),
-        "links" => prop::collection::vec(
-            (endpoint(), endpoint(), prop::option::of(prop::collection::vec(point_value(), 0..3))),
-            1..3,
-        )
-        .prop_map(|links| {
-            links
-                .into_iter()
-                .map(|(from, to, via)| match via {
-                    Some(via) => json!({"from": from, "to": to, "via": via}),
-                    None => json!({"from": from, "to": to}),
-                })
-                .collect()
-        })
+        "links" => prop_oneof![
+            // A coordinate route exercises wiring without depending on
+            // which components are present in the current circuit.
+            2 => (-4i32..24, -4i32..16, 1i32..8).prop_map(|(x, y, grid_steps)| {
+                json!([{"from": [20 * x, 20 * y], "to": [20 * (x + grid_steps), 20 * y]}])
+            }),
+            3 => prop::collection::vec(
+                (endpoint(), endpoint(), prop::option::of(prop::collection::vec(point_value(), 0..3))),
+                1..3,
+            )
+            .prop_map(|links| {
+                links
+                    .into_iter()
+                    .map(|(from, to, via)| match via {
+                        Some(via) => json!({"from": from, "to": to, "via": via}),
+                        None => json!({"from": from, "to": to}),
+                    })
+                    .collect()
+            }),
+        ]
         .boxed(),
         "paths" => prop::collection::vec(prop::collection::vec(endpoint(), 1..4), 1..3)
             .prop_map(Value::from)
@@ -323,6 +344,22 @@ fn plausible(tool: &str, key: &str, schema: &Value) -> BoxedStrategy<Value> {
 fn hostile_call() -> impl Strategy<Value = (String, Value)> {
     prop::sample::select(definitions()).prop_flat_map(|tool| {
         let name = tool["name"].as_str().unwrap().to_owned();
+        if name == "wiring" {
+            return prop_oneof![
+                4 => (0u64..6).prop_map(|wire| json!({"action": "convert", "wire": wire})),
+                2 => (index(), word(&["copper", "aluminium"]), 5u8..=15).prop_map(
+                    |(component, material, gauge)| json!({
+                        "action": "wire_preset", "component": component, "material": material, "awg": gauge * 2,
+                    })
+                ),
+                2 => (index(), word(&["1505A", "9201"])).prop_map(|(component, cable)| {
+                    json!({"action": "cable_preset", "component": component, "cable": cable})
+                }),
+                1 => hostile_value(),
+            ]
+            .prop_map(move |arguments| (name.clone(), arguments))
+            .boxed();
+        }
         let required: Vec<&str> = tool["inputSchema"]["required"]
             .as_array()
             .map(|names| names.iter().filter_map(Value::as_str).collect())
@@ -336,9 +373,15 @@ fn hostile_call() -> impl Strategy<Value = (String, Value)> {
                     let value =
                         prop_oneof![4 => plausible(&name, key, schema), 1 => hostile_value()];
                     let present = match (name.as_str(), key.as_str()) {
+                        // A view update usually sets one or two of the many options.
+                        ("set_view", _) => 0.15,
                         // A memory write takes words or a file, and no file exists here.
                         ("memory_write", "words") => 0.9,
                         ("memory_write", "file") => 0.05,
+                        // Listing the catalog needs no fields. The other
+                        // actions take different sets of arguments.
+                        ("model_library", "action") => 0.25,
+                        ("model_library", _) => 0.1,
                         _ if required.contains(&key.as_str()) => 0.95,
                         _ => 0.4,
                     };
@@ -348,17 +391,19 @@ fn hostile_call() -> impl Strategy<Value = (String, Value)> {
                         .boxed()
                 })
                 .collect();
-        arguments.prop_map(move |arguments| {
-            let mut arguments: Map<String, Value> = arguments.into_iter().flatten().collect();
-            if name == "step"
-                && arguments
-                    .get("count")
-                    .is_some_and(|count| count.as_f64().is_some_and(|n| n > HOSTILE_STEPS as f64))
-            {
-                arguments.insert("count".into(), json!(HOSTILE_STEPS));
-            }
-            (name.clone(), Value::Object(arguments))
-        })
+        arguments
+            .prop_map(move |arguments| {
+                let mut arguments: Map<String, Value> = arguments.into_iter().flatten().collect();
+                if name == "step"
+                    && arguments
+                        .get("count")
+                        .is_some_and(|count| count.as_f64().is_some_and(|n| n > HOSTILE_STEPS as f64))
+                {
+                    arguments.insert("count".into(), json!(HOSTILE_STEPS));
+                }
+                (name.clone(), Value::Object(arguments))
+            })
+            .boxed()
     })
 }
 
@@ -427,6 +472,7 @@ enum Edit {
         picks: u16,
         dx: i32,
         dy: i32,
+        clockwise: Option<bool>,
     },
     Rotate {
         picks: u16,
@@ -473,11 +519,18 @@ fn edit() -> impl Strategy<Value = Edit> {
             }
         }),
         prop::collection::vec(grid_point(), 2..4).prop_map(|path| Edit::Wire { path }),
-        (any::<u16>(), -4i32..5, -4i32..5).prop_map(|(picks, dx, dy)| Edit::Move {
-            picks,
-            dx: dx * 20,
-            dy: dy * 20
-        }),
+        (
+            any::<u16>(),
+            -4i32..5,
+            -4i32..5,
+            prop::option::of(any::<bool>())
+        )
+            .prop_map(|(picks, dx, dy, clockwise)| Edit::Move {
+                picks,
+                dx: dx * 20,
+                dy: dy * 20,
+                clockwise,
+            }),
         (any::<u16>(), any::<bool>())
             .prop_map(|(picks, clockwise)| Edit::Rotate { picks, clockwise }),
         any::<u16>().prop_map(|picks| Edit::Remove { picks }),
@@ -534,9 +587,18 @@ fn apply(session: &mut Session, edit: &Edit) -> Value {
             "add_wires",
             json!({"paths": [path.iter().copied().map(point).collect::<Vec<_>>()]}),
         ),
-        Edit::Move { picks, dx, dy } => (
+        Edit::Move {
+            picks,
+            dx,
+            dy,
+            clockwise,
+        } => (
             "move_items",
-            with(picked(session, *picks), json!({"dx": dx, "dy": dy})),
+            with(
+                picked(session, *picks),
+                json!({"dx": dx, "dy": dy,
+                    "rotate": clockwise.map(|turn| if turn { "clockwise" } else { "counterclockwise" })}),
+            ),
         ),
         Edit::Rotate { picks, clockwise } => (
             "move_items",
@@ -599,9 +661,63 @@ proptest! {
     }
 }
 
-/// The tools a generated call cannot complete: they need a file on disk or
-/// a graphics device.
-const UNREACHED: [&str; 3] = ["open_circuit", "save_circuit", "screenshot"];
+/// These tools have dedicated workflows for file paths or a graphics device.
+const UNREACHED: [&str; 4] = ["open_circuit", "save_circuit", "mount_sd_image", "screenshot"];
+
+// Some tools require a particular component or open panel. Try the same
+// generated arguments with a suitable fixture when the mixed workflow fails.
+fn completes_in_fixture(name: &str, arguments: &Value) -> bool {
+    let mut session = match name {
+        "model_curve" => super::model_curves::fixture(),
+        "memory_write" => {
+            let mut session = Session::new();
+            session.call("new_circuit", json!({"discard_changes":true}));
+            session.call(
+                "add_components",
+                json!({"components": [{"kind": "rom", "at": [0, 0], "bits": 8, "addressBits": 12}]}),
+            );
+            session
+        }
+        "clipboard" => {
+            // Copy needs a selection or valid indices: the 6502 system has
+            // more components and wires than the generator ever names.
+            let mut session = Session::new();
+            open_start(&mut session, 2);
+            session.call("set_view", json!({"select": {"components": [0]}}));
+            session
+        }
+        "type_text" => {
+            // Only a keyboard or a transmitting terminal takes text: the
+            // UART example has a keyboard at index 0.
+            let mut session = Session::new();
+            open_start(&mut session, 3);
+            session
+        }
+        "press" => {
+            let mut session = Session::new();
+            open_start(&mut session, 0);
+            session
+        }
+        "press_key" => {
+            let mut session = Session::new();
+            open_start(&mut session, 3);
+            session
+        }
+        "scope_control" => {
+            let mut session = Session::new();
+            open_start(&mut session, 0);
+            session.call("scope_configure", json!({"open": true}));
+            session
+        }
+        "wiring" if arguments["action"] == "convert" => {
+            let mut session = Session::new();
+            open_start(&mut session, 1);
+            session
+        }
+        _ => return false,
+    };
+    session.unchecked(name, arguments)["isError"] != true
+}
 
 #[test]
 fn generated_calls_complete_every_tool_that_needs_no_file_or_device() {
@@ -612,15 +728,34 @@ fn generated_calls_complete_every_tool_that_needs_no_file_or_device() {
     for round in 0..600 {
         let mut session = Session::new();
         open_start(&mut session, round % STARTS.len());
+        session.call("scope_configure", json!({"open": true}));
         for _ in 0..4 {
             let (name, arguments) = hostile_call().new_tree(&mut runner).unwrap().current();
+            // Capture controls require an open scope. Exercise valid scope
+            // workflows without relying on an earlier random call to open it.
+            if matches!(name.as_str(), "scope_control" | "scope_view") {
+                session.call("scope_configure", json!({"open": true}));
+            }
             let result = session.unchecked(&name, &arguments);
-            *completed.entry(name).or_default() += u32::from(result["isError"] != true);
+            let success = result["isError"] != true || completes_in_fixture(&name, &arguments);
+            *completed.entry(name).or_default() += u32::from(success);
         }
     }
+    // File-only tools have dedicated coverage with temporary paths.
+    let needs_path: Vec<String> = definitions()
+        .into_iter()
+        .filter(|tool| {
+            tool["inputSchema"]["required"]
+                .as_array()
+                .is_some_and(|required| required.iter().any(|field| field == "path"))
+        })
+        .map(|tool| tool["name"].as_str().unwrap().to_owned())
+        .collect();
     let never: Vec<&String> = completed
         .iter()
-        .filter(|(name, count)| **count == 0 && !UNREACHED.contains(&name.as_str()))
+        .filter(|(name, count)| {
+            **count == 0 && !UNREACHED.contains(&name.as_str()) && !needs_path.contains(name)
+        })
         .map(|(name, _)| name)
         .collect();
     assert!(

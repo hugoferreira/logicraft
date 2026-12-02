@@ -1,7 +1,7 @@
 //! Model Context Protocol transports for the workbench tools: a session
 //! without a window over stdio, and the open window over loopback HTTP.
 use crate::workbench::Workbench;
-use crate::workbench::mcp::{Env, Gpu, INSTRUCTIONS, MAX_WAIT_MS, definitions};
+use crate::workbench::mcp::{Env, Gpu, INSTRUCTIONS, MAX_WAIT_MS, QUIT_DELAY, definitions};
 use eframe::egui::Context;
 use eframe::egui_wgpu::wgpu;
 use serde_json::{Value, json};
@@ -66,6 +66,8 @@ struct Headless {
     ctx: Context,
     /// Created by the first screenshot. `Err` records why none is available.
     gpu: Option<Result<Gpu, String>>,
+    /// Whether the delayed exit for an acknowledged `quit` is already running.
+    quit_exit_spawned: bool,
 }
 
 impl Headless {
@@ -121,7 +123,17 @@ impl Tools for Headless {
             gpu,
             headless: true,
         };
-        self.editor.mcp_call(&env, name, args)
+        let result = self.editor.mcp_call(&env, name, args);
+        if self.editor.mcp_quit_armed() && !self.quit_exit_spawned {
+            // The transport writes the reply after this returns. Give it
+            // a grace period before exiting.
+            self.quit_exit_spawned = true;
+            std::thread::spawn(|| {
+                std::thread::sleep(QUIT_DELAY);
+                std::process::exit(0);
+            });
+        }
+        result
     }
 
     fn resources(&self) -> Vec<Value> {
@@ -149,6 +161,7 @@ pub fn serve_stdio(file: Option<PathBuf>) -> io::Result<()> {
             editor,
             ctx,
             gpu: None,
+            quit_exit_spawned: false,
         },
     );
     server.serve(io::stdin().lock(), io::stdout().lock())
@@ -200,6 +213,8 @@ impl Inbox {
             // The client may have given up waiting.
             let _ = request.reply.send(reply);
         }
+        // An accepted quit closes the window when the grace period expires.
+        editor.mcp_close_if_due(ctx);
     }
 }
 

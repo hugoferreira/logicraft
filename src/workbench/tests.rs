@@ -12,6 +12,34 @@ fn workbench() -> (Context, Workbench) {
     (ctx, editor)
 }
 
+pub(super) fn dialog_frame(
+    ctx: &Context,
+    events: Vec<egui::Event>,
+    mut draw: impl FnMut(),
+) -> egui::FullOutput {
+    let mut output = ctx.run_ui(
+        egui::RawInput {
+            screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(1000.0, 700.0))),
+            focused: true,
+            events,
+            ..Default::default()
+        },
+        |_| draw(),
+    );
+    output.textures_delta.clear();
+    output
+}
+
+pub(super) fn dialog_key(key: Key, modifiers: egui::Modifiers) -> [egui::Event; 2] {
+    [true, false].map(|pressed| egui::Event::Key {
+        key,
+        physical_key: None,
+        pressed,
+        repeat: false,
+        modifiers,
+    })
+}
+
 #[rstest]
 fn remembered_dip_positions_survive_reset_save_and_undo(workbench: (Context, Workbench)) {
     let (_ctx, mut editor) = workbench;
@@ -216,11 +244,15 @@ fn library_examples_use_the_existing_save_confirmation(workbench: (Context, Work
             .nodes
             .push(Node::new(Kind::Note, Point(0, 0), "edit"))
     });
-    let example = Action::InstalledExample(ExampleLibrary::Digital, 0);
+    let example = Action::InstalledExample {
+        library: ExampleLibrary::Digital,
+        index: 0,
+        revision: editor.example_browser.revision(),
+    };
     editor.action(example, &ctx);
     assert!(matches!(
         editor.pending,
-        Some(Action::InstalledExample(ExampleLibrary::Digital, 0))
+        Some(Action::InstalledExample { library: ExampleLibrary::Digital, index: 0, .. })
     ));
     editor.perform(example, &ctx);
     assert_eq!(editor.title, "Three-digit hexadecimal counter");
@@ -801,11 +833,8 @@ fn finder_selects_and_centers_a_matching_component(workbench: (Context, Workbenc
     assert_eq!(editor.pan, -expected.to_vec2() * editor.zoom);
 }
 
-#[test]
-fn conflict_navigation_cycles_visible_nets_and_highlights_tunnel_branches() {
+pub(super) fn conflicting_circuit() -> Circuit {
     use crate::circuit::Wire;
-    let ctx = Context::default();
-    let mut editor = Workbench::new(&ctx, None, None);
     let mut circuit = Circuit::default();
     let mut wide = Node::new(Kind::Input, Point(0, 160), "BUS");
     wide.bits = 4;
@@ -826,7 +855,14 @@ fn conflict_navigation_cycles_visible_nets_and_highlights_tunnel_branches() {
         Wire(Point(0, 160), Point(100, 160)),
         Wire(Point(80, -20), Point(80, 40)),
     ];
-    editor.load(circuit, "Conflicts".into(), None);
+    circuit
+}
+
+#[test]
+fn conflict_navigation_cycles_visible_nets_and_highlights_tunnel_branches() {
+    let ctx = Context::default();
+    let mut editor = Workbench::new(&ctx, None, None);
+    editor.load(conflicting_circuit(), "Conflicts".into(), None);
     assert_eq!(
         editor.sample.signals.visible_conflict_points(),
         [Point(0, 0), Point(0, 160)]

@@ -13,10 +13,12 @@ use crate::widgets::{
 use std::{
     fmt::Write as _,
     io::{self, Write},
+    ops::RangeInclusive,
 };
 mod analog_signals;
 pub(super) use analog_signals::SignalList;
 pub(super) mod model_libraries;
+pub(super) mod model_curves;
 mod op_amp_inspector;
 mod semiconductor_inspector;
 
@@ -60,10 +62,12 @@ fn boolean_property(ui: &mut Ui, caption: &str, enabled: &mut bool) -> bool {
     Property::inspector(caption).toggle(ui, enabled)
 }
 
+pub(super) const ELECTRON_SPEED: RangeInclusive<f32> = 0.25..=4.0;
+
 pub(super) struct ElectronDisplay {
     pub(super) enabled: bool,
     pub(super) show_voltage: bool,
-    speed: f32,
+    pub(super) speed: f32,
     previous: Option<f64>,
     wire_phase: HashMap<(Point, Point), f32>,
     pin_phase: HashMap<(usize, usize), f32>,
@@ -139,15 +143,20 @@ fn electron_phase(phase: f32, current: f64, elapsed: f32, speed: f32) -> f32 {
 }
 
 impl Workbench {
-    pub(super) fn analog_signal_display(&mut self, ui: &mut Ui) {
-        ui.label(RichText::new("Analog signal display").strong());
-        let previous = self.electron_display.enabled;
-        ui.radio_value(&mut self.electron_display.enabled, false, "Voltage colour");
-        ui.radio_value(&mut self.electron_display.enabled, true, "Moving electrons");
-        if previous != self.electron_display.enabled {
+    pub(super) fn set_electron_display(&mut self, enabled: bool) {
+        if self.electron_display.enabled != enabled {
+            self.electron_display.enabled = enabled;
             self.electron_display.reset();
             self.update_analog_flow_sampling(false);
         }
+    }
+
+    pub(super) fn analog_signal_display(&mut self, ui: &mut Ui) {
+        ui.label(RichText::new("Analog signal display").strong());
+        let mut enabled = self.electron_display.enabled;
+        ui.radio_value(&mut enabled, false, "Voltage colour");
+        ui.radio_value(&mut enabled, true, "Moving electrons");
+        self.set_electron_display(enabled);
         if self.electron_display.enabled {
             ui.checkbox(
                 &mut self.electron_display.show_voltage,
@@ -155,7 +164,7 @@ impl Workbench {
             )
             .on_hover_text("Show voltage on wires even where no current flows");
             ui.add(
-                egui::Slider::new(&mut self.electron_display.speed, 0.25..=4.0)
+                egui::Slider::new(&mut self.electron_display.speed, ELECTRON_SPEED)
                     .logarithmic(true)
                     .suffix("×")
                     .text("Speed"),
@@ -176,8 +185,12 @@ impl Workbench {
         if self.analog_trace_slot(target).is_some() {
             return;
         }
+        self.queue_analog_trace(TraceChannel { target, label });
+    }
+
+    pub(super) fn queue_analog_trace(&mut self, channel: TraceChannel) {
         self.analog_timing_view.channels_changed();
-        self.command(Command::AddAnalogTrace(TraceChannel { target, label }));
+        self.command(Command::AddAnalogTrace(channel));
     }
 
     pub(super) fn analog_trace_slot(&self, target: TraceTarget) -> Option<usize> {
@@ -321,11 +334,7 @@ impl Workbench {
             original.kind.description(),
             |_| {},
         );
-        let model = if part == AnalogPart::ConfigurableOpAmp {
-            Some(Model::OpAmp(draft.analog.op_amp()))
-        } else {
-            draft.semiconductor_settings().map(Model::Semiconductor)
-        };
+        let model = model_curves::model(&draft);
         let mut apply = false;
         ui.push_id(index, |ui| {
             inspector::inspector_section(ui, inspector::PROPERTIES);
@@ -375,23 +384,40 @@ impl Workbench {
                 semiconductor_inspector::base_fields(ui, settings);
             }
         });
-        match model {
+        let requested = self
+            .model_curve_request
+            .as_ref()
+            .filter(|request| request.ctx == *ui.ctx());
+        let drawn = match model {
             Model::OpAmp(mut settings) => {
                 op_amp_inspector::effects(ui, &mut settings);
-                op_amp_inspector::characteristics(ui, settings);
+                let preview = requested.and_then(|request| match &request.preview {
+                    model_curves::Preview::OpAmp(preview) => Some((preview, request.reference)),
+                    _ => None,
+                });
+                let drawn = op_amp_inspector::characteristics(ui, settings, preview);
                 if Model::OpAmp(settings) != original {
                     draft.analog.set_op_amp(settings);
                 }
+                drawn
             }
             Model::Semiconductor(mut settings) => {
                 semiconductor_inspector::effects(ui, &mut settings);
-                semiconductor_inspector::characteristics(ui, settings);
+                let preview = requested.and_then(|request| match &request.preview {
+                    model_curves::Preview::Semiconductor(preview) => Some((preview, request.reference)),
+                    _ => None,
+                });
+                let drawn = semiconductor_inspector::characteristics(ui, settings, preview);
                 if Model::Semiconductor(settings) != original
                     && let Err(message) = draft.set_semiconductor_settings(settings)
                 {
                     warning(ui, message);
                 }
+                drawn
             }
+        };
+        if drawn && requested.is_some() {
+            self.model_curve_request = None;
         }
     }
 
@@ -402,12 +428,12 @@ impl Workbench {
         draft: &mut Node,
         part: AnalogPart,
     ) {
-        use crate::analog::wiring::{CABLES, Conductor, awg_resistance};
+        use crate::analog::wiring::{AWG_PRESETS, CABLES, Conductor, awg_resistance};
         if part == AnalogPart::PhysicalWire {
             ui.menu_button("Wire presets", |ui| {
                 for (material, name) in Conductor::ALL {
                     ui.menu_button(name, |ui| {
-                        for gauge in (10..=30).step_by(2) {
+                        for gauge in AWG_PRESETS {
                             if ui.button(format!("{gauge} AWG")).clicked() {
                                 draft
                                     .analog
@@ -739,7 +765,7 @@ impl Workbench {
 
     pub(super) fn remove_analog_trace(&mut self, slot: usize) {
         self.analog_timing_view.channels_changed();
-        self.analog_timing_view.show_signal(slot);
+        self.analog_timing_view.set_signal_visibility(slot, true);
         self.command(Command::RemoveAnalogTrace(slot));
     }
 

@@ -1,6 +1,6 @@
 [package]
 name = "logic-workbench"
-version = "0.1.0-alpha.5"
+version = "0.1.0-alpha.6"
 edition = "2024"
 description = "Desktop schematic editor and simulator for digital and analog circuits"
 # The desktop build includes GPL-covered CircuitJS1 material and 6502 code.
@@ -59,6 +59,10 @@ harness = false
 name = "release_application"
 harness = false
 
+[[bench]]
+name = "spatial_index"
+harness = false
+
 [dependencies]
 logicraft-trace = { path = "crates/logicraft-trace" }
 logicraft-runtime = { path = "crates/logicraft-runtime" }
@@ -83,4 +87,5 @@ logicraft-runtime = { path = "crates/logicraft-runtime", features = ["manual"] }
 logicraft-test-support.workspace = true
 proptest.workspace = true
 rstest.workspace = true
+rstar = "0.12"
 tempfile = "3"

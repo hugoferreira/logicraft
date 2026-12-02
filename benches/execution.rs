@@ -1413,6 +1413,94 @@ fn analog_op_amp_dynamic_workloads() {
     }
 }
 
+fn analog_op_amp_current_limit_workloads() {
+    use analog::op_amp::{Effect, OpAmpSettings, Parameter, Preset};
+    use analog::{Integration, Part, Solver};
+
+    print_columns();
+    for stages in [1, 96, 384] {
+        let mut circuit = Circuit::analog_circuit();
+        let make = |part, point| Node::new(Kind::Analog(part), point, "");
+        let mut source = make(Part::DcRail, Point(-160, 0));
+        source.analog.set_value(Part::DcRail, 10.0);
+        let mut amplifier = make(Part::ConfigurableOpAmp, Point(-80, 0));
+        amplifier.analog.set_geometry(
+            Part::ConfigurableOpAmp,
+            &[
+                Point(80, 0),
+                Point(-80, 0),
+                Point(80, 0),
+                Point(40, -40),
+                Point(40, 40),
+            ],
+        );
+        // Generic preset with a 25 mA source limit: a 10 V follower step
+        // into a 100 ohm load binds the limit at 2.5 V out, 2.5 us into the
+        // first 5 us step, so every step falls back to the numerical path.
+        let mut model = OpAmpSettings::from_preset(Preset::Generic);
+        model.set_enabled(Effect::FiniteGain, false);
+        model.set_enabled(Effect::Bandwidth, true);
+        model.set_enabled(Effect::SlewRate, true);
+        model
+            .set_value(Parameter::UnityGainBandwidth, 1e6 / std::f64::consts::TAU)
+            .unwrap();
+        model.set_value(Parameter::PositiveSlewRate, 1.0).unwrap();
+        model.set_value(Parameter::NegativeSlewRate, 1.0).unwrap();
+        amplifier.analog.set_op_amp(model);
+        let mut positive = make(Part::DcRail, Point(-40, -40));
+        positive.analog.set_value(Part::DcRail, 12.0);
+        let mut negative = make(Part::DcRail, Point(-40, 40));
+        negative.analog.set_value(Part::DcRail, -12.0);
+        circuit
+            .nodes
+            .extend([source, amplifier, positive, negative]);
+        for stage in 0..stages {
+            let mut resistor = make(Part::Resistor, Point(stage * 80, 0));
+            resistor
+                .analog
+                .set_value(Part::Resistor, 100.0 / f64::from(stages));
+            circuit.nodes.push(resistor);
+        }
+        circuit
+            .nodes
+            .push(make(Part::Ground, Point(stages * 80, 0)));
+        for (integration, suffix) in [
+            (Integration::Trapezoidal, "numeric"),
+            (Integration::ExactRcRl, "hybrid"),
+        ] {
+            let mut settings = circuit.analog.unwrap();
+            settings.integration = integration;
+            let setup = || Solver::new(black_box(&circuit), settings);
+            let name = format!("opamp-current-limit-{stages}-{suffix}");
+            let mut solver = setup();
+            let mut error = 0.0_f64;
+            for _ in 1..=64 {
+                assert!(
+                    solver.advance(),
+                    "{name}: {:?}",
+                    solver.sample_with_flow(false).error
+                );
+                let sample = solver.sample_with_flow(false);
+                // The output is pinned at the 25 mA limit through 100 ohms.
+                error = error.max((sample.voltage(Point(0, 0)).unwrap() - 2.5).abs());
+            }
+            assert!(error <= 1e-12, "{name}: {error} V");
+            println!("{name} validation: max error {error:.3e} V");
+            measure(&name, circuit.nodes.len(), setup, |solver| {
+                for _ in 0..1024 {
+                    assert!(
+                        solver.advance(),
+                        "{name}: {:?}",
+                        solver.sample_with_flow(false).error
+                    );
+                }
+                black_box(solver.sample_with_flow(false));
+                1024
+            });
+        }
+    }
+}
+
 enum MemristorWorkload {
     OnePole,
     Coupled,
@@ -2785,6 +2873,10 @@ fn main() {
     }
     if std::env::args().any(|arg| arg == "--analog-op-amp-dynamic") {
         analog_op_amp_dynamic_workloads();
+        return;
+    }
+    if std::env::args().any(|arg| arg == "--analog-op-amp-current-limit") {
+        analog_op_amp_current_limit_workloads();
         return;
     }
     if std::env::args().any(|arg| arg == "--analog-rlc") {

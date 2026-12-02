@@ -1,5 +1,5 @@
 use crate::bus::Splitter;
-use crate::circuit::{Circuit, Kind, Node, NumberFormat, Point, ShiftMode};
+use crate::circuit::{Circuit, GRID, Kind, Node, NumberFormat, Point, ShiftMode};
 use crate::keypad::{KEY_BITS, KeypadMode};
 use crate::rom::RomImage;
 use crate::{chips, subcircuit};
@@ -238,7 +238,15 @@ impl Example {
         }
     }
 
+    /// The example with a no-connect marker on every pin it leaves unused,
+    /// so that an open pin reads as intended.
     pub fn circuit(self) -> Circuit {
+        let mut circuit = self.layout();
+        mark_unused_pins(&mut circuit);
+        circuit
+    }
+
+    fn layout(self) -> Circuit {
         match self {
             Self::HalfAdder => Circuit::half_adder(),
             Self::PulledBus => pulled_bus(),
@@ -413,6 +421,40 @@ fn part(kind: Kind, label: &str, x: i32, y: i32, width: u8, initial: u64) -> Nod
     node
 }
 
+/// Put a no-connect marker on each pin that no wire and no other pin touches.
+/// The supply pins of a chip package are drawn for reference and stay bare.
+fn mark_unused_pins(circuit: &mut Circuit) {
+    let mut attached = std::collections::HashMap::<Point, usize>::new();
+    for node in &circuit.nodes {
+        for (_, at) in node.positioned_pins() {
+            *attached.entry(at).or_default() += 1;
+        }
+    }
+    for wire in &circuit.wires {
+        for end in [wire.0, wire.1] {
+            *attached.entry(end).or_default() += 2;
+        }
+    }
+    let unused: Vec<_> = circuit
+        .nodes
+        .iter()
+        .filter(|node| !matches!(node.kind, Kind::NoConnect | Kind::Tunnel))
+        .flat_map(|node| {
+            let package = node.module.as_ref().is_some_and(|module| module.built_in);
+            node.positioned_pins()
+                .filter(move |(pin, _)| !(package && matches!(pin.name, "VCC" | "GND")))
+                .map(|(pin, at)| (at, pin.bits.unwrap_or(1)))
+                .collect::<Vec<_>>()
+        })
+        .filter(|(at, _)| attached[at] == 1)
+        .collect();
+    for (at, bits) in unused {
+        let mut marker = Node::new(Kind::NoConnect, at, "");
+        marker.bits = bits;
+        circuit.nodes.push(marker);
+    }
+}
+
 fn connect(circuit: &mut Circuit, path: &[(i32, i32)]) {
     let points: Vec<_> = path.iter().map(|&(x, y)| Point(x, y)).collect();
     circuit.wire_path(&points);
@@ -425,7 +467,7 @@ fn bus_adder() -> Circuit {
             part(Kind::Input, "B", 0, 20, 4, 7),
             part(Kind::Input, "CIN", 0, 100, 1, 0),
             part(Kind::Add, "ADD", 160, 0, 4, 0),
-            part(Kind::Output, "SUM", 380, -40, 4, 0),
+            part(Kind::Output, "SUM", 380, 0, 4, 0),
             part(Kind::Output, "CARRY", 380, 80, 1, 0),
         ],
         ..Circuit::default()
@@ -433,32 +475,34 @@ fn bus_adder() -> Circuit {
     connect(&mut circuit, &[(0, -60), (80, -60), (80, 0), (160, 0)]);
     connect(&mut circuit, &[(0, 20), (160, 20)]);
     connect(&mut circuit, &[(0, 100), (120, 100), (120, 40), (160, 40)]);
-    connect(&mut circuit, &[(220, 0), (300, 0), (300, -40), (380, -40)]);
+    connect(&mut circuit, &[(220, 0), (380, 0)]);
     connect(&mut circuit, &[(220, 20), (300, 20), (300, 80), (380, 80)]);
     circuit
 }
 
 fn router() -> Circuit {
+    // Each terminal is level with a channel pin where the pitch allows. The
+    // two select inputs share a row below the channels.
     let mut circuit = Circuit {
         nodes: vec![
-            part(Kind::Input, "A", 0, -40, 4, 3),
-            part(Kind::Input, "B", 0, 60, 4, 12),
-            part(Kind::Input, "PICK", 60, 120, 1, 1),
+            part(Kind::Input, "A", 0, 0, 4, 3),
+            part(Kind::Input, "B", 0, 80, 4, 12),
+            part(Kind::Input, "PICK", 0, 160, 1, 1),
             part(Kind::Mux, "", 160, 0, 4, 0),
-            part(Kind::Input, "SEND", 260, 120, 1, 0),
+            part(Kind::Input, "SEND", 340, 160, 1, 0),
             part(Kind::Demux, "", 340, 0, 4, 0),
-            part(Kind::Output, "LEFT", 500, -20, 4, 0),
-            part(Kind::Output, "RIGHT", 500, 60, 4, 0),
+            part(Kind::Output, "LEFT", 500, 0, 4, 0),
+            part(Kind::Output, "RIGHT", 500, 80, 4, 0),
         ],
         ..Circuit::default()
     };
-    connect(&mut circuit, &[(0, -40), (100, -40), (100, 0), (160, 0)]);
-    connect(&mut circuit, &[(0, 60), (100, 60), (100, 40), (160, 40)]);
-    connect(&mut circuit, &[(60, 120), (180, 120), (180, 40)]);
+    connect(&mut circuit, &[(0, 0), (160, 0)]);
+    connect(&mut circuit, &[(0, 80), (100, 80), (100, 40), (160, 40)]);
+    connect(&mut circuit, &[(0, 160), (180, 160), (180, 60)]);
     connect(&mut circuit, &[(200, 20), (340, 20)]);
-    connect(&mut circuit, &[(260, 120), (360, 120), (360, 40)]);
-    connect(&mut circuit, &[(380, 0), (440, 0), (440, -20), (500, -20)]);
-    connect(&mut circuit, &[(380, 40), (440, 40), (440, 60), (500, 60)]);
+    connect(&mut circuit, &[(340, 160), (360, 160), (360, 60)]);
+    connect(&mut circuit, &[(380, 0), (500, 0)]);
+    connect(&mut circuit, &[(380, 40), (440, 40), (440, 80), (500, 80)]);
     circuit
 }
 
@@ -484,18 +528,22 @@ fn counter(automatic: bool) -> Circuit {
     let mut circuit = Circuit {
         nodes: vec![
             part(Kind::Constant, "+1", -20, 20, 4, 1),
-            part(Kind::Ground, "GND", -20, 60, 1, 0),
+            // Ground points down, beside the carry input it holds low.
+            Node {
+                rotation: 1,
+                ..part(Kind::Ground, "GND", 80, 60, 1, 0)
+            },
             part(Kind::Add, "", 100, 0, 4, 0),
             part(Kind::Register, "", 220, 0, 4, 0),
             part(Kind::Clock, "CLK", -20, 120, 1, 0),
-            part(Kind::Power, "EN", -20, 180, 1, 0),
+            part(Kind::Constant, "EN", -20, 180, 1, 1),
             part(Kind::Output, "Q", 420, 20, 4, 0),
         ],
         ..Circuit::default()
     };
     circuit.nodes[4].realtime = automatic;
     connect(&mut circuit, &[(-20, 20), (100, 20)]);
-    connect(&mut circuit, &[(-20, 60), (60, 60), (60, 40), (100, 40)]);
+    connect(&mut circuit, &[(100, 40), (80, 40), (80, 60)]);
     connect(&mut circuit, &[(160, 0), (220, 0)]);
     connect(
         &mut circuit,
@@ -539,13 +587,18 @@ fn tunnel_display() -> Circuit {
     circuit.nodes = vec![
         part(Kind::Input, "HEX", 0, 40, 4, 10),
         Node::new(Kind::Tunnel, Point(100, 40), "DIGIT"),
-        Node::new(Kind::Tunnel, Point(340, 100), "DIGIT"),
-        part(Kind::Input, "DOT", 180, 140, 1, 1),
+        // The wire comes down from the display, so this tunnel hangs below it
+        // and keeps its label clear of the DOT wire.
+        Node {
+            rotation: 3,
+            ..Node::new(Kind::Tunnel, Point(340, 100), "DIGIT")
+        },
+        part(Kind::Input, "DOT", 180, 180, 1, 1),
         display,
     ];
     connect(&mut circuit, &[(0, 40), (100, 40)]);
     connect(&mut circuit, &[(340, 100), (340, 40)]);
-    connect(&mut circuit, &[(180, 140), (360, 140), (360, 40)]);
+    connect(&mut circuit, &[(180, 180), (400, 180), (400, 80), (360, 80), (360, 40)]);
     circuit
 }
 
@@ -553,51 +606,54 @@ fn clocked_rom() -> Circuit {
     let mut circuit = Circuit::default();
     let mut rom = part(Kind::Rom, "", 280, 0, 4, 0);
     rom.rom = Some(Arc::new(RomImage::from_text("C,A,F,E").unwrap()));
-    let mut display = part(Kind::HexDisplay, "", 500, -120, 1, 0);
+    // The display stands above the row of the ROM output, so both of its
+    // pins, on the bottom edge, are reached from below.
+    let mut display = part(Kind::HexDisplay, "", 500, -180, 1, 0);
     display.display.size = 2;
+    // Ground points down, next to the pin it holds low.
+    let mut ground = part(Kind::Ground, "", 560, 20, 1, 0);
+    ground.rotation = 1;
     circuit.nodes = vec![
         part(Kind::Input, "COUNT", 0, -40, 1, 1),
         part(Kind::Clock, "CLK", 0, 20, 1, 0),
         part(Kind::Input, "CLEAR", 0, 80, 1, 0),
         part(Kind::Counter, "", 140, 0, 2, 0),
-        part(Kind::Input, "READ", 180, 100, 1, 1),
+        part(Kind::Input, "READ", 0, 140, 1, 1),
         rom,
-        part(Kind::Ground, "", 400, 100, 1, 0),
+        ground,
         display,
     ];
     connect(&mut circuit, &[(0, -40), (80, -40), (80, 0), (140, 0)]);
     connect(&mut circuit, &[(0, 20), (140, 20)]);
     connect(&mut circuit, &[(0, 80), (80, 80), (80, 40), (140, 40)]);
     connect(&mut circuit, &[(200, 0), (280, 0)]);
-    connect(
-        &mut circuit,
-        &[(180, 100), (240, 100), (240, 40), (280, 40)],
-    );
-    connect(&mut circuit, &[(340, 20), (540, 20)]);
-    connect(&mut circuit, &[(400, 100), (560, 100), (560, 20)]);
+    connect(&mut circuit, &[(0, 140), (240, 140), (240, 40), (280, 40)]);
+    connect(&mut circuit, &[(340, 20), (540, 20), (540, -40)]);
+    connect(&mut circuit, &[(560, -40), (560, 20)]);
     circuit
 }
 
 fn mos6502_system() -> Circuit {
-    let mut clock = part(Kind::Clock, "CLK", 40, 40, 1, 0);
+    // Facing tunnels need room for both labels between the parts.
+    let mut clock = part(Kind::Clock, "CLK", -40, 40, 1, 0);
     clock.realtime = true;
     clock.frequency = 1_000_000;
-    let mut split = part(Kind::Splitter, "", 660, 40, 1, 0);
+    let mut split = part(Kind::Splitter, "", 760, 40, 1, 0);
     split.splitter = Some(Box::new(Splitter::new("16".into(), "15,1".into(), 1)));
-    let mut rom = part(Kind::Rom, "Firmware ROM", 660, 180, 8, 0);
+    let mut rom = part(Kind::Rom, "Firmware ROM", 760, 180, 8, 0);
     rom.address_bits = 15;
     // LDX #$FF; TXS; loop: JSR $8009; JMP loop; INC $0200; LDA $0200; RTS.
     rom.rom = Some(Arc::new(
         RomImage::from_text("a2,ff,9a,20,09,80,4c,03,80,ee,00,02,ad,00,02,60,32748*0,00,80")
             .unwrap(),
     ));
-    let mut ram = part(Kind::Sram, "32 KiB RAM", 660, 340, 8, 0);
+    let mut ram = part(Kind::Sram, "32 KiB RAM", 760, 340, 8, 0);
     ram.address_bits = 15;
 
     let mut circuit = Circuit::default();
     let parts: &[(Node, &[&str])] = &[
         (clock, &["PHI2"]),
-        (part(Kind::ResetButton, "RESET", 40, 120, 1, 0), &["RESET#"]),
+        (part(Kind::ResetButton, "RESET", -40, 120, 1, 0), &["RESET#"]),
         (
             part(Kind::Mos6502, "", 280, 40, 1, 0),
             &[
@@ -673,6 +729,29 @@ fn demo(
     configure(&mut component);
     let pins = component.pins();
     circuit.nodes.push(component.clone());
+    let is_selector = |pin: &crate::circuit::Pin| {
+        matches!(kind, Kind::BitSelect | Kind::Decoder | Kind::Driver) && pin.name == "Select"
+    };
+    // Terminals stand three grid steps apart, each level with its pin when
+    // the one above leaves room. A terminal that cannot be level steps at
+    // least two grid steps, so its wire has no one-step jog.
+    let rows = |output: bool| -> Vec<i32> {
+        let mut next = i32::MIN;
+        pins.iter()
+            .filter(|pin| pin.output == output && !is_selector(pin))
+            .map(|pin| {
+                let y = component.transform(pin.offset).1;
+                let mut row = y.max(next);
+                if row - y == GRID {
+                    row += GRID;
+                }
+                next = row + 3 * GRID;
+                row
+            })
+            .collect()
+    };
+    let (input_rows, output_rows) = (rows(false), rows(true));
+    let mut input_row = input_rows.iter();
     for (i, (pin, &(label, value))) in pins
         .iter()
         .filter(|pin| !pin.output)
@@ -682,12 +761,11 @@ fn demo(
         let Point(x, y) = component.transform(pin.offset);
         // A selector is drawn above or below the body. Approach it from
         // outside the body so the wire remains visible at either position.
-        let selector =
-            matches!(kind, Kind::BitSelect | Kind::Decoder | Kind::Driver) && pin.name == "Select";
+        let selector = is_selector(pin);
         let row = if selector {
             if y < 0 { -100 } else { 220 }
         } else {
-            i as i32 * 60 - 40
+            *input_row.next().unwrap()
         };
         let bend = if selector {
             x
@@ -722,7 +800,7 @@ fn demo(
         .enumerate()
     {
         let Point(x, y) = component.transform(pin.offset);
-        let row = i as i32 * 60 - 40;
+        let row = output_rows[i];
         let bend = if row <= y {
             340 + i as i32 * 20
         } else {

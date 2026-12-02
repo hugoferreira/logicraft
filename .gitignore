@@ -1,4 +1,6 @@
 /target/
 .DS_Store
+*.profraw
+__pycache__/
 /evals/results/
 /evals/replay/__pycache__/

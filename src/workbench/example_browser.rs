@@ -8,10 +8,12 @@ use eframe::egui::{
     vec2,
 };
 use std::collections::BTreeMap;
+use std::path::Path;
 
 pub(super) struct Browser {
     library: Library,
     catalog: Option<Catalog>,
+    revision: u64,
     categories: Vec<Category>,
     matches: Option<Vec<usize>>,
     open: bool,
@@ -31,6 +33,7 @@ impl Browser {
         Self {
             library,
             catalog: None,
+            revision: 0,
             categories: Vec::new(),
             matches: None,
             open: false,
@@ -44,6 +47,12 @@ impl Browser {
         self.catalog.as_ref()
     }
 
+    pub(super) fn revision(&self) -> u64 {
+        self.revision
+    }
+
+    // With E examples, C category names and at most L bytes per name,
+    // grouping costs O(E * (1 + L) * (1 + log(C + 1))) time and O(C * (1 + L)) space.
     pub(super) fn set_catalog(&mut self, catalog: Catalog) {
         let mut counts = BTreeMap::new();
         for entry in &catalog.entries {
@@ -58,15 +67,40 @@ impl Browser {
             })
             .collect();
         self.matches = None;
+        if self.catalog.is_some() {
+            self.revision += 1;
+        }
         self.catalog = Some(catalog);
     }
 
-    pub(super) fn open(&mut self) {
+    pub(super) fn discover(&mut self) -> Option<(u64, &Catalog)> {
         if self.catalog.is_none()
             && let Some(catalog) = Catalog::discover(self.library)
         {
             self.set_catalog(catalog);
         }
+        self.catalog().map(|catalog| (self.revision, catalog))
+    }
+
+    pub(super) fn choose_folder(&mut self, folder: &Path) -> Result<usize, String> {
+        match Catalog::choose(self.library, folder) {
+            Ok(catalog) => {
+                let total = catalog.entries.len();
+                self.set_catalog(catalog);
+                self.query.clear();
+                self.category = None;
+                self.error = None;
+                Ok(total)
+            }
+            Err(error) => {
+                self.error = Some(error.clone());
+                Err(error)
+            }
+        }
+    }
+
+    pub(super) fn open(&mut self) {
+        self.discover();
         self.open = true;
     }
 
@@ -131,15 +165,7 @@ impl Browser {
             ui.close();
         }
         if choose && let Some(folder) = rfd::FileDialog::new().pick_folder() {
-            match Catalog::choose(self.library, &folder) {
-                Ok(catalog) => {
-                    self.set_catalog(catalog);
-                    self.query.clear();
-                    self.category = None;
-                    self.error = None;
-                }
-                Err(error) => self.error = Some(error),
-            }
+            let _ = self.choose_folder(&folder);
         }
         if self.catalog.is_none() {
             text(ui, self.library.folder_hint(), 12.0, MUTED);

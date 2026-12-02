@@ -10,6 +10,7 @@ struct Port {
     key: (usize, usize),
     receive_baud: Option<u32>,
     transmit_format: Option<TxFormat>,
+    matrix_keyboard: bool,
     local_echo: bool,
     network_port: u16,
     tx: Transmitter,
@@ -41,6 +42,7 @@ fn deadline_reached(deadline: Option<f64>, now: f64) -> bool {
 #[derive(Default)]
 pub struct Peripherals {
     ports: Vec<Port>,
+    // Ordered by expanded node index.
     tones: Vec<(usize, Tone)>,
     network_input: Vec<u8>,
 }
@@ -79,6 +81,8 @@ impl Peripherals {
                 key,
                 receive_baud: (terminal && settings.rx).then_some(settings.baud),
                 transmit_format,
+                matrix_keyboard: kind == Kind::Keyboard
+                    && settings.keyboard_mode == KeyboardMode::Matrix,
                 local_echo: terminal && settings.local_echo,
                 network_port: settings.port,
                 tx: Transmitter::default(),
@@ -100,13 +104,27 @@ impl Peripherals {
     }
 
     pub fn enqueue(&mut self, sim: &mut Simulator, index: usize, bytes: &[u8]) {
-        if let Some(port) = self
-            .ports
-            .iter_mut()
-            .find(|port| port.key == (0, index) && port.transmit_format.is_some())
-        {
+        self.send_keys(sim, (0, index), bytes, None);
+    }
+
+    /// Finds the device in O(P) time and O(1) scratch for P peripheral
+    /// ports, excluding byte queueing and the terminal's local echo.
+    pub(crate) fn send_keys(
+        &mut self,
+        sim: &mut Simulator,
+        key: (usize, usize),
+        bytes: &[u8],
+        matrix: Option<u64>,
+    ) -> Option<usize> {
+        let port = self.ports.iter_mut().find(|port| port.key == key)?;
+        if port.transmit_format.is_some() && !bytes.is_empty() {
             port.enqueue(sim, bytes);
         }
+        if let Some(mask) = matrix.filter(|_| port.matrix_keyboard) {
+            sim.set_source(port.index, Signal::Bits(mask, 64));
+            return Some(port.index);
+        }
+        None
     }
 
     pub fn observe(&mut self, sim: &Simulator, now: f64) {
@@ -128,6 +146,8 @@ impl Peripherals {
         }
     }
 
+    /// For T tone keypads, locates the generator in O(log(T + 1)) time
+    /// and O(1) space. The simulator records the held key separately.
     pub fn keypad_button(
         &mut self,
         sim: &mut Simulator,
@@ -136,15 +156,12 @@ impl Peripherals {
         now: f64,
         running: bool,
     ) {
-        let Some((_, tone)) = self
-            .tones
-            .iter_mut()
-            .find(|(candidate, _)| *candidate == index)
-        else {
+        let Ok(slot) = self.tones.binary_search_by_key(&index, |&(candidate, _)| candidate) else {
             return;
         };
+        let (_, tone) = &mut self.tones[slot];
         let key = key.filter(|&key| key < KEY_BITS);
-        sim.set_source(index, Signal::Bits(key.map_or(0, |key| 1 << key), KEY_BITS));
+        sim.set_tone_key(index, key);
         if key.is_some() || !running {
             tone.select(key, now);
             sim.set_keypad_pwm(index, false);

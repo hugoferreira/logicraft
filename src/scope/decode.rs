@@ -14,8 +14,8 @@ const UART_BAUD_RANGE: std::ops::RangeInclusive<u32> = 1..=10_000_000;
 
 macro_rules! scope_protocols {
     ($( $(#[$attribute:meta])* $name:ident => $label:literal ),+ $(,)?) => {
-        #[derive(Clone, Copy, Default, PartialEq)]
-        enum Protocol {
+        #[derive(Clone, Copy, Debug, Default, PartialEq)]
+        pub(super) enum Protocol {
             $( $(#[$attribute])* $name, )+
         }
 
@@ -41,13 +41,13 @@ scope_protocols! {
 
 #[derive(Clone, Copy, PartialEq)]
 pub(super) struct Decoder {
-    protocol: Protocol,
-    data: usize,
-    clock: usize,
-    select: Option<usize>,
-    baud: u32,
-    falling: bool,
-    lsb_first: bool,
+    pub(super) protocol: Protocol,
+    pub(super) data: usize,
+    pub(super) clock: usize,
+    pub(super) select: Option<usize>,
+    pub(super) baud: u32,
+    pub(super) falling: bool,
+    pub(super) lsb_first: bool,
 }
 
 impl Default for Decoder {
@@ -67,6 +67,43 @@ impl Default for Decoder {
 impl Decoder {
     pub(super) fn enabled(self) -> bool {
         self.protocol != Protocol::Off
+    }
+
+    /// Follows a channel removal: selections on later channels shift down;
+    /// a protocol that decoded the removed channel turns off, and a removed
+    /// chip-select clears. The protocol's other settings are kept, so
+    /// turning it back on restores the shifted selections.
+    pub(super) fn remove_channel(&mut self, column: usize) {
+        let shift = |channel: usize| {
+            if channel > column {
+                channel - 1
+            } else {
+                channel
+            }
+        };
+        match self.protocol {
+            Protocol::Off => {}
+            Protocol::Uart => {
+                if self.data == column {
+                    self.protocol = Protocol::Off;
+                } else {
+                    self.data = shift(self.data);
+                }
+            }
+            Protocol::I2c | Protocol::Spi => {
+                if self.data == column || self.clock == column {
+                    self.protocol = Protocol::Off;
+                } else {
+                    self.data = shift(self.data);
+                    self.clock = shift(self.clock);
+                    self.select = match self.select {
+                        Some(select) if select == column => None,
+                        Some(select) => Some(shift(select)),
+                        None => None,
+                    };
+                }
+            }
+        }
     }
 
     fn valid(self, frame: &SimulationFrame) -> bool {
@@ -456,5 +493,55 @@ mod tests {
         config.lsb_first = false;
         assert_eq!(cache.events(&frame, config)[0].label, "0xC9");
         assert!(cache.events(&Arc::default(), config).is_empty());
+    }
+
+    #[test]
+    fn removing_a_channel_turns_off_a_decoder_that_needed_it_and_shifts_the_rest() {
+        let mut uart = Decoder {
+            protocol: Protocol::Uart,
+            data: 2,
+            ..Decoder::default()
+        };
+        uart.remove_channel(2);
+        assert_eq!(uart.protocol, Protocol::Off);
+        let mut uart = Decoder {
+            protocol: Protocol::Uart,
+            data: 3,
+            ..Decoder::default()
+        };
+        uart.remove_channel(2);
+        assert_eq!(uart.protocol, Protocol::Uart);
+        assert_eq!(uart.data, 2);
+
+        let mut i2c = Decoder {
+            protocol: Protocol::I2c,
+            data: 2,
+            clock: 3,
+            ..Decoder::default()
+        };
+        i2c.remove_channel(1);
+        assert_eq!(i2c.protocol, Protocol::I2c);
+        assert_eq!((i2c.data, i2c.clock), (1, 2));
+
+        let mut spi = Decoder {
+            protocol: Protocol::Spi,
+            data: 1,
+            clock: 2,
+            select: Some(3),
+            ..Decoder::default()
+        };
+        spi.remove_channel(3);
+        assert_eq!(spi.protocol, Protocol::Spi);
+        assert_eq!(spi.select, None);
+        let mut spi = Decoder {
+            protocol: Protocol::Spi,
+            data: 1,
+            clock: 2,
+            select: Some(3),
+            ..Decoder::default()
+        };
+        spi.remove_channel(0);
+        assert_eq!(spi.protocol, Protocol::Spi);
+        assert_eq!((spi.data, spi.clock, spi.select), (0, 1, Some(2)));
     }
 }

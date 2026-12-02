@@ -16,7 +16,7 @@ reference](simulation-kernels.md) and the [analog solver reference](analog.md).
 ## Command line
 
 ```text
-cargo run --release --locked -- [FILE] [--screenshot OUT.png] [--screenshot-view VIEW] [--mcp | --mcp-http[=ADDRESS]]
+cargo run --release --locked -- [FILE] [--screenshot OUT.png] [--screenshot-view VIEW] [--mcp | --mcp-http[=ADDRESS]] [--test-vectors FILE [--kernel NAME]]
 ```
 
 | Argument | Effect |
@@ -26,11 +26,36 @@ cargo run --release --locked -- [FILE] [--screenshot OUT.png] [--screenshot-view
 | `--mcp` | Serves the [MCP tools](mcp.md) over stdin and stdout without opening a window. |
 | `--mcp-http[=ADDRESS]` | Opens the window and serves the MCP tools for it on a loopback address, by default `127.0.0.1:8347`. Prints the endpoint and bearer token to standard error. |
 | `--screenshot-view VIEW` | Applies comma-separated selectors in order. Use `node=N` or `wire=N` with zero-based indices, `signals` for the Signals tab, and `measure` to open scope measurements. For analog terminal traces, select the node before `measure`. |
+| `--test-vectors FILE` | Runs imported Digital test-case vectors in `FILE` without opening a window, on all three kernels. Exits 0 when every case passes, 1 for a mismatch, or 2 for a usage or input error. |
+| `--kernel NAME` | With `--test-vectors`, runs only one kernel: `full-scan`, `changed-signals`, or `combinational-plan`. |
 
 ```sh
 cargo run --release --locked -- crates/logicraft-formats/examples/analog/fullrectf.logicraft \
   --screenshot /tmp/logicraft-rectifier.png --screenshot-view node=0,measure
 ```
+
+Test headers name inputs and outputs by label or package pin number (`/N`).
+Rows accept numbers, parenthesized expressions, `bits(width, expression)`,
+clock pulses (`C`), wildcards (`X`), and high-impedance values (`Z`). Driven and
+expected numbers are masked to each pin's width. `#` starts a comment. An input
+wildcard tries both 0 and 1. An output wildcard skips that comparison. Wildcard
+combinations share the step number of their row. Each case must compare an output.
+
+Scripts support assignments (`let`), `loop` and `repeat`, `while` conditions,
+and calculated outputs (`declare`). Expressions can read fully driven outputs
+and use `ite`, `signExt`, and `random`. Each case starts with the same random
+seed across kernels, and `resetRandom;` restarts that sequence. A counted or
+conditional loop can run up to 16,777,216 iterations each time it is entered.
+
+Test setup applies before the first simulation step. `init NAME = VALUE;`
+sets a named input or storage signal. `memory NAME(ADDRESS) = VALUE;` writes
+one word to a named RAM. `program(WORDS)` loads the ROM marked as program
+memory. Each test starts a fresh simulation with its own setup.
+
+Gate-level latches can start at an unknown value (`X`) in Logicraft. Digital
+can settle the same uninitialized feedback into one of several stable states
+at startup. For reproducible vectors, connect **Startup reset** to force a
+known latch state before the first row.
 
 [Argument parsing](../src/main.rs) · [Screenshot view selection](../src/workbench/screenshot.rs)
 
@@ -79,6 +104,7 @@ cargo bench --locked --bench execution               # digital fixtures
 cargo bench --locked --bench execution -- --analog   # analog fixtures
 cargo bench --locked --bench execution -- --mos6502  # 6502 kernel and worker speed
 DIGITAL_EXAMPLES=... cargo bench --locked --bench execution -- --digital-cpu  # Crazy Small CPU, or CPU_FILE
+cargo bench --locked --bench spatial_index          # BoundsIndex versus rstar; results in [performance.md](performance.md#spatial-index-boundsindex-versus-rstar)
 ```
 
 [`benches/baseline.txt`](../benches/baseline.txt) records a reference run and the conditions for comparing results across engines.
@@ -104,6 +130,34 @@ review can distinguish a change from measurement noise. Lower ns/update and
 higher steps/s are faster. A paced worker may stay near its configured target
 even when the raw solver gets faster.
 [Measured release checkpoints](../benches/release-performance.md)
+
+### Profile-guided optimization
+
+`benches/pgo.py` builds comparable ThinLTO and PGO benchmark binaries from
+the same source, trains the PGO build on a fixed corpus, and compares the two
+on held-out digital, analog, and application workloads. It is opt-in: it is
+not part of `cargo test` or CI.
+
+```sh
+python3 benches/pgo.py --offline   # needs `rustup component add llvm-tools`
+```
+
+The training corpus is fixed in the script: the default digital fixtures,
+the analog-speed fixtures, and six application fixtures (native decode and
+encode, legacy import, canvas scene and candidates, flat edit rebuild). The
+holdout is never executed while collecting profiles: the 6502 kernel and
+worker, the Newton solves, and four application fixtures (nested edit
+rebuild, 16k RAM patch, CircuitJS import, canvas junctions). When
+`DIGITAL_EXAMPLES` is set, the Crazy Small CPU runs as an additional digital
+holdout. The report (`target/pgo/pgo-report.json`, plus a table on stdout)
+records the revision, toolchain, host, and every fixture's per-round medians
+and ranges. A delta counts only when the per-round medians do not overlap;
+with overlapping ranges the verdict is noise. The checked-in report lives in
+[benches/release-performance.md](../benches/release-performance.md).
+
+The application harness accepts `--only a,b,c` after `--` to run only the
+named fixtures; `pgo.py` uses it to split the application suite into
+training and holdout.
 
 ## Source layout
 

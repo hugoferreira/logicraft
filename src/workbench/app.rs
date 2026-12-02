@@ -7,6 +7,8 @@ use super::{
     vec2,
 };
 
+use std::borrow::Cow;
+
 impl eframe::App for Workbench {
     fn logic(&mut self, ctx: &Context, frame: &mut eframe::Frame) {
         self.poll_snapshot(ctx, frame);
@@ -29,6 +31,10 @@ impl eframe::App for Workbench {
 
 impl Workbench {
     pub(super) fn draw(&mut self, ui: &mut Ui) {
+        if self.definition_edit.is_some() {
+            self.draw_definition_editor(ui);
+            return;
+        }
         let ctx = ui.ctx().clone();
         if self.held_control.is_some() && !ctx.input(|input| input.focused) {
             self.release_control();
@@ -115,7 +121,7 @@ impl Workbench {
             } else {
                 self.scope_panel(ui);
             }
-        } else if self.analysis == Some(Analysis::Truth) && self.module_view().is_none() {
+        } else if self.analysis == Some(Analysis::Truth) {
             egui::Panel::bottom("analysis")
                 .default_size(235.0)
                 .min_size(160.0)
@@ -135,18 +141,28 @@ impl Workbench {
         if self.pending.is_none() {
             if let Some(index) = self.example_browser.show(&ctx) {
                 self.action(
-                    Action::InstalledExample(ExampleLibrary::Digital, index),
+                    Action::InstalledExample {
+                        library: ExampleLibrary::Digital,
+                        index,
+                        revision: self.example_browser.revision(),
+                    },
                     &ctx,
                 );
             }
             if let Some(index) = self.circuitjs_browser.show(&ctx) {
                 self.action(
-                    Action::InstalledExample(ExampleLibrary::CircuitJs, index),
+                    Action::InstalledExample {
+                        library: ExampleLibrary::CircuitJs,
+                        index,
+                        revision: self.circuitjs_browser.revision(),
+                    },
                     &ctx,
                 );
             }
             self.live_input_dialog(&ctx);
             self.chip_layout_dialog(&ctx);
+            self.extraction_dialog(&ctx);
+            self.subcircuit_library_dialog(&ctx);
             self.finder_dialog(&ctx);
             self.import_report_dialog(&ctx);
             self.memory_dialog(&ctx);
@@ -189,50 +205,56 @@ pub(super) fn configure(ctx: &Context) {
     });
 }
 
-pub(super) fn shortcut_menu(ui: &mut Ui) {
+pub(super) fn keyboard_shortcuts() -> impl Iterator<Item = (&'static str, Cow<'static, str>)> {
     let command = if cfg!(target_os = "macos") {
         "⌘"
     } else {
         "Ctrl+"
     };
+    [
+        ("Select", "V"),
+        ("Select a region / add to selection", "Drag / Shift+drag"),
+        ("Toggle one item in the selection", "Shift+click"),
+        ("Nudge selection", "Arrow keys"),
+        ("Wire", "W"),
+        ("Pan", "H"),
+        ("Rotate / reverse", "R / Shift+R"),
+        ("Flip wire bend", "F"),
+        ("Cancel the current tool", "Esc"),
+        ("Delete selection", "Delete / Backspace"),
+        ("Run or pause", "Space"),
+        ("Step all clocks", "."),
+        ("Pulse selected or only clock", "C"),
+        ("Scope", "F6"),
+        ("Truth table", "F9"),
+        ("Fit to circuit", "0"),
+    ]
+    .into_iter()
+    .map(|(action, keys)| (action, Cow::Borrowed(keys)))
+    .chain(
+        [
+            ("Zoom in / out", format!("{command}+ / {command}−")),
+            ("Find component", format!("{command}F")),
+            ("Select all", format!("{command}A")),
+            (
+                "Cut / copy / paste",
+                format!("{command}X / {command}C / {command}V"),
+            ),
+            ("Duplicate selection", format!("{command}D")),
+            ("Undo / redo", format!("{command}Z / {command}Shift+Z")),
+        ]
+        .into_iter()
+        .map(|(action, keys)| (action, Cow::Owned(keys))),
+    )
+}
+
+pub(super) fn shortcut_menu(ui: &mut Ui) {
     egui::Grid::new("editor shortcuts")
         .spacing(vec2(22.0, 5.0))
         .show(ui, |ui| {
-            for (action, keys) in [
-                ("Select", "V"),
-                ("Select a region / add to selection", "Drag / Shift+drag"),
-                ("Toggle one item in the selection", "Shift+click"),
-                ("Nudge selection", "Arrow keys"),
-                ("Wire", "W"),
-                ("Pan", "H"),
-                ("Rotate / reverse", "R / Shift+R"),
-                ("Flip wire bend", "F"),
-                ("Cancel the current tool", "Esc"),
-                ("Delete selection", "Delete / Backspace"),
-                ("Run or pause", "Space"),
-                ("Step all clocks", "."),
-                ("Pulse selected or only clock", "C"),
-                ("Scope", "F6"),
-                ("Truth table", "F9"),
-                ("Fit to circuit", "0"),
-            ] {
+            for (action, keys) in keyboard_shortcuts() {
                 ui.label(action);
-                ui.monospace(keys);
-                ui.end_row();
-            }
-            for (action, keys) in [
-                ("Zoom in / out", format!("{command}+ / {command}−")),
-                ("Find component", format!("{command}F")),
-                ("Select all", format!("{command}A")),
-                (
-                    "Cut / copy / paste",
-                    format!("{command}X / {command}C / {command}V"),
-                ),
-                ("Duplicate selection", format!("{command}D")),
-                ("Undo / redo", format!("{command}Z / {command}Shift+Z")),
-            ] {
-                ui.label(action);
-                ui.monospace(keys);
+                ui.monospace(keys.as_ref());
                 ui.end_row();
             }
         });
@@ -478,7 +500,7 @@ impl Workbench {
                         if compact_table { "" } else { "Truth table" },
                         if compact_table { 32.0 } else { 109.0 },
                         self.analysis == Some(Analysis::Truth),
-                        editable,
+                        true,
                         "Generate a truth table (F9)",
                     )
                     .clicked()
@@ -509,13 +531,7 @@ impl Workbench {
             if std::mem::take(&mut finder.focus) {
                 field.request_focus();
             }
-            let query = finder.query.to_lowercase();
-            let matches: Vec<_> = circuit
-                .nodes
-                .iter()
-                .enumerate()
-                .filter(|(_, node)| ComponentFinder::matches(&query, node))
-                .collect();
+            let matches: Vec<_> = ComponentFinder::matching(&circuit.nodes, &finder.query).collect();
             if matches.is_empty() {
                 text(ui, "No matching components.", 12.0, MUTED);
             } else {

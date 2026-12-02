@@ -24,7 +24,8 @@ mod exact;
 mod kernel_properties;
 pub mod logic;
 mod matrix;
-use matrix::{Lu, Matrix, SparseRows, Stamp, refine_residual, stamp_current};
+use matrix::{Factorization, Lu, Matrix, SparseRows, Stamp, refine_residual, stamp_current};
+pub use matrix::FactorStats;
 #[cfg(test)]
 mod model_tests;
 mod models;
@@ -217,6 +218,8 @@ impl Sample {
         )
     }
 
+    /// Signed conventional current toward the lexicographically larger endpoint.
+    /// Scans F measured flow segments in O(F) time and O(1) auxiliary space.
     pub fn wire_current(&self, wire: Wire, coordinate: f32) -> Option<f64> {
         let Point(dx, dy) = wire.1 - wire.0;
         let axis = |Point(x, y)| if dx.abs() >= dy.abs() { x } else { y };
@@ -814,8 +817,8 @@ enum NonlinearReduction {
 }
 
 impl NonlinearReduction {
-    fn newton(matrix: &Matrix, branches: &[Option<Branch>]) -> Self {
-        newton_reduction::Reduction::new(matrix, branches)
+    fn newton(matrix: &Matrix, branches: &[Option<Branch>], factorization: Factorization) -> Self {
+        newton_reduction::Reduction::new(matrix, branches, factorization)
             .map_or(Self::None, |plan| Self::Newton(Box::new(plan)))
     }
 }
@@ -836,6 +839,7 @@ pub struct Solver {
     exact: Option<exact::StoragePlan>,
     exact_op_amp: Option<Box<op_amp::ExactDrive>>,
     reduce_diode: bool,
+    factorization: Factorization,
     nonlinear_reduction: NonlinearReduction,
     #[cfg(test)]
     reduced_newton_steps: u64,
@@ -854,14 +858,28 @@ pub struct Solver {
 
 impl Solver {
     pub fn new(circuit: &Circuit, settings: Settings) -> Self {
-        Self::with_diode_reduction(circuit, settings, false)
+        Self::with_reduction_options(circuit, settings, false, Factorization::Current)
     }
 
     pub fn experimental_diode_reduction(circuit: &Circuit, settings: Settings) -> Self {
-        Self::with_diode_reduction(circuit, settings, true)
+        Self::with_reduction_options(circuit, settings, true, Factorization::Current)
     }
 
-    fn with_diode_reduction(circuit: &Circuit, settings: Settings, reduce_diode: bool) -> Self {
+    /// Reduced Newton with the faer sparse factorization for the eliminated
+    /// linear block, instead of the current portable/sparse path. Only
+    /// available with the `faer` feature; without it the constructor does
+    /// not exist, so no shipped binary can select it.
+    #[cfg(feature = "faer")]
+    pub fn experimental_faer_reduction(circuit: &Circuit, settings: Settings) -> Self {
+        Self::with_reduction_options(circuit, settings, false, Factorization::Faer)
+    }
+
+    fn with_reduction_options(
+        circuit: &Circuit,
+        settings: Settings,
+        reduce_diode: bool,
+        factorization: Factorization,
+    ) -> Self {
         let mut solver = Self {
             flow_topology: wire_flow::Topology::default(),
             flow_shunts: Vec::new(),
@@ -878,6 +896,7 @@ impl Solver {
             exact: None,
             exact_op_amp: None,
             reduce_diode,
+            factorization,
             nonlinear_reduction: NonlinearReduction::None,
             #[cfg(test)]
             reduced_newton_steps: 0,
@@ -1120,12 +1139,17 @@ impl Solver {
         } else if self.exact.is_some() {
             NonlinearReduction::DeferredNewton
         } else {
-            NonlinearReduction::newton(matrix, &self.branches)
+            NonlinearReduction::newton(matrix, &self.branches, self.factorization)
         }
     }
 
     pub fn after_switch(&self, circuit: &Circuit) -> Self {
-        let mut next = Self::with_diode_reduction(circuit, self.settings, self.reduce_diode);
+        let mut next = Self::with_reduction_options(
+            circuit,
+            self.settings,
+            self.reduce_diode,
+            self.factorization,
+        );
         for (old, new) in self.branches.iter().zip(&mut next.branches) {
             if let (Some(old), Some(new)) = (old, new) {
                 new.inherit_history(old);
@@ -1158,6 +1182,17 @@ impl Solver {
         next.trace_history.clone_from(&self.trace_history);
         next.trace_history.resolve(&next.points);
         next
+    }
+
+    /// Stored factor values and approximate storage for the reduced-Newton
+    /// linear block, when this solver runs a Newton reduction. `None` for
+    /// full Newton, diode reduction, and a deferred reduction that has not
+    /// materialized yet (advance the solver once first).
+    pub fn linear_factor_stats(&self) -> Option<FactorStats> {
+        match &self.nonlinear_reduction {
+            NonlinearReduction::Newton(plan) => plan.linear_factor_stats(),
+            _ => None,
+        }
     }
 
     pub fn active(&self) -> bool {
@@ -1345,7 +1380,11 @@ impl Solver {
 
     fn solve_numeric_step(&mut self, held_models_prepared: bool) -> bool {
         if matches!(self.nonlinear_reduction, NonlinearReduction::DeferredNewton) {
-            self.nonlinear_reduction = NonlinearReduction::newton(&self.base, &self.branches);
+            self.nonlinear_reduction = NonlinearReduction::newton(
+                &self.base,
+                &self.branches,
+                self.factorization,
+            );
         }
         self.rhs.fill(0.0);
         for (branch, line) in self.branches.iter_mut().zip(&self.lines) {
@@ -2857,7 +2896,9 @@ mod tests {
         // Couple a retained nonlinear port to one eliminated unknown.
         matrix.add(Some(port), Some(15), 1.0);
         matrix.add(Some(15), Some(port), 1.0);
-        let mut plan = newton_reduction::Reduction::new(&matrix, &solver.branches).unwrap();
+        let mut plan =
+            newton_reduction::Reduction::new(&matrix, &solver.branches, Factorization::Current)
+                .unwrap();
         let mut rhs = [2.0; 16];
         rhs[port] = 3.0;
         rhs[15] = 3.0;

@@ -78,7 +78,7 @@ fn selector_layout_changes_keep_connected_wires_on_their_pins() {
         vec![mux.clone()],
         vec![
             Wire(Point(0, 40), Point(-100, 40)),
-            Wire(Point(20, 40), Point(20, 100)),
+            Wire(Point(20, 60), Point(20, 100)),
             Wire(Point(40, 20), Point(100, 20)),
         ],
     );
@@ -89,7 +89,7 @@ fn selector_layout_changes_keep_connected_wires_on_their_pins() {
         circuit.wires,
         [
             Wire(Point(0, 20), Point(-100, 40)),
-            Wire(Point(20, 0), Point(20, 100)),
+            Wire(Point(20, -20), Point(20, 100)),
             Wire(Point(40, 40), Point(100, 20)),
         ]
     );

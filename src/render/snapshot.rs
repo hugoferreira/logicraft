@@ -5,6 +5,7 @@ use std::sync::mpsc;
 use std::time::Duration;
 
 pub const WINDOW_SIZE: [f32; 2] = [1440.0, 900.0];
+pub const MIN_WINDOW_SIZE: [f32; 2] = [940.0, 650.0];
 
 pub fn write(path: &Path, image: &ColorImage) -> Result<(), String> {
     write_png(
@@ -57,6 +58,45 @@ pub fn render_png(
     Ok((png, [width, height]))
 }
 
+struct ReadbackLayout {
+    row_bytes: u32,
+    stride: u32,
+    buffer_size: u64,
+}
+
+fn readback_layout(
+    [width, height]: [u32; 2],
+    limits: &wgpu::Limits,
+) -> Result<ReadbackLayout, String> {
+    if width == 0 || height == 0 {
+        return Err("Screenshot width and height must be at least one pixel.".into());
+    }
+    let max_side = limits.max_texture_dimension_2d;
+    if width.max(height) > max_side {
+        return Err(format!(
+            "A {width} × {height} px screenshot exceeds the graphics device’s {max_side} px texture limit. Reduce the size or scale."
+        ));
+    }
+    let row_bytes = width
+        .checked_mul(4)
+        .ok_or("The screenshot row is too wide for the graphics copy layout.")?;
+    let stride = row_bytes
+        .checked_next_multiple_of(wgpu::COPY_BYTES_PER_ROW_ALIGNMENT)
+        .ok_or("The screenshot row is too wide for the graphics copy layout.")?;
+    let buffer_size = u64::from(stride) * u64::from(height);
+    if buffer_size > limits.max_buffer_size {
+        return Err(format!(
+            "A {width} × {height} px screenshot needs a {buffer_size}-byte readback buffer. The graphics device allows at most {} bytes. Reduce the size or scale.",
+            limits.max_buffer_size
+        ));
+    }
+    Ok(ReadbackLayout {
+        row_bytes,
+        stride,
+        buffer_size,
+    })
+}
+
 fn render_rgba(
     device: &wgpu::Device,
     queue: &wgpu::Queue,
@@ -67,6 +107,13 @@ fn render_rgba(
     let scale = output.pixels_per_point;
     let width = (window_size.x * scale).round() as u32;
     let height = (window_size.y * scale).round() as u32;
+    // A rejected frame still owns pending texture updates that must be discarded.
+    let ReadbackLayout {
+        row_bytes,
+        stride,
+        buffer_size,
+    } = readback_layout([width, height], &device.limits())
+        .inspect_err(|_| output.textures_delta.clear())?;
     let size = wgpu::Extent3d {
         width,
         height,
@@ -84,11 +131,9 @@ fn render_rgba(
         view_formats: &[],
     });
     let view = texture.create_view(&Default::default());
-    let row_bytes = width * 4;
-    let stride = row_bytes.next_multiple_of(wgpu::COPY_BYTES_PER_ROW_ALIGNMENT);
     let buffer = device.create_buffer(&wgpu::BufferDescriptor {
         label: Some("Screenshot readback"),
-        size: u64::from(stride) * u64::from(height),
+        size: buffer_size,
         usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
         mapped_at_creation: false,
     });
@@ -168,4 +213,35 @@ fn render_rgba(
         rgba.extend_from_slice(&row[..row_bytes]);
     }
     Ok((rgba, [width, height]))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn screenshot_limits_include_both_texture_axes_and_aligned_readback_rows() {
+        let mut limits = wgpu::Limits {
+            max_texture_dimension_2d: 128,
+            max_buffer_size: 1536,
+            ..Default::default()
+        };
+        let layout = readback_layout([65, 3], &limits).unwrap();
+        assert_eq!(
+            (layout.row_bytes, layout.stride, layout.buffer_size),
+            (260, 512, 1536)
+        );
+        limits.max_buffer_size -= 1;
+        assert!(
+            matches!(readback_layout([65, 3], &limits), Err(error) if error.contains("1536-byte readback"))
+        );
+        assert!(readback_layout([128, 1], &limits).is_ok());
+        for size in [[129, 1], [1, 129]] {
+            assert!(
+                matches!(readback_layout(size, &limits), Err(error) if error.contains("128 px texture limit"))
+            );
+        }
+        assert!(readback_layout([0, 1], &limits).is_err());
+        assert!(readback_layout([1, 0], &limits).is_err());
+    }
 }

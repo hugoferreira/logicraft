@@ -462,6 +462,7 @@ pub struct SpeakerOutput {
     pending: Vec<f32>,
     samples: Samples,
     device: Option<Result<host::Output, ()>>,
+    capture_only: bool,
     monitor: Arc<AudioMonitor>,
 }
 
@@ -471,6 +472,17 @@ impl SpeakerOutput {
             monitor,
             ..Self::default()
         }
+    }
+
+    pub(crate) fn capture_only(monitor: Arc<AudioMonitor>) -> Self {
+        Self {
+            capture_only: true,
+            ..Self::with_monitor(monitor)
+        }
+    }
+
+    pub(crate) fn is_capture_only(&self) -> bool {
+        self.capture_only
     }
 
     pub fn configure(
@@ -526,10 +538,12 @@ impl SpeakerOutput {
             self.device = None;
         } else if self.device.is_none() {
             self.monitor.generated.get_or_init(PcmHistory::default);
-            self.device = Some(host::Output::open(
-                Arc::clone(&self.samples),
-                Arc::clone(&self.monitor),
-            ));
+            if !self.capture_only {
+                self.device = Some(host::Output::open(
+                    Arc::clone(&self.samples),
+                    Arc::clone(&self.monitor),
+                ));
+            }
         }
     }
 

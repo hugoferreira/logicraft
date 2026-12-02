@@ -2,6 +2,7 @@
 
 pub mod analog;
 pub mod mcp;
+pub mod test_vectors;
 pub use render::{scene, snapshot};
 pub use storage::sdcard;
 pub mod workbench;

@@ -97,6 +97,8 @@ fn explicit_defaults() -> Vec<String> {
         destination: paths::Destination::Memory,
         explicit: true,
         definitions: Vec::new(),
+        subcircuit_settings: false,
+        selectors: false,
     };
     all_kinds()
         .filter(|&kind| kind != Kind::Subcircuit)
@@ -317,6 +319,7 @@ fn symbol_and_simulation_settings_round_trip() {
     let mut circuit = Circuit {
         symbol: Symbol {
             generic: true,
+            explicit_ports: true,
             layout: SymbolLayout::Custom,
             width: 7,
             pin_count: 16,
@@ -836,4 +839,66 @@ fn an_unconnected_inverted_input_of_a_version_1_document_gets_no_wire() {
     let circuit = Circuit::from_json(text).unwrap();
     // The tunnel sat on the old position of input 1; input 0 had nothing.
     assert_eq!(circuit.wires, [Wire(Point(180, 40), Point(200, 40))]);
+}
+
+/// A decoder whose select pin was wired from below at its version 4 position,
+/// inside the body on the row of the last output.
+#[test]
+fn a_select_pin_inside_the_body_moves_to_the_edge_and_is_saved_as_the_current_version() {
+    let text = r#"{"format":"logicraft","version":4,"domain":"digital",
+        "components":[{"kind":"decoder","at":[0,0],"selectorBits":2},
+                      {"kind":"input","at":[20,200],"label":"INDEX","bits":2}],
+        "wires":[[20,200,20,60]]}"#;
+    let circuit = Circuit::from_json(text).unwrap();
+    // The wire is cut back to the pin's new position below the body.
+    assert_eq!(circuit.wires, [Wire(Point(20, 200), Point(20, 80))]);
+    let saved = circuit.to_json();
+    assert!(saved.contains(&format!("\"version\": {VERSION}")), "{saved}");
+    assert_eq!(Circuit::from_json(&saved).unwrap(), circuit);
+
+    // A document without such a part keeps the version older builds read.
+    let plain = Circuit {
+        nodes: vec![Node::new(Kind::Input, Point(0, 0), "A")],
+        ..Default::default()
+    };
+    assert!(plain.to_json().contains("\"version\": 3"));
+}
+
+#[test]
+fn selector_migration_does_not_connect_a_legacy_wire_interior() {
+    use logicraft_circuit::circuit::topology::{Connectivity, ExpandedCircuit, ROOT_SCOPE};
+
+    let text = r#"{"format":"logicraft","version":4,"domain":"digital",
+        "components":[{"kind":"decoder","at":[0,0],"selectorBits":2},
+                      {"kind":"input","at":[-80,60],"label":"A","bits":2},
+                      {"kind":"output","at":[100,60],"label":"Y","bits":2}],
+        "wires":[[-80,60,100,60]]}"#;
+    let circuit = Circuit::from_json(text).unwrap();
+    let nets = Connectivity::new(&ExpandedCircuit::new(&circuit));
+    assert_ne!(nets.points[&(ROOT_SCOPE, Point(20, 80))], nets.points[&(ROOT_SCOPE, Point(-80, 60))]);
+}
+
+#[test]
+fn selector_migration_preserves_a_shared_legacy_contact() {
+    use logicraft_circuit::circuit::topology::{Connectivity, ExpandedCircuit, ROOT_SCOPE};
+
+    let text = r#"{"format":"logicraft","version":4,"domain":"digital",
+        "components":[{"kind":"decoder","at":[0,0],"selectorBits":2},
+                      {"kind":"decoder","at":[0,60],"selectorBits":2,"flipSelector":true},
+                      {"kind":"input","at":[20,200],"label":"A","bits":2}],
+        "wires":[[20,200,20,60]]}"#;
+    let circuit = Circuit::from_json(text).unwrap();
+    let nets = Connectivity::new(&ExpandedCircuit::new(&circuit));
+    let source = nets.points[&(ROOT_SCOPE, Point(20, 200))];
+    assert_eq!(nets.points[&(ROOT_SCOPE, Point(20, 80))], source);
+    assert_eq!(nets.points[&(ROOT_SCOPE, Point(20, 40))], source);
+}
+
+#[test]
+fn selector_free_documents_with_explicit_ports_stay_on_version_four() {
+    let mut circuit = Circuit::default();
+    circuit.symbol.explicit_ports = true;
+    let saved = circuit.to_json();
+    assert!(saved.contains("\"version\": 4"), "{saved}");
+    assert_eq!(Circuit::from_json(&saved).unwrap(), circuit);
 }

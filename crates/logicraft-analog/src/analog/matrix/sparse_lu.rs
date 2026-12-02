@@ -15,6 +15,19 @@ struct Row {
 }
 
 impl Factor {
+    /// Stored factor values: the off-diagonal entries plus one diagonal per
+    /// row, which lives in the row itself rather than in `entries`.
+    pub(super) fn entries(&self) -> usize {
+        self.entries.len() + self.rows.len()
+    }
+
+    /// Approximate factor storage: one index and one value per entry, plus
+    /// one row (four indices and a diagonal) and one row scale per row.
+    pub(super) fn bytes(&self) -> usize {
+        self.entries.len() * size_of::<(usize, f64)>()
+            + self.rows.len() * (4 * size_of::<usize>() + 2 * size_of::<f64>())
+    }
+
     pub(super) fn new(
         swaps: &[usize],
         row_scales: &[f64],

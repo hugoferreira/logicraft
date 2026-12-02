@@ -7,7 +7,7 @@
 use super::clock_inspector::{clock_settings, clock_status};
 use super::memory_inspector::{address_width, rom_contents, sd_image_choice, sd_image_status};
 use super::{
-    Action, AudioStatus, BORDER, ButtonMode, Command, KeyboardMode, KeypadMode, Kind, LIVE_SIGNALS,
+    Action, AudioStatus, BORDER, ButtonMode, KeyboardMode, KeypadMode, Kind, LIVE_SIGNALS,
     Node, NumberFormat, PROPERTIES, Property, PropertyDraft, RECTANGLE_SIZE, Response, Signal,
     Splitter, TEXT, Ui, Workbench, chip_inspector, chips, egui, entered, family, has_value_field,
     hint, inspector_card, inspector_section, keycapture, node_header, paint, section, signal_list,
@@ -33,6 +33,9 @@ use rows::{
 pub(in crate::workbench) enum Request {
     InspectModule,
     OpenModule,
+    EditDefinition,
+    MakeUnique,
+    Extract,
     TraceInstructions,
     BrowseMemory,
     SaveAudio,
@@ -72,13 +75,44 @@ pub(in crate::workbench) fn actions(
             node.module_usable(),
         );
         if editable && !module.built_in {
+            if module.embedded {
+                add(
+                    Request::EditDefinition,
+                    "Edit definition",
+                    "Change the schematic that every instance of this definition shares.",
+                    true,
+                );
+                add(
+                    Request::OpenModule,
+                    "Open a copy",
+                    "Open a copy of the definition as its own circuit, in place of this document.",
+                    true,
+                );
+            } else {
+                add(
+                    Request::OpenModule,
+                    "Open file",
+                    "Open the definition file in place of this document. Use File → Chip pin \
+                     layout there to edit the package.",
+                    true,
+                );
+            }
             add(
-                Request::OpenModule,
-                "Open definition",
-                "Use File → Chip pin layout to edit the package.",
+                Request::MakeUnique,
+                "Make unique",
+                "Give this instance its own editable copy of the definition, stored in this \
+                 document.",
                 true,
             );
         }
+    }
+    if editable && node.port_id().is_none() && node.parameter_id().is_none() {
+        add(
+            Request::Extract,
+            "Create subcircuit…",
+            "Replace the selection with a reusable block.",
+            true,
+        );
     }
     if node.kind == Kind::Mos6502 {
         add(
@@ -149,7 +183,8 @@ impl Workbench {
             request: None,
         };
 
-        digital_header(ui, &original);
+        let definition = self.definition_note(&original);
+        digital_header(ui, &original, definition.as_deref());
         module_status(ui, &original);
 
         inspector_section(ui, PROPERTIES);
@@ -159,8 +194,10 @@ impl Workbench {
                     self.property_row(ui, row, &mut edit);
                 }
             }
+            self.author_module_setting(ui, &mut edit.draft);
             edit.apply |= edit.fields.apply_row(ui, &original);
         });
+        module_parameters(ui, &mut edit);
         for &group in Group::ORDER {
             if group.applies(&edit.draft) {
                 ui.add_space(5.0);
@@ -191,7 +228,8 @@ impl Workbench {
     /// The Inspector of a component in a subcircuit view. Nothing is
     /// editable there.
     pub(super) fn module_node_inspector(&mut self, ui: &mut Ui, index: usize, node: &Node) {
-        digital_header(ui, node);
+        let definition = self.definition_note(node);
+        digital_header(ui, node, definition.as_deref());
         let mount = node.kind == Kind::SdCard
             && self.view_scope().is_some_and(|scope| {
                 inspector_section(ui, "SD IMAGE");
@@ -201,6 +239,11 @@ impl Workbench {
             action_row(ui, &actions(node, false, false)).or(mount.then_some(Request::MountSdImage));
 
         inspector_section(ui, LIVE_SIGNALS);
+        let pulse = node.kind == Kind::Clock
+            && self.instance_clock_path(index).is_ok()
+            && node.positioned_pins().next().is_some_and(|(_, point)| {
+                clock_status(ui, node, self.visible_signal(point), self.running)
+            });
         signal_list(ui, |ui| {
             if self.view_scope().is_some()
                 && let Some(title) = live_value_title(node)
@@ -227,7 +270,19 @@ impl Workbench {
                 );
             }
         });
-        if let Some(request) = request {
+        if matches!(node.kind, Kind::Input | Kind::DipSwitch)
+            && self.instance_input_available(index)
+            && ui
+                .button(if node.kind == Kind::Input && node.bits == 1 {
+                    "Toggle live value"
+                } else {
+                    "Set live value…"
+                })
+                .clicked()
+        {
+            self.activate_source(index);
+        }
+        if let Some(request) = request.or(pulse.then_some(Request::PulseClock)) {
             self.run_request(ui, request, index, node);
         }
     }
@@ -421,6 +476,20 @@ impl Workbench {
         false
     }
 
+    /// Where the definition of a user subcircuit is stored and how many
+    /// instances share it. `None` for other components.
+    fn definition_note(&self, node: &Node) -> Option<String> {
+        let module = node.module.as_ref().filter(|module| !module.built_in)?;
+        Some(if module.embedded {
+            match self.definition_instances(module) {
+                0 | 1 => "Stored in this document. This is its only instance.".to_owned(),
+                count => format!("Stored in this document. Shared by {count} instances."),
+            }
+        } else {
+            format!("Linked file: {}", module.path.display())
+        })
+    }
+
     /// Store an edited component through the edit path that records undo.
     fn commit_node(&mut self, ui: &Ui, index: usize, original: &Node, mut draft: Node) {
         if draft == *original {
@@ -447,6 +516,19 @@ impl Workbench {
                 ui.ctx().request_repaint();
             }
             Request::OpenModule => self.action(Action::OpenModule(index), ui.ctx()),
+            Request::EditDefinition => {
+                if let Some(module) = &node.module
+                    && let Err(error) = self.open_definition_editor(ui.ctx(), module.clone())
+                {
+                    self.notice = Some(error);
+                }
+            }
+            Request::Extract => self.start_extraction(),
+            Request::MakeUnique => {
+                if let Err(error) = self.make_definition_unique(index) {
+                    self.notice = Some(error);
+                }
+            }
             Request::TraceInstructions => self.trace_instructions(index, node),
             Request::BrowseMemory => self.browse_memory(index, node),
             Request::SaveAudio => {
@@ -458,19 +540,82 @@ impl Workbench {
             }
             Request::MountSdImage => {
                 let image = self.visible_circuit().nodes[index].sd_card.image.clone();
-                self.command(Command::MountSdImage {
-                    image,
-                    open: crate::sdcard::image_factory(),
-                });
+                self.insert_sd_image(image);
             }
-            Request::PulseClock => self.pulse_clock(index),
+            Request::PulseClock => self.pulse_visible_clock(index),
         }
+    }
+}
+
+fn module_parameters(ui: &mut Ui, edit: &mut Edit<'_>) {
+    let Some(module) = edit
+        .draft
+        .module
+        .as_ref()
+        .filter(|module| module.parameters().next().is_some())
+    else {
+        return;
+    };
+    inspector_section(ui, "PARAMETERS");
+    let values = &mut edit.fields.module_values;
+    let stored = edit.draft.parameter_overrides();
+    let mut apply = false;
+    let mut reset = false;
+    let mut replacement = None;
+    inspector_card(ui, |ui| {
+        for (node, id) in module.parameters() {
+            let effective = stored
+                .and_then(|overrides| overrides.get(&id).copied())
+                .unwrap_or(node.initial);
+            let input = values.entry(id).or_insert_with(|| effective.to_string());
+            ui.push_id(id, |ui| {
+                let field = Property::inspector(node.label.as_str()).text(ui, input, "");
+                apply |= entered(ui, &field);
+            });
+        }
+        ui.horizontal(|ui| {
+            apply |= ui.button("Apply parameters").clicked();
+            reset = ui.button("Use defaults").clicked();
+        });
+        if reset {
+            values.clear();
+        } else if apply {
+            let parsed = module
+                .parameters()
+                .map(|(node, id)| {
+                    crate::circuit::number(&values[&id])
+                        .map(|value| (id, value, node.initial))
+                        .ok_or_else(|| format!("{} needs an unsigned integer.", node.label))
+                })
+                .collect::<Result<Vec<_>, _>>()
+                .and_then(|values| {
+                    let values = values
+                        .into_iter()
+                        .filter_map(|(id, value, default)| {
+                            (value != default).then_some((id, value))
+                        })
+                        .collect();
+                    module.validate_overrides(&values)?;
+                    Ok(values)
+                });
+            match parsed {
+                Ok(values) => {
+                    replacement = Some((!values.is_empty()).then(|| {
+                        std::sync::Arc::new(crate::subcircuit::ModuleSetting::Overrides(values))
+                    }))
+                }
+                Err(error) => warning(ui, &error),
+            }
+        }
+    });
+    if let Some(setting) = if reset { Some(None) } else { replacement } {
+        edit.draft.module_setting = setting;
     }
 }
 
 /// The header of a digital component. A 74xx chip adds its operation and a
 /// link to its datasheet.
-fn digital_header(ui: &mut Ui, node: &Node) {
+fn digital_header(ui: &mut Ui, node: &Node, definition: Option<&str>) {
     let chip = node
         .module
         .as_ref()
@@ -491,6 +636,11 @@ fn digital_header(ui: &mut Ui, node: &Node) {
                 text(ui, chip.operation(), 12.0, TEXT);
                 ui.hyperlink_to("Open datasheet ↗", chip.datasheet())
                     .on_hover_text("Open the Texas Instruments PDF in your browser");
+            }
+            if let Some(definition) = definition {
+                ui.add_space(5.0);
+                section(ui, "DEFINITION");
+                text(ui, definition, 12.0, TEXT);
             }
         },
     );
@@ -536,4 +686,62 @@ fn action_row(ui: &mut Ui, actions: &[ActionButton]) -> Option<Request> {
         clicked
     })
     .inner
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::circuit::{Circuit, Point};
+    use crate::subcircuit::{Module, component};
+    use std::sync::Arc;
+
+    #[test]
+    fn definition_note_distinguishes_shared_embedded_and_linked_definitions() {
+        let linked = Arc::new(
+            Module::from_circuit(
+                "library/Level.logicraft".into(),
+                Circuit {
+                    nodes: vec![Node::new(Kind::Output, Point(80, 0), "Q")],
+                    ..Default::default()
+                },
+            )
+            .unwrap(),
+        );
+        let embedded = Arc::new(Module {
+            embedded: true,
+            ..(*linked).clone()
+        });
+        let ctx = egui::Context::default();
+        let mut workbench = Workbench::headless(&ctx, None);
+        workbench.load(
+            Circuit {
+                nodes: vec![
+                    component(linked, Point(0, 0)),
+                    component(embedded.clone(), Point(0, 200)),
+                    component(embedded, Point(0, 400)),
+                ],
+                ..Default::default()
+            },
+            "Top".into(),
+            None,
+        );
+        let note = |workbench: &Workbench, index| {
+            workbench.definition_note(&workbench.circuit.nodes[index])
+        };
+        assert_eq!(
+            note(&workbench, 0).as_deref(),
+            Some("Linked file: library/Level.logicraft")
+        );
+        assert_eq!(
+            note(&workbench, 1).as_deref(),
+            Some("Stored in this document. Shared by 2 instances.")
+        );
+        workbench.edit(|circuit| {
+            circuit.nodes.pop();
+        });
+        assert_eq!(
+            note(&workbench, 1).as_deref(),
+            Some("Stored in this document. This is its only instance.")
+        );
+    }
 }

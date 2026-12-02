@@ -1,5 +1,6 @@
 //! Reads a native document into a circuit.
 use super::*;
+use crate::subcircuit::ModuleSetting;
 use std::fmt;
 
 #[derive(Clone, Copy)]
@@ -288,6 +289,79 @@ enum Definition {
 #[derive(Default)]
 pub(super) struct Files {
     cache: HashMap<PathBuf, Result<Arc<Module>, String>>,
+    retained: Option<RetainedLinks>,
+}
+
+#[derive(Default)]
+struct RetainedLinks {
+    paths: HashMap<PathBuf, Arc<Module>>,
+    // Old MCP documents used the original basename. None marks a name
+    // shared by more than one path.
+    names: HashMap<String, Option<PathBuf>>,
+}
+
+impl Files {
+    // Scan N top-level components in expected O(N + P) time and space,
+    // where P is the total length of linked paths and old reference names.
+    pub(super) fn for_replacement(circuit: &Circuit) -> Self {
+        let mut retained = RetainedLinks::default();
+        for node in &circuit.nodes {
+            let Some(module) = node
+                .module
+                .as_ref()
+                .filter(|module| !module.embedded && !module.built_in)
+            else {
+                continue;
+            };
+            retained
+                .paths
+                .entry(module.path.clone())
+                .or_insert_with(|| Arc::clone(module));
+            retained
+                .names
+                .entry(node.original_id.clone())
+                .and_modify(|path| {
+                    if path.as_ref() != Some(&module.path) {
+                        *path = None;
+                    }
+                })
+                .or_insert_with(|| Some(module.path.clone()));
+        }
+        Self {
+            retained: Some(retained),
+            ..Self::default()
+        }
+    }
+}
+
+impl RetainedLinks {
+    fn find(
+        &self,
+        canonical: Option<&Path>,
+        reference: &Path,
+    ) -> Result<Option<&Arc<Module>>, String> {
+        if let Some(path) = canonical {
+            return Ok(self.paths.get(path));
+        }
+        if reference.file_name() != Some(reference.as_os_str()) {
+            return Ok(None);
+        }
+        match reference.to_str().and_then(|name| self.names.get(name)) {
+            Some(Some(path)) => Ok(self.paths.get(path)),
+            Some(None) => Err(format!(
+                "The subcircuit name {} is ambiguous. Use the individual file path.",
+                reference.display()
+            )),
+            None => Ok(None),
+        }
+    }
+}
+
+fn file_reference_error(error: ReferenceError) -> String {
+    match error {
+        ReferenceError::Cycle => "A subcircuit file refers back to itself.".into(),
+        ReferenceError::Depth => "Subcircuits are nested too deeply.".into(),
+    }
 }
 
 /// One document: its embedded definitions and the folder that relative
@@ -340,25 +414,54 @@ impl Scope<'_> {
         references: &References<'_>,
     ) -> Result<Arc<Module>, String> {
         let missing = || format!("Could not find subcircuit {reference}.");
-        let directory = self.directory.clone().ok_or_else(missing)?;
-        let path = directory
-            .join(paths::normalize_reference(reference).as_ref())
-            .canonicalize()
-            .map_err(|_| missing())?;
+        let normalized = paths::normalize_reference(reference);
+        let literal = Path::new(reference);
+        let reference = if literal.is_absolute() {
+            literal
+        } else {
+            Path::new(normalized.as_ref())
+        };
+        let candidate = match &self.directory {
+            Some(directory) => Some(directory.join(reference)),
+            None if self.files.retained.is_some() && reference.is_absolute() => {
+                Some(reference.to_owned())
+            }
+            None => None,
+        };
+        let retained = self
+            .files
+            .retained
+            .as_ref()
+            .filter(|_| references.is_root());
+        if let Some(module) =
+            retained.and_then(|retained| retained.paths.get(candidate.as_deref()?))
+        {
+            references
+                .file(&module.path)
+                .map_err(file_reference_error)?;
+            return Ok(Arc::clone(module));
+        }
+        let path = candidate
+            .as_deref()
+            .and_then(|candidate| candidate.canonicalize().ok());
+        if let Some(retained) = retained
+            && let Some(module) = retained.find(path.as_deref(), reference)?
+        {
+            references
+                .file(&module.path)
+                .map_err(file_reference_error)?;
+            return Ok(Arc::clone(module));
+        }
+        let path = path.ok_or_else(missing)?;
+        let child = references.file(&path).map_err(file_reference_error)?;
         if let Some(result) = self.files.cache.get(&path) {
             return result.clone();
         }
-        let result = match references.file(&path) {
-            Err(ReferenceError::Cycle) => {
-                return Err("A subcircuit file refers back to itself.".into());
-            }
-            Err(ReferenceError::Depth) => Err("Subcircuits are nested too deeply.".into()),
-            Ok(references) => (|| {
-                let text = read_text(&path)?;
-                let circuit = read_document(&text, path.parent(), self.files, &references)?;
-                Module::from_circuit(path.clone(), circuit).map(Arc::new)
-            })(),
-        };
+        let result = (|| {
+            let text = read_text(&path)?;
+            let circuit = read_document(&text, path.parent(), self.files, &child)?;
+            Module::from_circuit(path.clone(), circuit).map(Arc::new)
+        })();
         self.files.cache.insert(path, result.clone());
         result
     }
@@ -709,6 +812,9 @@ impl Scope<'_> {
                 *slot = Some(Arc::new(image));
             }
         }
+        if node.kind.read_only_memory() {
+            flag!("programMemory", node.program_memory);
+        }
         if let Some(image) = members.text("sdImage")? {
             node.sd_card.image = paths::resolve_image(self.directory.as_deref(), image);
         }
@@ -737,6 +843,40 @@ impl Scope<'_> {
         }
         flag!("unsupportedOptions", node.unsupported_options);
         node.test_data = members.text("testData")?.map(Arc::from);
+        let port = members.unsigned("portId")?;
+        let parameter = members.unsigned("parameterId")?;
+        let overrides = members.object("parameters")?;
+        node.module_setting = match (port, parameter, overrides) {
+            (None, None, None) => None,
+            (Some(id), None, None)
+                if id != 0 && matches!(kind, Kind::Input | Kind::Output | Kind::Clock) =>
+            {
+                Some(Arc::new(ModuleSetting::Port(id)))
+            }
+            (None, Some(id), None) if id != 0 && kind == Kind::Constant => {
+                Some(Arc::new(ModuleSetting::Parameter(id)))
+            }
+            (None, None, Some(map)) if kind == Kind::Subcircuit => {
+                let mut values = std::collections::BTreeMap::new();
+                let mut encoded = Members { map, owner };
+                for key in encoded.map.keys().cloned().collect::<Vec<_>>() {
+                    let id = key
+                        .parse::<u64>()
+                        .ok()
+                        .filter(|&id| id != 0)
+                        .ok_or_else(|| format!("Invalid parameter ID on {owner}: {key}."))?;
+                    let value = encoded.unsigned(&key)?.unwrap();
+                    if values.insert(id, value).is_some() {
+                        return Err(format!("Duplicate parameter ID on {owner}: {key}."));
+                    }
+                }
+                if let Some(module) = &node.module {
+                    module.validate_overrides(&values)?;
+                }
+                Some(Arc::new(ModuleSetting::Overrides(values)))
+            }
+            _ => return members.fail("subcircuit setting", "valid for this type of component"),
+        };
         members.finish()?;
         Ok(node)
     }
@@ -790,6 +930,9 @@ impl Scope<'_> {
             if let Some(generic) = symbol.boolean("generic")? {
                 target.generic = generic;
             }
+            if let Some(explicit_ports) = symbol.boolean("explicitPorts")? {
+                target.explicit_ports = explicit_ports;
+            }
             if let Some(layout) = symbol.text("layout")? {
                 target.layout = SymbolLayout::from_id(&layout);
             }
@@ -815,6 +958,20 @@ impl Scope<'_> {
                 }
             }
             symbol.finish()?;
+        }
+        match members.take("subcircuits") {
+            Some(Value::Array(names)) if circuit.analog.is_none() => {
+                let mut seen = std::collections::HashSet::new();
+                for name in names {
+                    let Some(name) = name.as_str().filter(|name| seen.insert(name.to_string()))
+                    else {
+                        return members.fail("subcircuits", "a list of distinct definition names");
+                    };
+                    circuit.subcircuits.push(self.definition(name, references)?);
+                }
+            }
+            None => {}
+            Some(_) => return members.fail("subcircuits", "a list of digital definition names"),
         }
         match members.take("components") {
             Some(Value::Array(components)) => {
@@ -851,6 +1008,9 @@ impl Scope<'_> {
         members.finish()?;
         if self.version <= LAST_OFFSET_INVERTED_PINS {
             circuit.connect_moved_pins();
+        }
+        if self.version <= LAST_INNER_SELECTORS {
+            circuit.connect_moved_selectors();
         }
         if self.version <= LAST_ANALOG_CONTACTS_ALONG_WIRES && circuit.analog.is_some() {
             // Keep what was connected: split each wire where something touched it.

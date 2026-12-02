@@ -2,6 +2,8 @@
 
 #[cfg(target_os = "macos")]
 mod accelerate;
+#[cfg(feature = "faer")]
+mod faer;
 mod sparse_lu;
 
 #[cfg(test)]
@@ -252,9 +254,19 @@ impl SparseRows {
         Self { offsets, entries }
     }
 
-    pub(super) fn factor_cached(self) -> Option<Lu> {
-        let size = self.offsets.len() - 1;
-        Some(Lu::from_sparse_rows(self, None)?.into_cached(size))
+    pub(super) fn factor_cached_with(self, factorization: Factorization) -> Option<Lu> {
+        let size = self.len();
+        Some(Lu::from_sparse_rows_with(self, None, factorization)?.into_cached(size))
+    }
+
+    /// Number of rows (and columns: the rows always describe a square system).
+    pub(super) fn len(&self) -> usize {
+        self.offsets.len() - 1
+    }
+
+    /// Number of stored entries across all rows.
+    pub(super) fn nnz(&self) -> usize {
+        self.entries.len()
     }
 
     fn factor_portable(&self, scales: Vec<f64>) -> Option<LuKernel> {
@@ -381,6 +393,26 @@ pub(super) fn refine_residual<C>(
     None
 }
 
+/// Which factorization the reduced-Newton linear block uses. `Current` is
+/// the existing portable/sparse path; `Faer` is the faer evaluation.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum Factorization {
+    Current,
+    #[cfg(feature = "faer")]
+    Faer,
+}
+
+/// Stored factor values and approximate storage for a factorization, for
+/// comparing factorizations. `kernel` names the factorization that produced
+/// the factor; `entries` counts stored factor values as held (dense: all
+/// cells; sparse: off-diagonal entries plus the diagonals; faer: the L
+/// entries without its unit diagonal plus the U entries with its diagonal).
+pub struct FactorStats {
+    pub kernel: &'static str,
+    pub entries: usize,
+    pub bytes: usize,
+}
+
 pub(super) struct Lu {
     kernel: LuKernel,
     residual: Option<SparseRows>,
@@ -394,10 +426,29 @@ enum LuKernel {
     #[cfg(target_os = "macos")]
     Accelerate(accelerate::Factor),
     Sparse(sparse_lu::Factor),
+    #[cfg(feature = "faer")]
+    Faer(Box<faer::FaerFactor>),
 }
 
 impl Lu {
     fn from_sparse_rows(residual: SparseRows, dense: Option<&Matrix>) -> Option<Self> {
+        Self::from_sparse_rows_with(residual, dense, Factorization::Current)
+    }
+
+    fn from_sparse_rows_with(
+        residual: SparseRows,
+        dense: Option<&Matrix>,
+        factorization: Factorization,
+    ) -> Option<Self> {
+        #[cfg(feature = "faer")]
+        if factorization == Factorization::Faer
+            && let Some(factor) = faer::FaerFactor::new(&residual)
+        {
+            return Some(Self {
+                kernel: LuKernel::Faer(Box::new(factor)),
+                residual: Some(residual),
+            });
+        }
         let scales = residual.maxima()?;
         #[cfg(target_os = "macos")]
         if scales.len() >= DENSE_KERNEL_MIN_SIZE
@@ -429,6 +480,8 @@ impl Lu {
                 #[cfg(target_os = "macos")]
                 LuKernel::Accelerate(kernel) => kernel.sparse(),
                 LuKernel::Sparse(_) => unreachable!(),
+                #[cfg(feature = "faer")]
+                LuKernel::Faer(_) => None,
             };
             if let Some(sparse) = sparse {
                 self.kernel = LuKernel::Sparse(sparse);
@@ -437,8 +490,33 @@ impl Lu {
         self
     }
 
+    /// Stored factor values and approximate storage, when the kernel exposes
+    /// its factor. `None` for the Accelerate kernel, which is opaque.
+    pub(super) fn stats(&self) -> Option<FactorStats> {
+        match &self.kernel {
+            LuKernel::Portable { matrix, .. } => Some(FactorStats {
+                kernel: "portable",
+                entries: matrix.size * matrix.size,
+                bytes: matrix.size * matrix.size * size_of::<f64>(),
+            }),
+            #[cfg(target_os = "macos")]
+            LuKernel::Accelerate(_) => None,
+            LuKernel::Sparse(factor) => Some(FactorStats {
+                kernel: "sparse",
+                entries: factor.entries(),
+                bytes: factor.bytes(),
+            }),
+            #[cfg(feature = "faer")]
+            LuKernel::Faer(factor) => Some(FactorStats {
+                kernel: "faer",
+                entries: factor.entries(),
+                bytes: factor.bytes(),
+            }),
+        }
+    }
+
     // The caller certifies the final solution after using the factored system.
-    pub(super) fn solve_in_place(&self, x: &mut [f64]) -> bool {
+    pub(super) fn solve_in_place(&mut self, x: &mut [f64]) -> bool {
         self.kernel.solve(x)
     }
 
@@ -499,6 +577,8 @@ impl Lu {
             #[cfg(target_os = "macos")]
             LuKernel::Accelerate(_) => true,
             LuKernel::Sparse(_) => true,
+            #[cfg(feature = "faer")]
+            LuKernel::Faer(_) => true,
         };
         if use_portable
             && let Some(rows) = &self.residual
@@ -539,12 +619,14 @@ impl Lu {
 }
 
 impl LuKernel {
-    fn solve(&self, x: &mut [f64]) -> bool {
+    fn solve(&mut self, x: &mut [f64]) -> bool {
         let (matrix, swaps) = match self {
             Self::Portable { matrix, swaps } => (matrix, swaps),
             #[cfg(target_os = "macos")]
             Self::Accelerate(factor) => return factor.solve(x),
             Self::Sparse(factor) => return factor.solve(x),
+            #[cfg(feature = "faer")]
+            Self::Faer(factor) => return factor.solve(x),
         };
         let n = matrix.size;
         for (k, &pivot) in swaps.iter().enumerate() {
@@ -606,7 +688,7 @@ mod tests {
                 .map(|row| row.iter().zip(&expected).map(|(a, b)| a * b).sum())
                 .collect();
             let mut factor = SparseRows::from_matrix(&matrix, |_, _| true)
-                .factor_cached()
+                .factor_cached_with(Factorization::Current)
                 .unwrap();
             let mut output = vec![0.0; size];
             let mut correction = vec![0.0; size];
@@ -756,5 +838,96 @@ mod tests {
         stamp_current(&mut rhs, [pin, pin], 1e12);
         assert_eq!(matrix.cells, [1e-12]);
         assert_eq!(rhs, [1e-12]);
+    }
+
+    fn sparse_test_matrix() -> Matrix {
+        // Diagonally dominant and sparse, so both the faer and portable
+        // kernels factor it exactly.
+        let mut matrix = Matrix::zero(6);
+        for (row, column, value) in [
+            (0, 0, 4.0),
+            (0, 2, 1.0),
+            (0, 5, -1.0),
+            (1, 1, 5.0),
+            (1, 3, 2.0),
+            (2, 0, 1.0),
+            (2, 2, 6.0),
+            (2, 4, 1.0),
+            (3, 1, 1.0),
+            (3, 3, 4.0),
+            (3, 5, 1.0),
+            (4, 2, 2.0),
+            (4, 4, 5.0),
+            (5, 0, 1.0),
+            (5, 3, 1.0),
+            (5, 5, 7.0),
+        ] {
+            matrix.cells[row * 6 + column] = value;
+        }
+        matrix
+    }
+
+    #[test]
+    #[cfg(feature = "faer")]
+    fn faer_factor_matches_portable() {
+        let matrix = sparse_test_matrix();
+        let rhs = [1.0, 2.0, 3.0, 4.0, 5.0, 6.0];
+        let mut correction = vec![0.0; 6];
+        let mut faer = SparseRows::from_matrix(&matrix, |_, _| true)
+            .factor_cached_with(Factorization::Faer)
+            .unwrap();
+        let mut portable = SparseRows::from_matrix(&matrix, |_, _| true)
+            .factor_cached_with(Factorization::Current)
+            .unwrap();
+        let mut x_faer = rhs;
+        let mut x_portable = rhs;
+        assert!(faer.solve_sparse_checked(&rhs, &mut x_faer, &mut correction));
+        assert!(portable.solve_sparse_checked(&rhs, &mut x_portable, &mut correction));
+        for (actual, expected) in x_faer.iter().zip(&x_portable) {
+            assert!((actual - expected).abs() <= 1e-12, "{actual} vs {expected}");
+        }
+        let stats = faer.stats().unwrap();
+        assert_eq!(stats.kernel, "faer");
+        assert!(stats.entries > 0 && stats.bytes > 0);
+    }
+
+    #[test]
+    #[cfg(feature = "faer")]
+    fn faer_solve_failure_falls_back_to_portable() {
+        // A faer factor of one matrix paired with another matrix's residual
+        // rows: the residual check fails on the faer solve, so the certified
+        // solve rebuilds the portable kernel from the residual rows.
+        let matrix = sparse_test_matrix();
+        let mut other = Matrix::zero(6);
+        for row in 0..6 {
+            other.cells[row * 6 + row] = 3.0 + row as f64;
+            other.cells[row * 6 + (row + 1) % 6] = 1.0;
+        }
+        let rows = SparseRows::from_matrix(&other, |_, _| true);
+        let factor =
+            faer::FaerFactor::new(&SparseRows::from_matrix(&matrix, |_, _| true)).unwrap();
+        let mut lu = Lu {
+            kernel: LuKernel::Faer(Box::new(factor)),
+            residual: Some(rows),
+        };
+        let rhs = [1.0, 2.0, 3.0, 4.0, 5.0, 6.0];
+        let mut x = rhs;
+        let mut correction = vec![0.0; 6];
+        assert!(lu.solve_sparse_checked(&rhs, &mut x, &mut correction));
+        assert!(matches!(lu.kernel, LuKernel::Portable { .. }));
+        let check_rows = SparseRows::from_matrix(&other, |_, _| true);
+        let mut out = vec![0.0; 6];
+        assert!(check_rows.check(&rhs, &x, &mut out));
+    }
+
+    #[test]
+    #[cfg(feature = "faer")]
+    fn singular_rows_return_none_for_faer() {
+        let mut matrix = Matrix::zero(4);
+        matrix.cells[0] = 1.0;
+        matrix.cells[5] = 1.0;
+        // Rows 2 and 3 are zero: singular, so neither kernel can factor it.
+        let rows = SparseRows::from_matrix(&matrix, |_, _| true);
+        assert!(rows.factor_cached_with(Factorization::Faer).is_none());
     }
 }

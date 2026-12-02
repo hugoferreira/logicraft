@@ -43,6 +43,32 @@
         "UnityGainBandwidth": 1000000.0
       },
       "revision": 1
+    },
+    {
+      "enabledEffects": [
+        "FiniteGain",
+        "OutputSwing",
+        "CurrentLimit",
+        "CommonMode",
+        "Bandwidth",
+        "SlewRate"
+      ],
+      "family": "opAmp",
+      "id": 3,
+      "name": "LM101A",
+      "parameters": {
+        "Gain": 160000.0,
+        "HighCommonModeHeadroom": 0.0,
+        "HighHeadroom": 0.8,
+        "LowCommonModeHeadroom": 2.0,
+        "LowHeadroom": 0.8,
+        "NegativeSlewRate": 0.5,
+        "PositiveSlewRate": 0.5,
+        "SinkLimit": 0.025,
+        "SourceLimit": 0.025,
+        "UnityGainBandwidth": 1000000.0
+      },
+      "revision": 1
     }
   ],
   "version": 1

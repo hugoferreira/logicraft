@@ -9,16 +9,18 @@ use crate::widgets::SIGNAL_ROW_HEIGHT;
 
 impl Workbench {
     pub(in crate::workbench) fn live_input_dialog(&mut self, ctx: &Context) {
-        let Some(edit) = &mut self.live_input else {
+        let Some(index) = self.live_input.as_ref().map(|edit| edit.index) else {
             return;
         };
-        let index = edit.index;
-        let node = &self.circuit.nodes[index];
+        let node = &self.visible_circuit().nodes[index];
         let width = node.bits;
+        let can_float = node.can_float();
+        let title = format!("Set {}", node.display_label());
+        let edit = self.live_input.as_mut().unwrap();
         let mut result = None;
         let dialog = egui::Modal::new(egui::Id::new("live input value")).show(ctx, |ui| {
             ui.set_min_width(265.0);
-            ui.heading(format!("Set {}", node.display_label()));
+            ui.heading(title);
             text(ui, format!("{width}-bit value"), 13.0, MUTED);
             let field = ui.add(
                 egui::TextEdit::singleline(&mut edit.value)
@@ -46,7 +48,7 @@ impl Workbench {
                 if confirmed && let Some(value) = value {
                     result = Some(Some(Signal::Bits(value, width)));
                 }
-                if node.can_float() && ui.button("Set Z").clicked() {
+                if can_float && ui.button("Set Z").clicked() {
                     result = Some(Some(Signal::Z));
                 }
                 if ui.button("Cancel").clicked() {
@@ -55,7 +57,7 @@ impl Workbench {
             });
         });
         if let Some(signal) = result.flatten() {
-            self.set_live_input(index, signal);
+            self.set_visible_input(index, signal);
         }
         if result.is_some() || dialog.should_close() {
             self.live_input = None;
