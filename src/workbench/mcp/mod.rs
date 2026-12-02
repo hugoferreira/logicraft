@@ -73,15 +73,30 @@ impl Workbench {
     /// Runs tool `name` and returns its MCP result. A failure is a result
     /// flagged as an error.
     pub fn mcp_call(&mut self, env: &Env<'_>, name: &str, args: &Value) -> Value {
+        self.mcp_call_with_content(env, name, args, false)
+    }
+
+    pub(crate) fn mcp_call_with_content(
+        &mut self,
+        env: &Env<'_>,
+        name: &str,
+        args: &Value,
+        structured_only: bool,
+    ) -> Value {
         let empty = Map::new();
         let args = args.as_object().unwrap_or(&empty);
         let mut result = match self.mcp_dispatch(env, name, args) {
             Ok(Outcome::Json(value)) => {
-                let mut result = text_result(value.to_string(), false);
-                if outputs::schema(name).is_some() {
-                    result["structuredContent"] = value;
+                let structured = outputs::schema(name).is_some();
+                if structured && structured_only {
+                    json!({"content": [], "structuredContent": value})
+                } else {
+                    let mut result = text_result(value.to_string(), false);
+                    if structured {
+                        result["structuredContent"] = value;
+                    }
+                    result
                 }
-                result
             }
             Ok(Outcome::Image(png, caption)) => image_result(&png, "image/png", caption),
             Err(message) => text_result(message, true),

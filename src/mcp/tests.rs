@@ -137,16 +137,26 @@ fn an_authorised_client_drives_the_window_between_its_frames() {
             "add_components",
             json!({"components": [{"kind": "clock", "at": [40, 40]}]}),
         );
+        let compact = client.request(
+            "tools/call",
+            json!({
+                "name": "read_signals", "arguments": {"components": [0]},
+                "_meta": {"logicraft.app/structuredOnly": true},
+            }),
+        );
         let failed = client.call("update_component", json!({"component": 9, "set": {}}));
         let document = client.request("resources/read", json!({"uri": "logicraft://circuit"}));
-        (refused, server, tools, emptied, placed, failed, document)
+        (
+            refused, server, tools, emptied, placed, compact, failed, document,
+        )
     });
     // The interface thread answers between frames.
     while !client.is_finished() {
         inbox.answer(&mut editor, &ctx, None);
         std::thread::sleep(Duration::from_millis(1));
     }
-    let (refused, server, tools, emptied, placed, failed, document) = client.join().unwrap();
+    let (refused, server, tools, emptied, placed, compact, failed, document) =
+        client.join().unwrap();
 
     assert_eq!(refused, [401, 401]);
     assert_eq!(server["result"]["serverInfo"]["name"], "logicraft");
@@ -167,6 +177,19 @@ fn an_authorised_client_drives_the_window_between_its_frames() {
     // With a window, a reply ends with what is selected in it.
     assert!(
         placed["content"][1]["text"]
+            .as_str()
+            .unwrap()
+            .contains("components [0]")
+    );
+    let compact = &compact["result"];
+    assert_eq!(
+        compact["structuredContent"]["components"][0]["component"],
+        0
+    );
+    let content = compact["content"].as_array().unwrap();
+    assert_eq!(content.len(), 1);
+    assert!(
+        content[0]["text"]
             .as_str()
             .unwrap()
             .contains("components [0]")

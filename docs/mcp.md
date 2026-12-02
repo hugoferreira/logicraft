@@ -218,7 +218,7 @@ Use `subcircuit {"action":"open_document","component":0}` from the main circuit 
 
 Keyboard input in a live subcircuit tab goes to the instance shown in that tab. Typing changes the running simulation and leaves the saved circuit and undo history intact.
 
-- Tool listings advertise `outputSchema` for component discovery, signal readings, step, reroute, scope configuration and capture control, and subcircuits. Successful replies for those tools include the corresponding `structuredContent` object alongside the equivalent JSON text.
+- Tool listings advertise `outputSchema` for component discovery, signal readings, step, reroute, scope configuration and capture control, and subcircuits. Successful replies for those tools include the corresponding `structuredContent` object alongside the equivalent JSON text. Clients that read structured results directly can set `params._meta["logicraft.app/structuredOnly"]` to `true` on `tools/call` to omit the JSON text copy. Text-only tools, errors, image blocks, and window selection notes still use content blocks.
 
 - A session without a window is its own editor. It does not attach to a Logicraft window that is already open. To act on an open window, start that window with `--mcp-http`.
 - The server sends no progress notifications, does not cancel a running call, and has no prompts. `logicraft://circuit` is the only resource, without subscriptions or change notifications.

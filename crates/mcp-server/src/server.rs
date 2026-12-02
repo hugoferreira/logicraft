@@ -172,6 +172,17 @@ pub trait Tools {
         let _ = progress;
         self.call(name, args)
     }
+    /// Run a tool with the optional MCP request metadata available to the app.
+    fn call_with_metadata(
+        &mut self,
+        name: &str,
+        args: &Value,
+        metadata: &Value,
+        progress: Option<&ProgressReporter>,
+    ) -> Value {
+        let _ = metadata;
+        self.call_with_progress(name, args, progress)
+    }
     /// Called when the client sends `notifications/cancelled` for `request_id` (with an optional
     /// `reason`). Default does nothing.
     fn cancel(&mut self, request_id: &Value, reason: Option<&str>) {
@@ -503,7 +514,7 @@ impl<T: Tools> Server<T> {
                 check_arguments(definition.as_slice(), name, &args).map_err(|e| (INVALID_PARAMS, e))?;
                 let progress =
                     progress_token(params).and_then(|token| self.notifier.as_ref().and_then(|emit| ProgressReporter::new(token, Arc::clone(emit))));
-                Ok(self.tools.call_with_progress(name, &args, progress.as_ref()))
+                Ok(self.tools.call_with_metadata(name, &args, &params["_meta"], progress.as_ref()))
             }
             "resources/list" => Ok(json!({"resources": self.tools.resources()})),
             "resources/templates/list" => Ok(json!({"resourceTemplates": self.tools.resource_templates()})),

@@ -600,3 +600,43 @@ fn revised_tools_advertise_schemas_and_preserve_text_alongside_structured_result
     }
     assert!(server.finish());
 }
+
+#[test]
+fn structured_clients_can_skip_the_text_copy_without_changing_other_calls() {
+    let mut server = Server::ready();
+    for (name, arguments) in [
+        ("describe_component", json!({"kinds": ["mux", "clock"]})),
+        ("get_status", json!({})),
+        ("step", json!({"observe": {"components": [9999]}})),
+    ] {
+        let reply = server.request(
+            "tools/call",
+            json!({
+                "name": name, "arguments": arguments,
+                "_meta": {"logicraft.app/structuredOnly": true},
+            }),
+        );
+        let result = &reply["result"];
+        match name {
+            "describe_component" => {
+                assert_eq!(result["content"], json!([]));
+                assert_eq!(
+                    result["structuredContent"]["components"]
+                        .as_array()
+                        .unwrap()
+                        .len(),
+                    2
+                );
+                let legacy = server.result(name, arguments);
+                assert_eq!(legacy["structuredContent"], result["structuredContent"]);
+                assert!(legacy["content"][0]["text"].is_string());
+            }
+            "get_status" => assert!(result["content"][0]["text"].is_string()),
+            _ => {
+                assert_eq!(result["isError"], true);
+                assert!(result["content"][0]["text"].is_string());
+            }
+        }
+    }
+    assert!(server.finish());
+}
