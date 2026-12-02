@@ -201,3 +201,19 @@ fn selected_step_observes_the_matching_edge_in_its_instance() {
     open_clocks(&mut session, 1);
     assert_level(&mut session, 0, 0);
 }
+
+#[test]
+fn root_clock_selection_advances_only_that_clock() {
+    let mut session = Session::new();
+    session.call("new_circuit", json!({}));
+    session.call("add_components", json!({"components": [
+        {"kind": "clock", "at": [0, 0], "realtime": false},
+        {"kind": "clock", "at": [120, 0], "realtime": false},
+    ]}));
+    let stepped = session.call("step", json!({
+        "clock": 1, "edge": "rising", "observe": {"components": [0, 1]},
+    }));
+    let values = stepped["observation"]["components"].as_array().unwrap();
+    assert_eq!(values[0]["value"]["value"], 0);
+    assert_eq!(values[1]["value"]["value"], 1);
+}

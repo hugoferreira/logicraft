@@ -1348,7 +1348,11 @@ impl Simulator {
 
     /// Resolves a locally driven one-bit clock, including at the root.
     pub fn instance_clock_index(&self, instance: &[usize], node: usize) -> Option<usize> {
-        let scope = self.scope(instance)?;
+        let scope = if instance.is_empty() {
+            ROOT_SCOPE
+        } else {
+            self.scope(instance)?
+        };
         let index = self.runtime_index((scope, node))?;
         let entry = &self.nodes[index];
         (entry.node.kind == Kind::Clock && entry.node.bits == 1 && !entry.driven_in_parent())
