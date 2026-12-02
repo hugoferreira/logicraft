@@ -217,3 +217,24 @@ fn root_clock_selection_advances_only_that_clock() {
     assert_eq!(values[0]["value"]["value"], 0);
     assert_eq!(values[1]["value"]["value"], 1);
 }
+
+#[test]
+fn selected_clock_edges_get_separate_scope_timestamps() {
+    let mut session = Session::new();
+    session.call("new_circuit", json!({}));
+    session.call("add_components", json!({"components": [
+        {"kind": "clock", "at": [0, 0], "realtime": false},
+    ]}));
+    session.editor.runtime = crate::runtime::Runtime::spawn(
+        session.editor.circuit.clone(), false, || {},
+    );
+    session.call("scope_configure", json!({"open": true}));
+    session.call("step", json!({"clock": 0, "edge": "rising", "count": 2}));
+    let capture = session.call("scope_read", json!({"last": 3}));
+    let rows = capture["rows"].as_array().unwrap();
+    let levels: Vec<_> = rows.iter().map(|row| row["values"][0].as_str().unwrap()).collect();
+    assert_eq!(levels, ["1", "0", "1"]);
+    assert!(rows.windows(2).all(|pair| {
+        pair[0]["time_s"].as_f64().unwrap() < pair[1]["time_s"].as_f64().unwrap()
+    }), "{rows:?}");
+}

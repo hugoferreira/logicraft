@@ -181,10 +181,10 @@ pub enum Command {
     },
     Step,
     StepClock {
-        instance: Vec<usize>,
+        instance: Arc<[usize]>,
         node: usize,
-        count: usize,
-        high: Option<bool>,
+        /// If present, toggle only from this source level.
+        when_high: Option<bool>,
     },
     ToggleAnalogSwitch(usize),
     AnalogSwitchPressed(usize, bool),
@@ -735,27 +735,18 @@ impl Engine {
                 self.settle(now);
                 self.restart_audio(now);
             }
-            Command::StepClock {
-                instance,
-                node,
-                count,
-                high,
-            } => {
+            Command::StepClock { instance, node, when_high } => {
                 let Some(index) = self.sim.instance_clock_index(&instance, node) else {
                     return;
                 };
                 self.pause_for_step(now);
-                for _ in 0..count {
-                    let level = self.sim.toggle_clock(index);
+                if when_high.is_none_or(|high| {
+                    self.sim.source_value(index) == Signal::Bits(u64::from(high), 1)
+                }) {
+                    self.sim.toggle_clock(index);
                     self.settle(now);
-                    if let Some(high) = high
-                        && level != Signal::Bits(u64::from(high), 1)
-                    {
-                        self.sim.toggle_clock(index);
-                        self.settle(now);
-                    }
+                    self.restart_audio(now);
                 }
-                self.restart_audio(now);
             }
             Command::Pulse(index) => {
                 if !self.toggle_input(index) {

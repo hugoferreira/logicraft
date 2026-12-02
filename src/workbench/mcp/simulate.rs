@@ -14,6 +14,7 @@ use eframe::egui;
 use serde_json::{Value, json};
 use std::collections::{HashMap, HashSet};
 use std::path::Path;
+use std::sync::Arc;
 
 const MAX_STEPS: usize = 100_000;
 
@@ -26,6 +27,22 @@ struct SignalProbes {
 impl SignalProbes {
     fn needs_flow(&self, editor: &Workbench) -> bool {
         !self.wires.is_empty() && !editor.analog_flow_sampling
+    }
+}
+
+struct ClockStep {
+    instance: Arc<[usize]>,
+    node: usize,
+    edge_high: Option<bool>,
+}
+
+impl ClockStep {
+    fn toggle(&self, when_high: Option<bool>) -> Command {
+        Command::StepClock {
+            instance: self.instance.clone(),
+            node: self.node,
+            when_high,
+        }
     }
 }
 
@@ -231,7 +248,7 @@ impl Workbench {
                     self.signal_probes(selectors)
                 })
                 .transpose()?;
-        let clock = self.step_clock(a, count)?;
+        let clock = self.step_clock(a)?;
         let temporary_flow = probes
             .as_ref()
             .is_some_and(|probes| probes.needs_flow(self));
@@ -241,7 +258,14 @@ impl Workbench {
         if let Some(clock) = clock {
             self.running = false;
             self.rate = Default::default();
-            self.command(clock);
+            for _ in 0..count {
+                // If the clock is already at the requested level, first leave it.
+                // Every edge gets its own worker timestamp, just like ordinary stepping.
+                if clock.edge_high.is_some() {
+                    self.command(clock.toggle(clock.edge_high));
+                }
+                self.command(clock.toggle(None));
+            }
         } else {
             for _ in 0..count {
                 self.step();
@@ -265,7 +289,7 @@ impl Workbench {
         Ok(summary)
     }
 
-    fn step_clock(&self, a: &Args, count: usize) -> Result<Option<Command>, String> {
+    fn step_clock(&self, a: &Args) -> Result<Option<ClockStep>, String> {
         let edge = text(a, "edge")?;
         let Some(clock) = a.get("clock").filter(|value| !value.is_null()) else {
             if edge.is_some() {
@@ -289,11 +313,10 @@ impl Workbench {
             Some("falling") => Some(false),
             Some(_) => return Err("`edge` must be rising, falling or either.".into()),
         };
-        Ok(Some(Command::StepClock {
-            instance,
+        Ok(Some(ClockStep {
+            instance: instance.into(),
             node,
-            count,
-            high,
+            edge_high: high,
         }))
     }
 
