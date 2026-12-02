@@ -10,9 +10,11 @@ use super::{
     section, segments, signal_color, terminal, text, vec2,
 };
 use crate::widgets::{
-    Property, SignalMarker, SignalRow, SignalValue, TAB_HEIGHT, TabFace, hint, inspector_card,
+    Property, SignalMarker, SignalRow, SignalValue, hint, inspector_card,
     signal_list, warning,
 };
+
+use crate::widgets::tabs::sidebar_tab;
 
 mod chip_inspector;
 mod clock_inspector;
@@ -220,25 +222,12 @@ pub(super) fn entered(ui: &Ui, field: &Response) -> bool {
     field.lost_focus() && ui.input(|input| input.key_pressed(Key::Enter))
 }
 
-pub(super) fn inspector_tab(ui: &mut Ui, title: &str, active: bool) -> Response {
-    const SIDEBAR_TAB_WIDTH: f32 = 88.0;
-    let (id, rect) = ui.allocate_space(vec2(SIDEBAR_TAB_WIDTH, TAB_HEIGHT));
-    TabFace {
-        title,
-        active,
-        subcircuit: false,
-        symbol: None,
-    }
-    .show(ui, rect, id, false)
-    .body
-}
-
 impl Workbench {
     pub(super) fn inspector_tabs(&mut self, ui: &mut Ui) {
         ui.horizontal(|ui| {
             for (title, signals) in [("Inspector", false), ("Signals", true)] {
                 let active = self.signals_tab == signals;
-                let res = inspector_tab(ui, title, active);
+                let res = sidebar_tab(ui, title, active);
                 if res.clicked() {
                     self.signals_tab = signals;
                 }

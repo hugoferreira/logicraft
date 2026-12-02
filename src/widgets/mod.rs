@@ -2,6 +2,7 @@
 pub(crate) mod analysis_toolbar;
 mod properties;
 mod signals;
+pub(crate) mod tabs;
 
 #[cfg(test)]
 pub(crate) use signals::SignalColumns;
@@ -16,11 +17,11 @@ pub(crate) use signals::{
 };
 
 use crate::render::paint::{
-    self as paint, BG, BORDER, DIM, Icon, MINT, MINT_BG, MUTED, ORANGE, PANEL, SURFACE, TEXT, icon,
+    BG, BORDER, DIM, Icon, MINT, MINT_BG, MUTED, ORANGE, PANEL, SURFACE, TEXT, icon,
     label,
 };
 use eframe::egui::{
-    self, Align, Align2, Color32, Context, FontId, Frame, Id, Layout, Margin, Painter, Pos2, Rect,
+    self, Align, Align2, Color32, Context, Frame, Id, Layout, Margin, Painter, Pos2, Rect,
     Response, RichText, Sense, Stroke, StrokeKind, Ui, Vec2, pos2, vec2,
 };
 
@@ -83,190 +84,6 @@ fn clipped_rows(clip: Rect, top: f32, stride: f32, count: usize) -> std::ops::Ra
     let first = (((clip.top() - top) / stride).floor() as usize).min(count);
     let end = (((clip.bottom() - top) / stride).ceil() as usize).clamp(first, count);
     first..end
-}
-
-pub(crate) const TAB_HEIGHT: f32 = 30.0;
-
-pub(crate) struct TabFace<'a> {
-    pub title: &'a str,
-    pub active: bool,
-    pub subcircuit: bool,
-    pub symbol: Option<Icon>,
-}
-
-pub(crate) struct TabResponse {
-    pub body: Response,
-    pub close_clicked: bool,
-    pub hot: bool,
-}
-
-impl TabFace<'_> {
-    // O(L) time and space for a title with L characters.
-    pub(crate) fn show(self, ui: &Ui, rect: Rect, id: Id, closable: bool) -> TabResponse {
-        let close_rect =
-            Rect::from_center_size(rect.right_center() - vec2(14.0, 0.0), vec2(22.0, 24.0));
-        let main = if closable {
-            Rect::from_min_max(rect.min, pos2(close_rect.left(), rect.bottom()))
-        } else {
-            rect
-        };
-        let body = ui
-            .interact(main, id, Sense::click())
-            .on_hover_cursor(egui::CursorIcon::PointingHand);
-        let close = closable.then(|| {
-            ui.interact(close_rect, id.with("close"), Sense::click())
-                .on_hover_cursor(egui::CursorIcon::PointingHand)
-        });
-        let active = self.active;
-        let hot = self.paint(ui, rect, &body, close.as_ref());
-        let close_clicked = close.is_some_and(|response| {
-            let painter = ui.painter().with_clip_rect(ui.clip_rect().intersect(rect));
-            if active || hot {
-                if response.hovered() {
-                    painter.rect_filled(
-                        close_rect.shrink(2.0),
-                        CONTROL_RADIUS.saturating_sub(2),
-                        BORDER,
-                    );
-                }
-                let center = close_rect.center();
-                for diagonal in [vec2(3.0, 3.0), vec2(3.0, -3.0)] {
-                    painter.line_segment(
-                        [center - diagonal, center + diagonal],
-                        Stroke::new(1.3, MUTED),
-                    );
-                }
-            }
-            focus_outline(&painter, close_rect, &response);
-            response.widget_info(|| {
-                egui::WidgetInfo::labeled(
-                    egui::WidgetType::Button,
-                    response.enabled(),
-                    "Close view",
-                )
-            });
-            response.on_hover_text("Close view").clicked() || body.middle_clicked()
-        });
-        TabResponse {
-            body,
-            close_clicked,
-            hot,
-        }
-    }
-
-    // O(L) time and space for the layout of a title with L characters.
-    fn paint(self, ui: &Ui, rect: Rect, body: &Response, close: Option<&Response>) -> bool {
-        let hot = body.hovered()
-            || body.has_focus()
-            || close.is_some_and(|close| close.hovered() || close.has_focus());
-        let painter = ui.painter().with_clip_rect(ui.clip_rect().intersect(rect));
-        let surface = rect.shrink2(vec2(1.5, 1.0));
-        if surface.is_positive() && (self.active || hot) {
-            let fill = match (self.active, self.subcircuit) {
-                (true, true) => MINT_BG,
-                (true, false) => SURFACE,
-                _ => BG,
-            };
-            painter.rect_filled(surface, CONTROL_RADIUS, fill);
-        }
-        if self.active && surface.width() > 14.0 {
-            painter.hline(
-                (surface.left() + 7.0)..=(surface.right() - 7.0),
-                surface.bottom() - 1.0,
-                Stroke::new(2.0, MINT),
-            );
-        }
-        let mut start = rect.left_center() + vec2(10.0, 0.0);
-        let tint = if self.active { TEXT } else { MUTED };
-        if let Some(symbol) = self.symbol
-            && body.rect.width() >= 32.0
-        {
-            let icon_tint = if self.subcircuit { MINT } else { tint };
-            icon(&painter, start + vec2(7.0, 0.0), 14.0, icon_tint, symbol);
-            start.x += 20.0;
-        }
-        let width = body.rect.right() - start.x - 7.0;
-        if width > 0.0 {
-            let layout = paint::one_line(
-                &painter,
-                self.title,
-                FontId::proportional(12.5),
-                tint,
-                width,
-            );
-            let position = Align2::LEFT_CENTER.anchor_size(start, layout.size()).min;
-            painter.galley(position, layout, tint);
-        }
-        body.widget_info(|| {
-            egui::WidgetInfo::selected(
-                egui::WidgetType::SelectableLabel,
-                body.enabled(),
-                self.active,
-                self.title,
-            )
-        });
-        focus_outline(&painter, surface.intersect(body.rect), body);
-        hot
-    }
-}
-
-/// Fit equally sized tabs before moving the excess into the menu.
-/// Inspired by Craft UI's tab fitting policy for keeping the selected tab visible.
-pub(crate) struct TabStrip {
-    pub width: f32,
-    pub visible: usize,
-    pub hidden: usize,
-    promoted: Option<usize>,
-}
-
-impl TabStrip {
-    pub(crate) fn fit(count: usize, active: usize, available: f32, overflow_space: f32) -> Self {
-        const PREFERRED_WIDTH: f32 = 126.0;
-        const MIN_WIDTH: f32 = 92.0;
-        let available = available.max(0.0);
-        if count == 0 {
-            return Self {
-                width: 0.0,
-                visible: 0,
-                hidden: 0,
-                promoted: None,
-            };
-        }
-        let overflow = count > 1 && available < count as f32 * MIN_WIDTH;
-        let budget = if overflow {
-            (available - overflow_space).max(0.0)
-        } else {
-            available
-        };
-        let visible = if overflow {
-            ((budget / MIN_WIDTH) as usize).clamp(1, count)
-        } else {
-            count
-        };
-        Self {
-            width: (budget / visible as f32).min(PREFERRED_WIDTH),
-            visible,
-            hidden: count - visible,
-            promoted: (active >= visible && active < count).then_some(active),
-        }
-    }
-
-    pub(crate) fn visible_index(&self, slot: usize) -> usize {
-        if slot + 1 == self.visible {
-            self.promoted.unwrap_or(slot)
-        } else {
-            slot
-        }
-    }
-
-    pub(crate) fn hidden_index(&self, row: usize) -> usize {
-        if let Some(active) = self.promoted {
-            let index = self.visible - 1 + row;
-            index + usize::from(index >= active)
-        } else {
-            self.visible + row
-        }
-    }
 }
 
 pub(crate) fn panel_frame(fill: Color32, x: i8, y: i8) -> Frame {

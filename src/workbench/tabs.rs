@@ -2,12 +2,11 @@
 use super::subcircuits::{DefinitionRevision, WorkspaceGroups};
 use super::{
     Align, Analysis, Arc, CanvasBackground, Circuit, Context, Frame, Icon, Layout, Margin, Module,
-    Rect, Region, RichText, Scene, Selected, Sense, TOP, Tool, Ui, Vec2, Workbench, bar_button_sized,
+    Region, RichText, Scene, Selected, TOP, Tool, Ui, Vec2, Workbench, bar_button_sized,
     canvas, egui, shortcuts, vec2,
 };
 use crate::circuit::EditPositions;
-pub(super) use crate::widgets::TAB_HEIGHT;
-use crate::widgets::{TabFace, TabResponse, TabStrip};
+use crate::widgets::tabs::{TAB_HEIGHT, TabStrip, ViewTab, ViewTabAction, ViewTabState};
 use std::collections::BTreeMap;
 use std::rc::Rc;
 
@@ -63,9 +62,8 @@ impl ModuleView {
 }
 
 #[derive(Clone)]
-pub(super) struct CanvasTab {
-    id: usize,
-    title: String,
+struct CanvasTab {
+    view: ViewTab,
     target: Option<ModuleView>,
     pan: Vec2,
     zoom: f32,
@@ -76,10 +74,9 @@ pub(super) struct CanvasTab {
 }
 
 impl CanvasTab {
-    pub(super) fn new(id: usize, title: impl Into<String>, target: Option<ModuleView>) -> Self {
+    fn new(id: usize, title: impl Into<String>, target: Option<ModuleView>) -> Self {
         Self {
-            id,
-            title: title.into(),
+            view: ViewTab::new(id, title),
             target,
             pan: Vec2::ZERO,
             zoom: canvas::DEFAULT_ZOOM,
@@ -90,91 +87,28 @@ impl CanvasTab {
         }
     }
 
-    pub(super) fn duplicate(&self, id: usize) -> Self {
-        let mut tab = self.clone();
-        tab.id = id;
-        tab.title = if tab.target.is_none() {
+    fn duplicate(&self, id: usize) -> Self {
+        let title = if self.target.is_none() {
             format!("View {id}")
         } else {
-            format!("{} ({id})", tab.title)
+            format!("{} ({id})", self.view.title)
         };
-        tab
-    }
-
-    fn label(&self) -> &str {
-        if self.title.trim().is_empty() {
-            "Untitled view"
-        } else {
-            &self.title
+        Self {
+            view: ViewTab::new(id, title),
+            ..self.clone()
         }
     }
 }
 
 #[derive(Clone, Copy)]
-pub(super) enum TabAction {
-    Activate(usize),
-    Duplicate(usize),
-    Close(usize),
+enum TabAction {
+    View(usize, ViewTabAction),
     EditSubcircuit,
 }
 
 enum SubcircuitEdit<'a> {
     Definition(&'a Arc<Module>),
     File(&'a Arc<Module>),
-}
-
-pub(super) fn tab_widget(
-    ui: &mut Ui,
-    rect: Rect,
-    tab: &mut CanvasTab,
-    index: usize,
-    active: bool,
-    editing_definition: bool,
-) -> Option<TabAction> {
-    let id = ui.id().with(tab.id);
-    let closable = index != 0;
-    let title = tab.label();
-    let TabResponse {
-        body: selected,
-        close_clicked,
-        hot,
-    } = TabFace {
-        title,
-        active,
-        subcircuit: editing_definition,
-        symbol: None,
-    }
-    .show(ui, rect, id, closable);
-    let mut action = if close_clicked {
-        Some(TabAction::Close(index))
-    } else {
-        selected.clicked().then_some(TabAction::Activate(index))
-    };
-    // Only the tab under the pointer and the tab with an open menu need a popup.
-    if hot || egui::Popup::is_id_open(ui.ctx(), egui::Popup::default_response_id(&selected)) {
-        let selected = if editing_definition {
-            selected.on_hover_text(format!("{title} · Editing subcircuit"))
-        } else {
-            selected.on_hover_text(title)
-        };
-        selected.context_menu(|ui| {
-            ui.label("View name");
-            ui.add(
-                egui::TextEdit::singleline(&mut tab.title)
-                    .id(id.with("title"))
-                    .desired_width(150.0),
-            );
-            if ui.button("Duplicate view").clicked() {
-                action = Some(TabAction::Duplicate(index));
-                ui.close();
-            }
-            if closable && ui.button("Close view").clicked() {
-                action = Some(TabAction::Close(index));
-                ui.close();
-            }
-        });
-    }
-    action
 }
 
 impl Workbench {
@@ -187,15 +121,15 @@ impl Workbench {
     }
 
     pub(super) fn tab_titles(&self) -> Vec<&str> {
-        self.tabs.entries.iter().map(CanvasTab::label).collect()
+        self.tabs.entries.iter().map(|tab| tab.view.label()).collect()
     }
 
     pub(super) fn active_view_id(&self) -> usize {
-        self.tabs.entries[self.tabs.active].id
+        self.tabs.entries[self.tabs.active].view.id
     }
 
     pub(super) fn active_view_label(&self) -> &str {
-        self.tabs.entries[self.tabs.active].label()
+        self.tabs.entries[self.tabs.active].view.label()
     }
 
     pub(super) fn duplicate_active_view(&mut self) {
@@ -207,7 +141,7 @@ impl Workbench {
     }
 
     pub(super) fn rename_tab(&mut self, index: usize, title: &str) {
-        title.clone_into(&mut self.tabs.entries[index].title);
+        title.clone_into(&mut self.tabs.entries[index].view.title);
     }
 
     #[cfg(test)]
@@ -472,7 +406,7 @@ impl Workbench {
         revisions: &[DefinitionRevision],
     ) {
         let after = &self.circuit;
-        let active_id = self.tabs.entries[self.tabs.active].id;
+        let active_id = self.tabs.entries[self.tabs.active].view.id;
         let mut active_revised = false;
         let mut scenes = BTreeMap::new();
         // Drop deleted instances in a single pass, adjusting the paths of surviving siblings.
@@ -524,11 +458,11 @@ impl Workbench {
                 );
                 tab.selected = None;
                 tab.region = Region::default();
-                active_revised |= tab.id == active_id;
+                active_revised |= tab.view.id == active_id;
             }
             true
         });
-        if let Some(index) = self.tabs.entries.iter().position(|tab| tab.id == active_id) {
+        if let Some(index) = self.tabs.entries.iter().position(|tab| tab.view.id == active_id) {
             self.tabs.active = index;
             if active_revised {
                 self.select(None);
@@ -573,29 +507,17 @@ impl Workbench {
                             - edit.map_or(0.0, |(_, _, width, _)| width + 4.0),
                         MORE_WIDTH + ui.spacing().item_spacing.x,
                     );
-                    let (strip, _) = ui.allocate_exact_size(
-                        vec2(fit.width * fit.visible as f32, TAB_HEIGHT),
-                        Sense::hover(),
-                    );
-                    for slot in 0..fit.visible {
-                        let index = fit.visible_index(slot);
-                        let rect = Rect::from_min_size(
-                            strip.min + vec2(slot as f32 * fit.width, 0.0),
-                            vec2(fit.width, TAB_HEIGHT),
-                        );
-                        let editing_definition =
-                            self.editing_definition && self.tabs.entries[index].target.is_none();
-                        if let Some(pressed) = tab_widget(
-                            ui,
-                            rect,
-                            &mut self.tabs.entries[index],
-                            index,
-                            self.tabs.active == index,
-                            editing_definition,
-                        ) {
-                            action = Some(pressed);
+                    fit.show(ui, |ui, index, rect| {
+                        let tab = &mut self.tabs.entries[index];
+                        let state = ViewTabState {
+                            active: self.tabs.active == index,
+                            editing_definition: self.editing_definition && tab.target.is_none(),
+                            closable: index != 0,
+                        };
+                        if let Some(pressed) = tab.view.show(ui, rect, state) {
+                            action = Some(TabAction::View(index, pressed));
                         }
-                    }
+                    });
 
                     if bar_button_sized(
                         ui,
@@ -608,7 +530,7 @@ impl Workbench {
                     )
                     .clicked()
                     {
-                        action = Some(TabAction::Duplicate(self.tabs.active));
+                        action = Some(TabAction::View(self.tabs.active, ViewTabAction::Duplicate));
                     }
                     if fit.hidden > 0 {
                         let more = bar_button_sized(
@@ -627,12 +549,12 @@ impl Workbench {
                                         if ui
                                             .add_sized(
                                                 [180.0, 23.0],
-                                                egui::Button::new(self.tabs.entries[index].label())
+                                                egui::Button::new(self.tabs.entries[index].view.label())
                                                     .truncate(),
                                             )
                                             .clicked()
                                         {
-                                            action = Some(TabAction::Activate(index));
+                                            action = Some(TabAction::View(index, ViewTabAction::Activate));
                                             ui.close();
                                         }
                                     }
@@ -689,9 +611,9 @@ impl Workbench {
             });
         if let Some(action) = action {
             match action {
-                TabAction::Activate(index) => self.switch_tab(index),
-                TabAction::Duplicate(index) => self.duplicate_tab(index),
-                TabAction::Close(index) => {
+                TabAction::View(index, ViewTabAction::Activate) => self.switch_tab(index),
+                TabAction::View(index, ViewTabAction::Duplicate) => self.duplicate_tab(index),
+                TabAction::View(index, ViewTabAction::Close) => {
                     self.close_tab(index);
                 }
                 TabAction::EditSubcircuit => self.edit_active_subcircuit(ui.ctx()),

@@ -2,13 +2,12 @@
 use super::{
     analysis::truth_rows,
     app::{configure, run_button, toolbar_button},
-    inspector::inspector_tab,
     library::Library,
     simulation_settings::execution_kernel_selector,
     subcircuits::primary_button,
-    tabs::{CanvasTab, TAB_HEIGHT, TabAction, tab_widget},
 };
 use crate::render::paint::{BG, BLUE, BORDER, Icon, MINT, MUTED, PALETTE, TEXT, TOP, signal_color};
+use crate::widgets::tabs::{TAB_HEIGHT, ViewTab, ViewTabAction, ViewTabState, sidebar_tab};
 use crate::widgets::{
     BarButtonStyle, Form, Property, SignalMarker, SignalRow, SignalValue, divider, hint,
     icon_button, inspector_card, menu_field, multiline, panel_frame, reading_row, reading_title,
@@ -39,7 +38,7 @@ pub struct DesignReference {
     checked: bool,
     level: u32,
     words: String,
-    views: Vec<(CanvasTab, bool)>,
+    views: Vec<(ViewTab, bool)>,
     active_view: usize,
     next_view_id: usize,
     signals_tab: bool,
@@ -277,52 +276,49 @@ impl DesignReference {
             ui.horizontal_wrapped(|ui| {
                 for (index, (tab, editing_definition)) in self.views.iter_mut().enumerate() {
                     let (rect, _) = ui.allocate_exact_size(vec2(123.0, TAB_HEIGHT), Sense::hover());
-                    if let Some(pressed) = tab_widget(
-                        ui,
-                        rect,
-                        tab,
-                        index,
-                        self.active_view == index,
-                        *editing_definition,
-                    ) {
-                        action = Some(pressed);
+                    let state = ViewTabState {
+                        active: self.active_view == index,
+                        editing_definition: *editing_definition,
+                        closable: index != 0,
+                    };
+                    if let Some(pressed) = tab.show(ui, rect, state) {
+                        action = Some((index, pressed));
                     }
                 }
                 if icon_button(ui, Icon::Plus, false, true, "New view from this tab").clicked() {
-                    action = Some(TabAction::Duplicate(self.active_view));
+                    action = Some((self.active_view, ViewTabAction::Duplicate));
                 }
             });
-            if let Some(action) = action {
-                self.tab_action(action);
+            if let Some((index, action)) = action {
+                self.tab_action(index, action);
             }
             ui.horizontal(|ui| {
-                if inspector_tab(ui, "Inspector", !self.signals_tab).clicked() {
+                if sidebar_tab(ui, "Inspector", !self.signals_tab).clicked() {
                     self.signals_tab = false;
                 }
-                if inspector_tab(ui, "Signals", self.signals_tab).clicked() {
+                if sidebar_tab(ui, "Signals", self.signals_tab).clicked() {
                     self.signals_tab = true;
                 }
             });
         });
     }
 
-    fn tab_action(&mut self, action: TabAction) {
+    fn tab_action(&mut self, index: usize, action: ViewTabAction) {
         match action {
-            TabAction::Activate(index) => self.active_view = index,
-            TabAction::Duplicate(index) => {
-                let (tab, editing_definition) = &self.views[index];
-                self.views
-                    .push((tab.duplicate(self.next_view_id), *editing_definition));
+            ViewTabAction::Activate => self.active_view = index,
+            ViewTabAction::Duplicate => {
+                let id = self.next_view_id;
+                let view = ViewTab::new(id, format!("View {id}"));
+                self.views.push((view, self.views[index].1));
                 self.next_view_id += 1;
                 self.active_view = self.views.len() - 1;
             }
-            TabAction::Close(index) => {
+            ViewTabAction::Close => {
                 self.views.remove(index);
                 if index <= self.active_view {
                     self.active_view -= 1;
                 }
             }
-            TabAction::EditSubcircuit => {}
         }
     }
 
@@ -361,8 +357,8 @@ impl Default for DesignReference {
             level: 35,
             words: "A9 01 8D 00 02\n4C 00 80".into(),
             views: vec![
-                (CanvasTab::new(0, "Schematic", None), false),
-                (CanvasTab::new(1, "Definition", None), true),
+                (ViewTab::new(0, "Schematic"), false),
+                (ViewTab::new(1, "Definition"), true),
             ],
             active_view: 0,
             next_view_id: 2,
@@ -506,7 +502,7 @@ fn swatch(ui: &mut Ui, name: &str, color: Color32) {
 
 #[cfg(test)]
 mod tests {
-    use super::{DEFAULT_DIGITAL_KERNEL, DesignReference, Kernel, Library, PALETTE, TabAction};
+    use super::{DEFAULT_DIGITAL_KERNEL, DesignReference, Kernel, Library, PALETTE, ViewTabAction};
     use eframe::egui::{
         self, Context, Event, FullOutput, Modifiers, PointerButton, Pos2, Rect, vec2,
     };
@@ -815,7 +811,7 @@ mod tests {
     fn duplicate_creates_a_new_closable_tab() {
         let ctx = Context::default();
         let mut reference = DesignReference::new(&ctx);
-        reference.tab_action(TabAction::Duplicate(1));
+        reference.tab_action(1, ViewTabAction::Duplicate);
         let output = frame(&ctx, &mut reference, 1020.0, vec![]);
         assert!(label_position(&output, "Definition").is_some());
         assert!(label_position(&output, "View 2").is_some());
@@ -823,7 +819,7 @@ mod tests {
         assert_eq!(reference.active_view, 2);
         assert!(reference.views[2].1);
 
-        reference.tab_action(TabAction::Close(2));
+        reference.tab_action(2, ViewTabAction::Close);
         assert_eq!(reference.views.len(), 2);
         assert_eq!(reference.active_view, 1);
     }

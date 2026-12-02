@@ -4,10 +4,10 @@ use super::definitions::{
 };
 use crate::circuit::EditPositions;
 use crate::subcircuit::ModuleSetting;
-use crate::widgets::{TAB_HEIGHT, TabFace, TabStrip, divider, warning};
+use crate::widgets::tabs::{TAB_HEIGHT, TabFace, TabStrip};
+use crate::widgets::{divider, warning};
 use crate::workbench::{
-    Arc, Circuit, Context, Icon, Module, PathBuf, Rect, Sense, Tool, Ui, Workbench,
-    bar_button_sized, egui, vec2,
+    Arc, Circuit, Context, Icon, Module, PathBuf, Tool, Ui, Workbench, bar_button_sized, egui, vec2,
 };
 use std::borrow::Cow;
 use std::collections::HashMap;
@@ -147,12 +147,7 @@ impl WorkspaceGroups {
             (ui.available_width() * 0.52).min(430.0),
             34.0,
         );
-        let (strip, _) = ui.allocate_exact_size(
-            vec2(fit.width * fit.visible as f32, TAB_HEIGHT),
-            Sense::hover(),
-        );
-        for slot in 0..fit.visible {
-            let index = fit.visible_index(slot);
+        fit.show(ui, |ui, index, rect| {
             let group = &self.entries[index];
             let caption = if group.dirty {
                 Cow::Owned(format!("{} *", group.title))
@@ -160,10 +155,6 @@ impl WorkspaceGroups {
                 Cow::Borrowed(group.title.as_str())
             };
             let subcircuit = !group.path.is_empty();
-            let rect = Rect::from_min_size(
-                strip.min + vec2(slot as f32 * fit.width, 0.0),
-                vec2(fit.width, TAB_HEIGHT),
-            );
             let id = ui.id().with(("circuit group", &group.path));
             let response = TabFace {
                 title: &caption,
@@ -184,7 +175,7 @@ impl WorkspaceGroups {
                 };
                 response.on_hover_text(description.as_ref());
             }
-        }
+        });
         if fit.hidden > 0 {
             let more = bar_button_sized(
                 ui,

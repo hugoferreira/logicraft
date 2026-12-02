@@ -71,7 +71,7 @@ The single pane displays interactive buttons, property controls, signal
 rows, tabs, icons, and palette swatches. Change the shared implementation and
 rebuild either binary to see the change.
 [Widgets](../src/widgets/) · [Palette](../src/render/paint/mod.rs) ·
-[Icons](../src/render/paint/icons/mod.rs) · [Tabs](../src/workbench/tabs.rs)
+[Icons](../src/render/paint/icons/mod.rs) · [Tabs](../src/widgets/tabs.rs)
 
 Add specimens and states for new primitives in the reference pane.
 [Reference source](../src/workbench/design_reference.rs)
