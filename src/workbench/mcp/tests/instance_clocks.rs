@@ -175,3 +175,29 @@ fn canvas_shortcut_and_inspector_step_the_visible_clock() {
     assert_level(&mut session, 1, 1);
     assert!(!session.editor.dirty());
 }
+
+#[test]
+fn selected_step_observes_the_matching_edge_in_its_instance() {
+    let mut session = nested_clocks();
+    open_clocks(&mut session, 0);
+    let selectors = json!({"points": [{"component": 0}, {"component": 2}]});
+    session.error("step", json!({"clock": 0, "observe": {"points": 0}}));
+    assert_level(&mut session, 0, 0);
+    session.error("step", json!({"clock": 1, "edge": "rising"}));
+    let rose = session.call("step", json!({
+        "clock": 0, "edge": "rising", "count": 2, "observe": selectors,
+    }));
+    assert_eq!(rose["steps"], 2);
+    assert_eq!(rose["observation"]["updates"], rose["updates"]);
+    assert_eq!(rose["observation"], session.call("read_signals", selectors.clone()));
+    assert_eq!(rose["observation"]["points"][1]["value"]["value"], 1);
+
+    let fell = session.call("step", json!({
+        "clock": 0, "edge": "falling", "observe": selectors,
+    }));
+    assert_eq!(fell["observation"]["points"][1]["value"]["value"], 0);
+    assert_level(&mut session, 1, 1);
+
+    open_clocks(&mut session, 1);
+    assert_level(&mut session, 0, 0);
+}

@@ -5,6 +5,20 @@ use crate::workbench::analog_ui::ELECTRON_SPEED;
 use serde_json::{Value, json};
 use solidcraft_mcp_server::{Effect, object, string, tool};
 
+fn signal_probe_schema() -> Value {
+    object(
+        json!({
+            "components": indices("Component indices"),
+            "points": list(&format!("Points to probe; each is {ENDPOINT}"), json!({})),
+            "wire_currents": list("Analog wire-current probes. Choose a wire index from get_circuit and a point on that wire.",
+                object(json!({"wire": integer("Wire index"),
+                    "at": list("Integer circuit coordinates [x, y]", json!({"type": "integer"}))}),
+                    &["wire", "at"])),
+        }),
+        &[],
+    )
+}
+
 pub const INSTRUCTIONS: &str = "Logicraft is a schematic editor and simulator for digital and analog circuits, and these \
 tools drive it: with its window open the person watches each change, otherwise a session without a window runs the same \
 editor. Every edit is one step in the editor's undo history.\n\n\
@@ -492,8 +506,16 @@ pub fn definitions() -> Vec<Value> {
         tool(
             "step",
             "Step the simulation",
-            "Pause and advance: one analog time step, or one edge on every digital clock, per count.",
-            object(json!({"count": integer("Steps to take (default 1)")}), &[]),
+            "Pause and advance one analog time step or one edge per count. Digital steps normally advance every clock. Specify a clock to advance only that clock, optionally counting rising or falling edges. Intermediate opposite edges still propagate. Observe reads the resulting frame.",
+            object(
+                json!({
+                    "count": integer("Steps or matching clock edges to take (default 1)"),
+                    "clock": integer("One-bit digital clock index in the active view"),
+                    "edge": choice("Edges to count on the selected clock (default either)", &["rising", "falling", "either"]),
+                    "observe": signal_probe_schema()
+                }),
+                &[],
+            ),
             Effect::Edits,
         ),
         tool(
@@ -584,17 +606,7 @@ pub fn definitions() -> Vec<Value> {
             "Live values from the simulation in the active tab. Digital: the value of components (default: every input, output and \
              clock) and of the net at any point. Analog: part readings, branch currents and pin voltages of \
              components (default: meters and probes), point voltages, and current along a selected wire.",
-            object(
-                json!({
-                    "components": indices("Component indices"),
-                    "points": list(&format!("Points to probe; each is {ENDPOINT}"), json!({})),
-                    "wire_currents": list("Analog wire-current probes. Choose a wire index from get_circuit and a point on that wire.",
-                        object(json!({"wire": integer("Wire index"),
-                            "at": list("Integer circuit coordinates [x, y]", json!({"type": "integer"}))}),
-                            &["wire", "at"])),
-                }),
-                &[],
-            ),
+            signal_probe_schema(),
             Effect::ReadOnly,
         ),
         tool(

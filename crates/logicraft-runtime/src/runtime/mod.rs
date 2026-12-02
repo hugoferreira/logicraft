@@ -172,6 +172,12 @@ pub enum Command {
         image: crate::rom::RomImage,
     },
     Step,
+    StepClock {
+        instance: Vec<usize>,
+        node: usize,
+        count: usize,
+        high: Option<bool>,
+    },
     ToggleAnalogSwitch(usize),
     AnalogSwitchPressed(usize, bool),
     AddAnalogTrace(analog::TraceChannel),
@@ -714,18 +720,33 @@ impl Engine {
                 }
             }
             Command::Step => {
-                if self.running {
-                    self.paused_at = Some(now);
-                }
-                self.running = false;
-                self.clock_limited = false;
-                for clock in &mut self.clocks.paced {
-                    clock.deadline = None;
-                }
+                self.pause_for_step(now);
                 for &index in &self.clocks.all {
                     self.sim.toggle_clock(index);
                 }
                 self.settle(now);
+                self.restart_audio(now);
+            }
+            Command::StepClock {
+                instance,
+                node,
+                count,
+                high,
+            } => {
+                let Some(index) = self.sim.instance_clock_index(&instance, node) else {
+                    return;
+                };
+                self.pause_for_step(now);
+                for _ in 0..count {
+                    let level = self.sim.toggle_clock(index);
+                    self.settle(now);
+                    if let Some(high) = high
+                        && level != Signal::Bits(u64::from(high), 1)
+                    {
+                        self.sim.toggle_clock(index);
+                        self.settle(now);
+                    }
+                }
                 self.restart_audio(now);
             }
             Command::Pulse(index) => {
@@ -1062,6 +1083,17 @@ impl Engine {
             self.running,
         );
         self.settle(now);
+    }
+
+    fn pause_for_step(&mut self, now: f64) {
+        if self.running {
+            self.paused_at = Some(now);
+        }
+        self.running = false;
+        self.clock_limited = false;
+        for clock in &mut self.clocks.paced {
+            clock.deadline = None;
+        }
     }
 
     /// For C paced clocks, finds and sets the next deadline in O(log(C + 1))

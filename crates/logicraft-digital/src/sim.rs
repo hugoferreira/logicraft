@@ -1313,11 +1313,17 @@ impl Simulator {
         instance: &[usize],
         node: usize,
     ) -> Option<(usize, Signal)> {
+        let index = self.instance_clock_index(instance, node)?;
+        Some((index, self.toggle_clock(index)))
+    }
+
+    /// Resolves a locally driven one-bit clock, including at the root.
+    pub fn instance_clock_index(&self, instance: &[usize], node: usize) -> Option<usize> {
         let scope = self.scope(instance)?;
         let index = self.runtime_index((scope, node))?;
         let entry = &self.nodes[index];
         (entry.node.kind == Kind::Clock && entry.node.bits == 1 && !entry.driven_in_parent())
-            .then(|| (index, self.toggle_clock(index)))
+            .then_some(index)
     }
 
     pub fn previous_clock_indices<'a>(
