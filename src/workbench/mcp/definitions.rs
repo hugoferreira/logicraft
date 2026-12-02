@@ -268,7 +268,7 @@ pub fn definitions() -> Vec<Value> {
             "Applicable native property names, types, choices, bounds and defaults, and pins for a part at [0, 0]. Use kind for the legacy single-part reply or kinds for compact descriptions in request order.",
             object(
                 json!({
-                    "kind": string("A kind from list_components, such as and, dFlipFlop or analog.resistor"),
+                    "kind": string("A kind from list_components, such as and, dff or analog.resistor"),
                     "builtin": string("With kind subcircuit: the 74xx chip number"),
                     "kinds": list("One to 64 kind strings or {kind, builtin} objects", json!({
                         "anyOf": [{"type": "string"}, object(json!({
