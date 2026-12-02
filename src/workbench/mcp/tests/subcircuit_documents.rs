@@ -124,3 +124,43 @@ fn opening_a_linked_subcircuit_reloads_the_file_and_preserves_the_parent_on_erro
     assert_eq!(opened["can_undo"], false);
     assert!(!agent.editor.dirty());
 }
+
+#[test]
+fn define_embeds_and_places_a_native_document_as_one_edit() {
+    let mut session = Session::new();
+    session.half_adder();
+    let document = session.call("get_circuit", json!({"document": true}))["document"].clone();
+    session.call("new_circuit", json!({"discard_changes": true}));
+
+    let command = json!({
+        "action": "define", "name": "Half adder", "document": document, "at": [20, 40],
+    });
+    let result = session.call("subcircuit", command.clone());
+    assert_eq!(result["ports"].as_array().unwrap().len(), 4);
+    assert_eq!(result["instance"]["definition"], "Half adder");
+    assert_eq!(result["instance"]["at"], json!([20, 40]));
+    assert!(session.error("subcircuit", command).contains("already exists"));
+    let saved = Circuit::from_json(&session.editor.mcp_document()).unwrap();
+    assert!(saved.nodes[0].module_usable());
+    session.call("undo", json!({}));
+    assert!(session.editor.circuit.nodes.is_empty());
+    assert!(session.editor.circuit.subcircuits.is_empty());
+    session.call("redo", json!({}));
+    assert!(session.editor.circuit.nodes[0].module_usable());
+}
+
+#[test]
+fn define_rejects_unresolved_links_without_creating_an_edit() {
+    let mut session = Session::new();
+    session.call("new_circuit", json!({"discard_changes": true}));
+    let error = session.error("subcircuit", json!({
+        "action": "define", "name": "Broken",
+        "document": {
+            "format": crate::format::FORMAT, "version": crate::format::VERSION, "domain": "digital",
+            "components": [{"kind": "subcircuit", "at": [0, 0], "file": "/missing.logicraft"}],
+        },
+    }));
+    assert!(error.contains("self-contained"), "{error}");
+    assert!(session.editor.circuit.subcircuits.is_empty());
+    assert_eq!(session.editor.history.undo_len(), 0);
+}

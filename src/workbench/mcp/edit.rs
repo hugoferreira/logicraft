@@ -17,7 +17,9 @@ use crate::workbench::{
     subcircuits::{Extraction, PortDirection},
 };
 use serde_json::{Value, json};
+use std::collections::HashSet;
 use std::path::Path;
+use std::sync::Arc;
 
 /// The keys that choose what a subcircuit refers to.
 const REFERENCE_KEYS: [&str; 3] = ["builtin", "definition", "file"];
@@ -185,10 +187,7 @@ impl Workbench {
                             "definition": module.path.to_string_lossy(),
                             "instances": usage.instances,
                             "removable": usage.removable,
-                            "ports": module.ports.iter().map(|port| json!({
-                                "id": port.id, "name": port.name, "bits": port.bits,
-                                "direction": if port.bidirectional { "inout" } else if port.output { "output" } else { "input" },
-                            })).collect::<Vec<_>>(),
+                            "ports": module_ports(&module),
                             "parameters": module.parameters().map(|(node, id)| json!({
                                 "id": id, "name": node.label, "bits": node.bits, "default": format!("0x{:x}", node.initial),
                             })).collect::<Vec<_>>(),
@@ -197,6 +196,7 @@ impl Workbench {
                     .collect();
                 Ok(json!({"definitions": definitions}))
             }
+            "define" => self.define_subcircuit(a),
             "extract" => {
                 self.root_editable()?;
                 let region = if a.contains_key("components") || a.contains_key("wires") {
@@ -291,6 +291,49 @@ impl Workbench {
             }
             _ => Err("Unknown subcircuit action.".into()),
         }
+    }
+
+    fn define_subcircuit(&mut self, a: &Args) -> Reply {
+        self.root_editable()?;
+        if self.analog() {
+            return Err("Embedded definitions apply to digital circuits.".into());
+        }
+        let name = required_text(a, "name")?.trim();
+        if name.is_empty() || name == "." || name == ".." || name.contains(['/', '\\', '\0']) {
+            return Err("Choose a non-empty definition name without path separators.".into());
+        }
+        if self.embedded_modules().iter().any(|module| module.path == Path::new(name)) {
+            return Err(format!("An embedded definition named {name} already exists."));
+        }
+        let document = Circuit::from_json(&native_document(a)?)?;
+        check_embedded_references(&document)?;
+        let mut module = crate::subcircuit::Module::from_circuit(name.into(), document)?;
+        if !module.supported_layout {
+            return Err("The definition uses an unsupported symbol layout.".into());
+        }
+        module.embedded = true;
+        let module = Arc::new(module);
+        let at = a.get("at").filter(|value| !value.is_null()).map(point).transpose()?;
+        let label = text(a, "label")?;
+        if label.is_some() && at.is_none() {
+            return Err("`label` requires an `at` position.".into());
+        }
+        let instance = at.map(|at| {
+            let mut instance = crate::subcircuit::component(module.clone(), at);
+            instance.label = label.unwrap_or(name).to_owned();
+            instance
+        });
+        let index = instance.as_ref().map(|_| self.circuit.nodes.len());
+        self.edit(|circuit| {
+            circuit.subcircuits.push(module.clone());
+            circuit.nodes.extend(instance);
+        });
+        self.settle();
+        Ok(json!({
+            "definition": name,
+            "ports": module_ports(&module),
+            "instance": index.map(|index| self.component_value(&self.circuit, index, false)),
+        }))
     }
 
     pub(super) fn tool_add_components(&mut self, a: &Args) -> Reply {
@@ -797,13 +840,7 @@ impl Workbench {
 
     pub(super) fn tool_replace_circuit(&mut self, a: &Args) -> Reply {
         self.root_editable()?;
-        let document = match a.get("document") {
-            Some(Value::String(text)) => text.clone(),
-            Some(value @ Value::Object(_)) => value.to_string(),
-            _ => {
-                return Err("`document` must be a native document, as text or as an object".into());
-            }
-        };
+        let document = native_document(a)?;
         let replacement =
             crate::format::decode_replacement(&document, self.path.as_deref(), &self.circuit)?;
         if replacement.analog.is_some() != self.circuit.analog.is_some() {
@@ -1030,4 +1067,40 @@ impl<'a> WireNets<'a> {
             self.group.get(&wire.0).copied()
         })
     }
+}
+
+fn native_document(a: &Args) -> Result<String, String> {
+    match a.get("document") {
+        Some(Value::String(text)) => Ok(text.clone()),
+        Some(value @ Value::Object(_)) => Ok(value.to_string()),
+        _ => Err("`document` must be a native document, as text or as an object".into()),
+    }
+}
+
+fn module_ports(module: &crate::subcircuit::Module) -> Vec<Value> {
+    module.ports.iter().map(|port| json!({
+        "id": port.id, "name": port.name, "bits": port.bits,
+        "direction": if port.bidirectional { "inout" } else if port.output { "output" } else { "input" },
+    })).collect()
+}
+
+fn check_embedded_references(document: &Circuit) -> Result<(), String> {
+    let mut circuits = vec![document];
+    let mut seen = HashSet::new();
+    while let Some(circuit) = circuits.pop() {
+        for node in &circuit.nodes {
+            if node.kind == Kind::Subcircuit && !node.module_usable() {
+                let error = node.module_error.as_deref().unwrap_or("unusable subcircuit");
+                return Err(format!("Definition requires self-contained subcircuits: {error}"));
+            }
+        }
+        for module in circuit.subcircuits.iter().chain(
+            circuit.nodes.iter().filter_map(|node| node.module.as_ref()),
+        ) {
+            if !module.built_in && seen.insert(Arc::as_ptr(module)) {
+                circuits.push(&module.circuit);
+            }
+        }
+    }
+    Ok(())
 }
