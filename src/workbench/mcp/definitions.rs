@@ -109,6 +109,8 @@ pub fn definitions() -> Vec<Value> {
     catalog().to_vec()
 }
 
+// With T tools, maximum name length L, and a matching schema of size S,
+// lookup takes O(T × L + S) time and O(1) scratch, plus O(S) for the reply.
 pub(crate) fn tool_definition(name: &str) -> Option<Value> {
     catalog()
         .iter()
@@ -116,6 +118,8 @@ pub(crate) fn tool_definition(name: &str) -> Option<Value> {
         .cloned()
 }
 
+// Build once in O(B) time with O(B) retained space for B total schema bytes.
+// Subsequent calls borrow the catalog in O(1) time and space.
 fn catalog() -> &'static [Value] {
     static TOOLS: OnceLock<Vec<Value>> = OnceLock::new();
     TOOLS.get_or_init(build_catalog)
