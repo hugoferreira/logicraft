@@ -70,6 +70,14 @@ impl TraceChannel {
         self.added_net().is_some()
     }
 
+    /// The root component used by an automatic trace.
+    pub fn root_component(&self) -> Option<usize> {
+        match self.target {
+            TraceTarget::Root(index) => Some(index),
+            TraceTarget::Net { .. } => None,
+        }
+    }
+
     /// The instance scope and net index of a custom channel.
     pub fn added_net(&self) -> Option<(usize, usize)> {
         match self.target {

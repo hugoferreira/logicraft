@@ -1,4 +1,6 @@
 use super::{Args, Env, Reply, flag, index_or, text};
+use crate::analog::TraceTarget;
+use crate::circuit::topology::ROOT_SCOPE;
 use crate::scope::{Capture, Edge, Mode, Persistence, ScopeView, Trigger};
 use crate::workbench::{Analysis, Workbench};
 use serde_json::{Value, json};
@@ -12,6 +14,11 @@ impl Workbench {
         if !self.settle() {
             return Err("Timed out waiting for the scope capture.".into());
         }
+        let source = a.get("source").filter(|value| !value.is_null());
+        if source.is_some() && a.get("channel").is_some_and(|value| !value.is_null()) {
+            return Err("Choose either `source` or `channel`.".into());
+        }
+        let channel = source.map(|source| self.scope_trigger_channel(source)).transpose()?;
         let now = env.scope_time();
         let state = if self.circuit.analog.is_some() {
             let live = self
@@ -19,12 +26,50 @@ impl Workbench {
                 .analog
                 .as_ref()
                 .ok_or("The analog scope is unavailable.")?;
-            control(a, &mut self.analog_timing_view, live, now)?
+            control(a, channel, &mut self.analog_timing_view, live, now)?
         } else {
-            control(a, &mut self.timing_view, &self.sample, now)?
+            control(a, channel, &mut self.timing_view, &self.sample, now)?
         };
         self.sync_scope_trigger();
         Ok(state)
+    }
+
+    fn scope_trigger_channel(&self, source: &Value) -> Result<usize, String> {
+        let at = self.endpoint(source)?;
+        let channel = if let Some(live) = &self.sample.analog {
+            let nets = live.voltage_nodes().as_ref();
+            nets.contains_key(&at).then(|| {
+                live.trace_channels.iter().position(|channel| {
+                    channel.as_ref().is_some_and(|channel| {
+                        channel.target.same_signal(TraceTarget::Voltage(at), Some(nets))
+                    })
+                })
+            }).flatten()
+        } else {
+            let scope = self.view_scope().ok_or("The active subcircuit is not simulated.")?;
+            let signals = &self.sample.signals;
+            let net = signals.scoped_net(scope, at);
+            let root = source.get("component").or_else(|| source.get("node"))
+                .and_then(|value| value.as_u64())
+                .and_then(|index| usize::try_from(index).ok())
+                .filter(|_| scope == ROOT_SCOPE);
+            let channels = &self.sample.trace_channels;
+            let exact = root.and_then(|root| {
+                channels.iter().position(|ch| ch.bits == 1 && ch.root_component() == Some(root))
+            });
+            exact.or_else(|| {
+                let net = net?;
+                channels.iter().position(|ch| {
+                    ch.bits == 1 && (ch.added_net() == Some((scope, net))
+                        || ch.root_component().is_some_and(|index| {
+                            self.circuit.nodes[index].positioned_pins().any(|(_, point)| {
+                                signals.scoped_net(ROOT_SCOPE, point) == Some(net)
+                            })
+                        }))
+                })
+            })
+        };
+        channel.ok_or_else(|| "The source does not have a recorded analog voltage or one-bit digital channel. Add a trace with scope_configure first.".into())
     }
 
     pub(super) fn require_scope(&self) -> Result<(), String> {
@@ -56,6 +101,7 @@ fn number(a: &Args, key: &str, default: f64, range: RangeInclusive<f64>) -> Resu
 fn trigger_settings<T: Capture>(
     a: &Args,
     live: &T,
+    source_channel: Option<usize>,
     mut trigger: Trigger,
 ) -> Result<Trigger, String> {
     let previous = trigger;
@@ -78,8 +124,8 @@ fn trigger_settings<T: Capture>(
     if rearm && trigger.mode != Mode::Single {
         return Err("`rearm` requires single trigger mode.".into());
     }
-    let explicit_channel = a.get("channel").is_some_and(|value| !value.is_null());
-    let channel = index_or(a, "channel", trigger.channel)?;
+    let explicit_channel = source_channel.is_some() || a.get("channel").is_some_and(|value| !value.is_null());
+    let channel = source_channel.unwrap_or(index_or(a, "channel", trigger.channel)?);
     if explicit_channel && live.trigger_unit(channel).is_none() {
         return Err(format!(
             "Channel {channel} cannot trigger. Choose a recorded analog or one-bit digital channel."
@@ -123,9 +169,11 @@ fn trigger_settings<T: Capture>(
 // For R samples across the live and worker frames and C channels, capture
 // acquisition and the optional trigger-source lookup take O(R + C) time
 // and O(1) scratch space.
-fn control<T: Capture>(a: &Args, view: &mut ScopeView<T>, live: &Arc<T>, now: f64) -> Reply {
+fn control<T: Capture>(
+    a: &Args, source_channel: Option<usize>, view: &mut ScopeView<T>, live: &Arc<T>, now: f64,
+) -> Reply {
     let previous = view.trigger();
-    let trigger = trigger_settings(a, live.as_ref(), previous)?;
+    let trigger = trigger_settings(a, live.as_ref(), source_channel, previous)?;
     let rearm = flag(a, "rearm");
     let frozen = a.get("frozen").and_then(Value::as_bool);
     let persistence = match text(a, "persistence")? {

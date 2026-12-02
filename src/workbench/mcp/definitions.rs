@@ -727,6 +727,7 @@ pub fn definitions() -> Vec<Value> {
                 json!({
                     "mode": choice("Acquisition mode", &["live", "auto", "normal", "single"]),
                     "channel": integer("Trigger channel from scope_configure; digital channels must be one-bit"),
+                    "source": endpoint("Pin or point already recorded by the scope, instead of a channel number"),
                     "edge": choice("Trigger slope", &["rising", "falling", "either"]),
                     "level": {"type": "number", "description": "Analog trigger level in the channel's units"},
                     "hysteresis": {"type": "number", "description": "Analog hysteresis band in the channel's units, 0 to 1,000,000"},
