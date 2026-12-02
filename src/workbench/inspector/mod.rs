@@ -5,12 +5,13 @@ use super::{
     Command, Context, FontId, Frame, HashMap, Icon, Key, KeyboardMode, KeypadMode, Kind, Layout,
     MINT, MINT_BG, MUTED, Margin, Module, Node, NumberFormat, ORANGE, Point, PropertyDraft,
     RECTANGLE_SIZE, RED, Rect, Response, RichText, RomImage, SURFACE, Selected, Sense, Signal,
-    SignalView, Splitter, Stroke, TEXT, TOP, Ui, Workbench, bar_button_sized, card_frame, chips,
-    egui, format_quantity, keycapture, label, mask, memory, mono, number, paint, panel_rows, pos2,
+    SignalView, Splitter, TEXT, TOP, Ui, Workbench, bar_button_sized, card_frame, chips,
+    egui, format_quantity, keycapture, mask, memory, mono, number, paint, panel_rows, pos2,
     section, segments, signal_color, terminal, text, vec2,
 };
 use crate::widgets::{
-    Property, SignalMarker, SignalRow, SignalValue, hint, inspector_card, signal_list, warning,
+    Property, SignalMarker, SignalRow, SignalValue, TAB_HEIGHT, TabFace, hint, inspector_card,
+    signal_list, warning,
 };
 
 mod chip_inspector;
@@ -219,33 +220,25 @@ pub(super) fn entered(ui: &Ui, field: &Response) -> bool {
     field.lost_focus() && ui.input(|input| input.key_pressed(Key::Enter))
 }
 
+pub(super) fn inspector_tab(ui: &mut Ui, title: &str, active: bool) -> Response {
+    const SIDEBAR_TAB_WIDTH: f32 = 88.0;
+    let (id, rect) = ui.allocate_space(vec2(SIDEBAR_TAB_WIDTH, TAB_HEIGHT));
+    TabFace {
+        title,
+        active,
+        subcircuit: false,
+        symbol: None,
+    }
+    .show(ui, rect, id, false)
+    .body
+}
+
 impl Workbench {
     pub(super) fn inspector_tabs(&mut self, ui: &mut Ui) {
         ui.horizontal(|ui| {
             for (title, signals) in [("Inspector", false), ("Signals", true)] {
                 let active = self.signals_tab == signals;
-                let (rect, res) = ui.allocate_exact_size(
-                    vec2(if signals { 70.0 } else { 83.0 }, 28.0),
-                    Sense::click(),
-                );
-                label(
-                    ui.painter(),
-                    rect.left_center() + vec2(2.0, -2.0),
-                    Align2::LEFT_CENTER,
-                    title,
-                    15.0,
-                    if active { TEXT } else { MUTED },
-                );
-                if active {
-                    ui.painter().hline(
-                        rect.left()..=rect.right() - 10.0,
-                        rect.bottom(),
-                        Stroke::new(2.0, MINT),
-                    );
-                }
-                res.widget_info(|| {
-                    egui::WidgetInfo::labeled(egui::WidgetType::Button, true, title)
-                });
+                let res = inspector_tab(ui, title, active);
                 if res.clicked() {
                     self.signals_tab = signals;
                 }

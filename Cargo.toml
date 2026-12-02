@@ -1,5 +1,6 @@
 [package]
 name = "logic-workbench"
+default-run = "logic-workbench"
 version = "0.1.0"
 edition = "2024"
 description = "Desktop schematic editor and simulator for digital and analog circuits"

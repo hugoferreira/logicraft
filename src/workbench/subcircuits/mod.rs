@@ -253,7 +253,7 @@ pub(super) fn elided(name: &str, limit: usize) -> std::borrow::Cow<'_, str> {
 }
 
 /// A button for the action that completes a dialog or an edit.
-fn primary_button(ui: &mut Ui, enabled: bool, title: &str) -> egui::Response {
+pub(super) fn primary_button(ui: &mut Ui, enabled: bool, title: &str) -> egui::Response {
     ui.add_enabled(
         enabled,
         egui::Button::new(RichText::new(title).color(MINT)).fill(MINT_BG),

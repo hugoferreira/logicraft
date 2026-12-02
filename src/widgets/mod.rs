@@ -7,7 +7,8 @@ mod signals;
 pub(crate) use signals::SignalColumns;
 
 pub(crate) use properties::{
-    CONTROL_NUMBER, CONTROL_PADDING, Form, Property, control_frame_shape, menu_field, segments,
+    CONTROL_NUMBER, CONTROL_PADDING, Form, Property, control_frame_shape, menu_field, multiline,
+    segments, vertical_segments,
 };
 pub(crate) use signals::{
     SIGNAL_ROW_HEIGHT, SIGNAL_SECTION_GAP, SignalMarker, SignalRow, SignalValue, reading_row,
@@ -25,6 +26,7 @@ use eframe::egui::{
 
 /// Outer corner radius of a Logicraft control, in points.
 pub(crate) const CONTROL_RADIUS: u8 = 6;
+const CARD_RADIUS: u8 = 6;
 
 pub(crate) fn visible_rows(
     ui: &mut Ui,
@@ -450,7 +452,7 @@ pub(crate) fn card_frame(fill: Color32, radius: u8, margin: Margin) -> Frame {
 }
 
 pub(crate) fn inspector_card(ui: &mut Ui, rows: impl FnOnce(&mut Ui)) {
-    card_frame(BG, 6, Margin::symmetric(9, 7)).show(ui, |ui| {
+    card_frame(BG, CARD_RADIUS, Margin::symmetric(9, 7)).show(ui, |ui| {
         ui.spacing_mut().item_spacing.y = 5.0;
         rows(ui);
     });
@@ -466,7 +468,7 @@ pub(crate) fn settings_card<T>(
     contents: impl FnOnce(&mut Ui) -> T,
 ) -> T {
     let width = ui.available_width();
-    card_frame(BG, 7, Margin::symmetric(9, 6))
+    card_frame(BG, CARD_RADIUS, Margin::symmetric(9, 6))
         .show(ui, |ui| {
             ui.set_min_width((width - 20.0).max(0.0));
             ui.spacing_mut().item_spacing.y = 5.0;

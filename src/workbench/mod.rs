@@ -25,7 +25,7 @@ use crate::snapshot;
 use crate::subcircuit::{self, Module};
 use crate::terminal::{self, KeyboardMode};
 use crate::widgets::{
-    bar_button, bar_button_sized, card_frame, divider, icon_button, panel_frame,
+    bar_button, bar_button_sized, card_frame, divider, focus_outline, icon_button, panel_frame,
     panel_rows, section, segments, settings_card, settings_window, text, visible_rows,
 };
 use eframe::egui::{
@@ -49,6 +49,9 @@ mod analog_ui;
 
 mod canvas;
 use canvas::{Gestures, MatrixTexture};
+
+mod design_reference;
+pub use design_reference::DesignReference;
 
 mod document;
 use document::Action;

@@ -4,11 +4,11 @@ use super::{
     Action, Align, Align2, Analysis, BG, BORDER, ComponentFinder, Context, Example, ExampleLibrary,
     FontId, Frame, Icon, Key, Kind, Layout, MINT, MINT_BG, MUTED, ORANGE, PANEL, PointerButton,
     Response, RichText, SAMPLE_INTERVAL, SURFACE, Sense, Stroke, StrokeKind, TEXT, TOP, Tool, Ui,
-    Workbench, bar_button_sized, divider, egui, format_quantity, icon, label,
+    Workbench, bar_button_sized, divider, egui, focus_outline, format_quantity, icon, label,
     panel_frame, text, vec2,
 };
 
-use crate::widgets::{BarButtonStyle, styled_bar_button};
+use crate::widgets::{BarButtonStyle, CONTROL_RADIUS, styled_bar_button};
 
 impl eframe::App for Workbench {
     fn logic(&mut self, ctx: &Context, frame: &mut eframe::Frame) {
@@ -220,6 +220,16 @@ pub(super) fn configure(ctx: &Context) {
     visuals.widgets.active.bg_fill = MINT_BG;
     visuals.selection.bg_fill = MINT_BG;
     visuals.selection.stroke = Stroke::new(1.0, MINT);
+    let widgets = &mut visuals.widgets;
+    for state in [
+        &mut widgets.noninteractive,
+        &mut widgets.inactive,
+        &mut widgets.hovered,
+        &mut widgets.active,
+        &mut widgets.open,
+    ] {
+        state.corner_radius = CONTROL_RADIUS.into();
+    }
     ctx.set_theme(egui::Theme::Dark);
     ctx.set_visuals(visuals);
     ctx.style_mut_of(egui::Theme::Dark, |style| {
@@ -264,7 +274,7 @@ pub(super) fn toolbar_button(
     )
 }
 
-fn run_button(ui: &mut Ui, running: bool) -> Response {
+pub(super) fn run_button(ui: &mut Ui, running: bool) -> Response {
     let (rect, response) =
         ui.allocate_exact_size(vec2(88.0, TOOLBAR_BUTTON_HEIGHT), Sense::click());
     let (tint, icon_kind, title, action) = if running {
@@ -275,7 +285,7 @@ fn run_button(ui: &mut Ui, running: bool) -> Response {
     let emphasis = if response.hovered() { 0.25 } else { 0.15 };
     ui.painter().rect(
         rect,
-        6.0,
+        CONTROL_RADIUS,
         tint.gamma_multiply(emphasis),
         Stroke::new(1.0, tint.gamma_multiply(0.53)),
         StrokeKind::Inside,
@@ -295,8 +305,13 @@ fn run_button(ui: &mut Ui, running: bool) -> Response {
         13.0,
         tint,
     );
-    response.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, true, title));
-    response.on_hover_text(action)
+    focus_outline(ui.painter(), rect, &response);
+    response.widget_info(|| {
+        egui::WidgetInfo::labeled(egui::WidgetType::Button, response.enabled(), title)
+    });
+    response
+        .on_hover_cursor(egui::CursorIcon::PointingHand)
+        .on_hover_text(action)
 }
 
 impl Workbench {

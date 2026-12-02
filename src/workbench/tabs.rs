@@ -6,7 +6,8 @@ use super::{
     canvas, egui, shortcuts, vec2,
 };
 use crate::circuit::EditPositions;
-use crate::widgets::{TAB_HEIGHT, TabFace, TabResponse, TabStrip};
+pub(super) use crate::widgets::TAB_HEIGHT;
+use crate::widgets::{TabFace, TabResponse, TabStrip};
 use std::collections::BTreeMap;
 use std::rc::Rc;
 
@@ -62,7 +63,7 @@ impl ModuleView {
 }
 
 #[derive(Clone)]
-struct CanvasTab {
+pub(super) struct CanvasTab {
     id: usize,
     title: String,
     target: Option<ModuleView>,
@@ -75,7 +76,7 @@ struct CanvasTab {
 }
 
 impl CanvasTab {
-    fn new(id: usize, title: impl Into<String>, target: Option<ModuleView>) -> Self {
+    pub(super) fn new(id: usize, title: impl Into<String>, target: Option<ModuleView>) -> Self {
         Self {
             id,
             title: title.into(),
@@ -110,7 +111,7 @@ impl CanvasTab {
 }
 
 #[derive(Clone, Copy)]
-enum TabAction {
+pub(super) enum TabAction {
     Activate(usize),
     Duplicate(usize),
     Close(usize),
@@ -122,7 +123,7 @@ enum SubcircuitEdit<'a> {
     File(&'a Arc<Module>),
 }
 
-fn tab_widget(
+pub(super) fn tab_widget(
     ui: &mut Ui,
     rect: Rect,
     tab: &mut CanvasTab,

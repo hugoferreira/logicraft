@@ -5,6 +5,7 @@ use crate::bounded_file;
 use crate::circuit::{Kind, Node, Signal, mask};
 use crate::rom::{RomImage, export_words};
 use crate::sim::RegisterWords;
+use crate::widgets::multiline;
 use eframe::egui::{
     self, Align2, Context, Key, Rect, RichText, Sense, Stroke, StrokeKind, Ui, pos2, vec2,
 };
@@ -225,7 +226,8 @@ impl Viewer {
                 if memory.node.kind.writable_memory() && editable {
                     ui.checkbox(&mut self.startup, "Save as startup data");
                 }
-                ui.add(
+                multiline(
+                    ui,
                     egui::TextEdit::multiline(&mut self.edit_words)
                         .font(egui::TextStyle::Monospace)
                         .hint_text("Hex words, starting at the selected address")

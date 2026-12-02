@@ -343,7 +343,7 @@ impl TruthColumn {
     }
 }
 
-fn truth_rows(ui: &mut Ui, table: &TruthTable) {
+pub(super) fn truth_rows(ui: &mut Ui, table: &TruthTable) {
     let heading_font = FontId::proportional(13.0);
     let cell_font = FontId::monospace(13.0);
     let display_chars = table.display_chars();
