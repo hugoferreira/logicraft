@@ -22,14 +22,17 @@ def output_path(name, output):
     return str(output / path.name)
 
 
-def call_params(call, output):
+def call_params(call, output, structured=False):
     arguments = deepcopy(call["arguments"])
     if "path" in arguments:
         arguments["path"] = output_path(arguments["path"], output)
     for component in arguments.get("components", []):
         if isinstance(component, dict) and "file" in component:
             component["file"] = output_path(component["file"], output)
-    return {"name": call["tool"], "arguments": arguments}
+    params = {"name": call["tool"], "arguments": arguments}
+    if structured:
+        params["_meta"] = {"logicraft.app/structuredOnly": True}
+    return params
 
 
 def request(method, params, call_id):
@@ -74,19 +77,27 @@ def verify(call, result, verification):
                 call, "returned different channel values or update numbers.")
 
 
-def compact(calls, results):
+def compact(calls, results, guarded=False):
     """Translate the baseline scenario while preserving its checked sequence."""
     kinds = [entry["arguments"]["kind"] for entry in calls[:4]]
     links = calls[25]["arguments"]["links"]
+    child_links = calls[6]["arguments"]["links"]
+    parent_links = calls[16]["arguments"]["links"]
     for index, call in enumerate(calls):
         action = call["action"]
         if action in {2, 3, 4, 15, 26}:
+            continue
+        if guarded and action in {8, 18, 21, 23, 25}:
             continue
         if 40 < action <= 69 and call["tool"] == "read_signals":
             continue
         match action:
             case 1:
                 call["arguments"] = {"kinds": kinds}
+            case 7 | 17 if guarded:
+                call["arguments"]["require_clean"] = True
+            case 10 if guarded:
+                call.update(tool="connect", arguments={"links": child_links, "require_clean": True})
             case 12:
                 call.update(tool="get_circuit", arguments={"document": True})
             case 13:
@@ -98,6 +109,13 @@ def compact(calls, results):
                     "document": results[12]["document"], "at": instance["at"],
                     "label": instance["label"],
                 })
+            case 24 if guarded:
+                # Keep the final wire order from the original remove-and-reconnect.
+                kept = [link for link in parent_links if not any(
+                    link["from"] == replacement["from"] and link["to"] == replacement["to"]
+                    for replacement in links
+                )]
+                call.update(tool="connect", arguments={"links": kept + links, "require_clean": True})
             case 24 | 25:
                 args = {"nets": [link["from"] for link in links], "links": links}
                 if action == 25:
@@ -144,6 +162,8 @@ class Client:
 
 
 def payload(result):
+    if not result["content"]:
+        return result["structuredContent"]
     if result["content"][0]["type"] == "image":
         return [block.get("text") or {
             "type": "image", "mimeType": block["mimeType"],
@@ -166,6 +186,13 @@ def verify_compact(call, result, recorded, verification):
         pins = recorded[13]["result"]["added"][0]["pins"]
         require(result["ports"] and result["instance"]["pins"] == pins,
                 call, "did not embed the expected pinout.")
+    elif tool == "connect" and call["arguments"].get("require_clean"):
+        expected = {7: {"C2"}, 17: {"G2", "widthMismatch"}}.get(action, set())
+        individual = {finding["code"] for finding in result["diagnostics"]}
+        require(individual == expected and result["applied"] == (not expected),
+                call, f"returned unexpected route decision or diagnostics: {result}")
+        require(not expected or result["added"] == result["wires"] == 0,
+                call, "changed the wiring of a rejected candidate.")
     elif tool == "reroute":
         require(result["safe_to_apply"] and result["applied"] == (action == 25)
                 and result["diagnostics"] == []
@@ -178,32 +205,59 @@ def verify_compact(call, result, recorded, verification):
         verify(recorded[action], observation, verification)
 
 
-def replay(binary, output, recorded, verification, optimized):
+def verify_saved_circuit(output):
+    path = "Reversible counter.logicraft"
+    actual, original = [json.loads((folder / path).read_text()) for folder in (output, HERE)]
+    for circuit in (actual, original):
+        # Wire direction depends on the order of edits and has no electrical meaning.
+        circuit["wires"] = sorted(tuple(sorted((wire[:2], wire[2:]))) for wire in circuit["wires"])
+    if actual != original:
+        raise SystemExit("Saved counter differs from the original circuit.")
+    expected = (HERE / "scope.csv").read_text()
+    if (output / "scope.csv").read_text() != expected:
+        raise SystemExit("Scope export differs from the original capture.")
+
+
+def replay(binary, output, recorded, verification, optimized, guarded, structured):
     results = {}
     trace = []
     tool_counts = Counter()
     findings = Counter()
+    rejected = Counter()
+    setup_bytes = tool_elapsed = 0
     request_bytes = reply_bytes = 0
-    calls = compact(deepcopy(recorded), results) if optimized else recorded
+    calls = compact(deepcopy(recorded), results, guarded) if optimized else recorded
+    structured_tools = {"describe_component", "read_signals", "reroute",
+                        "scope_configure", "scope_control", "step", "subcircuit"}
     start = perf_counter()
     with (output / "server.log").open("wb") as log, subprocess.Popen(
         [str(binary), "--mcp"], stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=log,
     ) as process:
         try:
             client = Client(process)
-            hello, _, _ = client.exchange("initialize", {
+            hello, setup_request, setup_reply = client.exchange("initialize", {
                 "protocolVersion": "2025-06-18", "capabilities": {},
                 "clientInfo": {"name": "Logicraft counter replay", "version": "2"},
             }, 0)
             if hello.get("result", {}).get("protocolVersion") != "2025-06-18":
                 raise SystemExit(f"MCP initialization failed: {hello}")
-            client.send({"jsonrpc": "2.0", "method": "notifications/initialized"})
+            setup_bytes = setup_request + setup_reply + client.send({
+                "jsonrpc": "2.0", "method": "notifications/initialized",
+            })
             for call in calls:
                 action, tool = call["action"], call["tool"]
-                reply, sent, received = client.exchange("tools/call", call_params(call, output), action)
+                use_structured = structured and tool in structured_tools
+                params = call_params(call, output, use_structured)
+                sent_at = perf_counter()
+                reply, sent, received = client.exchange("tools/call", params, action)
+                if tool != "screenshot":
+                    tool_elapsed += perf_counter() - sent_at
                 result = reply.get("result", {})
                 require(bool(result) and not result.get("isError"), call,
                         f"failed or did not reply. {reply.get('error', result.get('content', ''))}")
+                if use_structured:
+                    require(not result["content"] and isinstance(result.get("structuredContent"), dict),
+                            call, "did not honor the structured-only request.")
                 result = payload(result)
                 results[action] = result
                 verify(call, result, verification)
@@ -214,6 +268,8 @@ def replay(binary, output, recorded, verification, optimized):
                     findings["electrical"] += result["count"]
                     for item in result["layout"]:
                         findings[item["level"]] += 1
+                if tool == "connect" and call["arguments"].get("require_clean") and not result["applied"]:
+                    rejected.update(finding["code"] for finding in result["diagnostics"])
                 if tool != "screenshot":
                     request_bytes += sent
                     reply_bytes += received
@@ -235,13 +291,19 @@ def replay(binary, output, recorded, verification, optimized):
     for name in ("Reversible counter.logicraft", "counter-scope.png", "scope.csv"):
         if not (output / name).is_file():
             raise SystemExit(f"Missing replay artifact {name}")
+    if guarded:
+        verify_saved_circuit(output)
     metrics = {
-        "workflow": "optimized" if optimized else "baseline",
+        "workflow": "guarded" if guarded else "optimized" if optimized else "baseline",
+        "structured_only": structured,
         "calls": len(trace),
         "distinct_tools": len(tool_counts),
         "calls_by_tool": dict(sorted(tool_counts.items())),
         "lint_scans": findings["scans"],
-        "route_diagnostic_passes": tool_counts["reroute"],
+        "route_diagnostic_passes": tool_counts["reroute"] + sum(
+            bool(entry["arguments"].get("require_clean")) for entry in trace
+        ),
+        "rejected_candidate_findings": dict(sorted(rejected.items())),
         "lint_layout_warnings": findings["warning"],
         "lint_layout_errors": findings["error"],
         "lint_electrical_issues": findings["electrical"],
@@ -251,8 +313,10 @@ def replay(binary, output, recorded, verification, optimized):
         "rising_edges_verified": len(verification["rising_counts_from_scope"]),
         "scope_rows": len(results[71]["rows"]),
         "trigger_sample": results[70]["trigger_sample"],
+        "initialization_bytes": setup_bytes,
         "request_bytes_excluding_screenshot": request_bytes,
         "reply_bytes_excluding_screenshot": reply_bytes,
+        "tool_wall_ms_excluding_screenshot": round(tool_elapsed * 1000, 3),
         "wall_ms_with_startup_and_screenshot": round((perf_counter() - start) * 1000, 3),
     }
     (output / "metrics.json").write_text(json.dumps(metrics, indent=2) + "\n")
@@ -266,14 +330,18 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("binary", type=Path, help="Path to the logic-workbench binary")
     parser.add_argument("--output", type=Path, help="New directory for replay artifacts")
-    parser.add_argument("--optimized", action="store_true", help="Use the revised Logicraft MCP tools")
+    workflow = parser.add_mutually_exclusive_group()
+    workflow.add_argument("--optimized", action="store_true", help="Use the first optimized workflow")
+    workflow.add_argument("--guarded", action="store_true", help="Check and reject defective wiring before committing")
+    parser.add_argument("--structured-only", action="store_true", help="Request one JSON representation per typed reply")
     args = parser.parse_args()
     output = (args.output or Path(tempfile.mkdtemp(prefix="logicraft-counter-"))).resolve()
     if args.output is not None:
         output.mkdir(parents=True)
     recorded = [json.loads(line) for line in (HERE / "mcp-trace.jsonl").read_text().splitlines()]
     verification = json.loads((HERE / "verification.json").read_text())
-    replay(args.binary.resolve(), output, recorded, verification, args.optimized)
+    replay(args.binary.resolve(), output, recorded, verification,
+           args.optimized or args.guarded, args.guarded, args.structured_only)
 
 
 if __name__ == "__main__":

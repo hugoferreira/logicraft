@@ -85,3 +85,32 @@ To reproduce the paired measurements, run the two commands below with an origina
 python3 evals/experiments/reversible-counter/replay.py /path/to/original/logic-workbench
 python3 evals/experiments/reversible-counter/replay.py /path/to/revised/logic-workbench --optimized
 ```
+
+## Guarded build and smaller replies
+
+The first optimization removed calls but still applied the same deliberately defective drafts. It also sent both JSON representations of typed replies. The guarded replay attempts the original faulty wiring batches, corrects the proposed edits, and preserves the finished circuit. Clients that consume structured results can request a single representation. The server also caches the tool catalog and looks up the called tool's schema during validation.
+
+| Metric | Original | First optimization | Guarded, structured-only |
+| --- | ---: | ---: | ---: |
+| MCP calls | 76 | 58 | 53 |
+| Distinct tools | 23 | 23 | 22 |
+| Explicit lint scans | 7 | 7 | 2 |
+| Candidate checks | 0 | 2 | 4 |
+| Committed layout warnings, layout errors, electrical issues at audited stages | 4 / 1 / 1 | 4 / 1 / 1 | 0 / 0 / 0 |
+| Rejected wiring batches | 0 | 0 | 2 |
+| Final findings across both circuits | 0 | 0 | 0 |
+| Median request and reply bytes, excluding initialization and screenshot | 49,351 | 60,288 | 45,981 |
+| Median tool exchange time, excluding screenshot | 209 ms | 282 ms | 75 ms |
+| Median end-to-end time, including screenshot | 969 ms | 1,045 ms | 835 ms |
+
+Checked wiring reported C2 for the missing carry no-connect marker, and G2 plus a bus-width mismatch on the first parent proposal. Both batches left the document unwired. The revised build corrects width and placement before committing the parent wiring. This avoids the later alignment, pin-entry and clearance warnings that the original workflow encountered while moving wired components. The guard evaluates electrical problems in the candidate's initial simulation state.
+
+All five guarded trials matched the original 32 truth-table rows and the 36-sample scope record, including the 13 rising edges and trigger sample 11. The saved circuit matched after normalizing the direction of wire endpoints, the scope CSV matched, and the final screenshot was pixel-identical to the four-marker capture above.
+
+The structured-only option is opt-in. With the default compatibility replies, one guarded run used 58,529 request and reply bytes. With the same guarded workflow and structured-only replies, the uncached binary took a median 260 ms for tool exchanges. The five-trial cached comparison took 75 ms. These are local sequential stdio measurements in debug builds.
+
+[Guarded MCP trace](mcp-trace-guarded.jsonl) · [Per-tool counts, raw timing samples and control runs](guarded-comparison.json)
+
+```sh
+python3 evals/experiments/reversible-counter/replay.py /path/to/revised/logic-workbench --guarded --structured-only
+```

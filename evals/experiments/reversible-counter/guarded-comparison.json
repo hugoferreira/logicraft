@@ -1,0 +1,602 @@
+{
+  "method": {
+    "processor": "Apple M1 Pro",
+    "os": "macOS 27.2.1",
+    "build": "Cargo debug profile with default features",
+    "protocol": "2025-06-18",
+    "replay": "Five fresh sequential stdio sessions per primary variant, with the variants interleaved. Each call awaited the result. Compatibility checks ran once.",
+    "byte_scope": "JSON-RPC request and reply bytes, including framing newlines, excluding setup and screenshot for tool totals.",
+    "tool_timing": "Time from sending a tools/call request to reading and decoding its reply. Excludes setup, screenshot, and replay verification."
+  },
+  "original": {
+    "workflow": "baseline",
+    "structured_only": false,
+    "calls": 76,
+    "distinct_tools": 23,
+    "calls_by_tool": {
+      "add_components": 4,
+      "connect": 3,
+      "describe_component": 4,
+      "get_circuit": 1,
+      "list_issues": 7,
+      "move_items": 2,
+      "new_circuit": 2,
+      "read_signals": 15,
+      "remove_items": 1,
+      "save_circuit": 2,
+      "scope_configure": 1,
+      "scope_control": 2,
+      "scope_read": 3,
+      "scope_view": 1,
+      "screenshot": 1,
+      "set_inputs": 5,
+      "set_simulation": 1,
+      "set_view": 3,
+      "step": 13,
+      "subcircuit": 1,
+      "truth_table": 1,
+      "update_component": 1,
+      "view_tabs": 2
+    },
+    "lint_scans": 7,
+    "route_diagnostic_passes": 0,
+    "rejected_candidate_findings": {},
+    "lint_layout_warnings": 4,
+    "lint_layout_errors": 1,
+    "lint_electrical_issues": 1,
+    "final_parent_findings": 0,
+    "final_embedded_findings": 0,
+    "truth_table_rows": 32,
+    "rising_edges_verified": 13,
+    "scope_rows": 36,
+    "trigger_sample": 11,
+    "commit": "f257c09",
+    "screenshot_sha256": "76e179dea2d88d934e462983e9549f782587774cbec61adc355c7155c9ccda8f",
+    "initialization_bytes": {
+      "samples": [
+        2820,
+        2820,
+        2820,
+        2820,
+        2820
+      ],
+      "median": 2820
+    },
+    "request_bytes_excluding_screenshot": {
+      "samples": [
+        11574,
+        11574,
+        11574,
+        11574,
+        11574
+      ],
+      "median": 11574
+    },
+    "reply_bytes_excluding_screenshot": {
+      "samples": [
+        37769,
+        37778,
+        37769,
+        37780,
+        37777
+      ],
+      "median": 37777
+    },
+    "total_tool_bytes_excluding_screenshot": {
+      "samples": [
+        49343,
+        49352,
+        49343,
+        49354,
+        49351
+      ],
+      "median": 49351
+    },
+    "tool_wall_ms_excluding_screenshot": {
+      "samples": [
+        205.035,
+        208.513,
+        210.619,
+        209.352,
+        209.703
+      ],
+      "median": 209.352
+    },
+    "wall_ms_with_startup_and_screenshot": {
+      "samples": [
+        964.986,
+        968.508,
+        971.264,
+        968.118,
+        989.271
+      ],
+      "median": 968.508
+    }
+  },
+  "first_optimization": {
+    "workflow": "optimized",
+    "structured_only": false,
+    "calls": 58,
+    "distinct_tools": 23,
+    "calls_by_tool": {
+      "add_components": 3,
+      "connect": 2,
+      "describe_component": 1,
+      "get_circuit": 1,
+      "list_issues": 7,
+      "move_items": 2,
+      "new_circuit": 2,
+      "read_signals": 2,
+      "reroute": 2,
+      "save_circuit": 1,
+      "scope_configure": 1,
+      "scope_control": 2,
+      "scope_read": 3,
+      "scope_view": 1,
+      "screenshot": 1,
+      "set_inputs": 5,
+      "set_simulation": 1,
+      "set_view": 3,
+      "step": 13,
+      "subcircuit": 1,
+      "truth_table": 1,
+      "update_component": 1,
+      "view_tabs": 2
+    },
+    "lint_scans": 7,
+    "route_diagnostic_passes": 2,
+    "rejected_candidate_findings": {},
+    "lint_layout_warnings": 4,
+    "lint_layout_errors": 1,
+    "lint_electrical_issues": 1,
+    "final_parent_findings": 0,
+    "final_embedded_findings": 0,
+    "truth_table_rows": 32,
+    "rising_edges_verified": 13,
+    "scope_rows": 36,
+    "trigger_sample": 11,
+    "commit": "2e448e9",
+    "screenshot_sha256": "2b0533540a54c05b9dd27c3143dafb0e0a0e630cc2e134f1136a8302796e5651",
+    "initialization_bytes": {
+      "samples": [
+        2841,
+        2841,
+        2841,
+        2841,
+        2841
+      ],
+      "median": 2841
+    },
+    "request_bytes_excluding_screenshot": {
+      "samples": [
+        11649,
+        11649,
+        11649,
+        11649,
+        11649
+      ],
+      "median": 11649
+    },
+    "reply_bytes_excluding_screenshot": {
+      "samples": [
+        48637,
+        48639,
+        48648,
+        48637,
+        48643
+      ],
+      "median": 48639
+    },
+    "total_tool_bytes_excluding_screenshot": {
+      "samples": [
+        60286,
+        60288,
+        60297,
+        60286,
+        60292
+      ],
+      "median": 60288
+    },
+    "tool_wall_ms_excluding_screenshot": {
+      "samples": [
+        282.307,
+        281.894,
+        281.0,
+        297.213,
+        281.438
+      ],
+      "median": 281.894
+    },
+    "wall_ms_with_startup_and_screenshot": {
+      "samples": [
+        1046.425,
+        1043.179,
+        1042.654,
+        1078.09,
+        1044.542
+      ],
+      "median": 1044.542
+    }
+  },
+  "guarded_before_caching": {
+    "workflow": "guarded",
+    "structured_only": true,
+    "calls": 53,
+    "distinct_tools": 22,
+    "calls_by_tool": {
+      "add_components": 3,
+      "connect": 4,
+      "describe_component": 1,
+      "get_circuit": 1,
+      "list_issues": 2,
+      "move_items": 2,
+      "new_circuit": 2,
+      "read_signals": 2,
+      "save_circuit": 1,
+      "scope_configure": 1,
+      "scope_control": 2,
+      "scope_read": 3,
+      "scope_view": 1,
+      "screenshot": 1,
+      "set_inputs": 5,
+      "set_simulation": 1,
+      "set_view": 3,
+      "step": 13,
+      "subcircuit": 1,
+      "truth_table": 1,
+      "update_component": 1,
+      "view_tabs": 2
+    },
+    "lint_scans": 2,
+    "route_diagnostic_passes": 4,
+    "rejected_candidate_findings": {
+      "C2": 1,
+      "G2": 1,
+      "widthMismatch": 1
+    },
+    "lint_layout_warnings": 0,
+    "lint_layout_errors": 0,
+    "lint_electrical_issues": 0,
+    "final_parent_findings": 0,
+    "final_embedded_findings": 0,
+    "truth_table_rows": 32,
+    "rising_edges_verified": 13,
+    "scope_rows": 36,
+    "trigger_sample": 11,
+    "commit": "61bc604",
+    "screenshot_sha256": "2b0533540a54c05b9dd27c3143dafb0e0a0e630cc2e134f1136a8302796e5651",
+    "initialization_bytes": {
+      "samples": [
+        2841,
+        2841,
+        2841,
+        2841,
+        2841
+      ],
+      "median": 2841
+    },
+    "request_bytes_excluding_screenshot": {
+      "samples": [
+        12958,
+        12958,
+        12958,
+        12958,
+        12958
+      ],
+      "median": 12958
+    },
+    "reply_bytes_excluding_screenshot": {
+      "samples": [
+        33028,
+        33018,
+        33019,
+        33012,
+        33011
+      ],
+      "median": 33018
+    },
+    "total_tool_bytes_excluding_screenshot": {
+      "samples": [
+        45986,
+        45976,
+        45977,
+        45970,
+        45969
+      ],
+      "median": 45976
+    },
+    "tool_wall_ms_excluding_screenshot": {
+      "samples": [
+        278.368,
+        259.771,
+        258.133,
+        259.786,
+        257.997
+      ],
+      "median": 259.771
+    },
+    "wall_ms_with_startup_and_screenshot": {
+      "samples": [
+        2285.012,
+        1022.534,
+        1022.854,
+        1031.744,
+        1052.266
+      ],
+      "median": 1031.744
+    }
+  },
+  "guarded_final": {
+    "workflow": "guarded",
+    "structured_only": true,
+    "calls": 53,
+    "distinct_tools": 22,
+    "calls_by_tool": {
+      "add_components": 3,
+      "connect": 4,
+      "describe_component": 1,
+      "get_circuit": 1,
+      "list_issues": 2,
+      "move_items": 2,
+      "new_circuit": 2,
+      "read_signals": 2,
+      "save_circuit": 1,
+      "scope_configure": 1,
+      "scope_control": 2,
+      "scope_read": 3,
+      "scope_view": 1,
+      "screenshot": 1,
+      "set_inputs": 5,
+      "set_simulation": 1,
+      "set_view": 3,
+      "step": 13,
+      "subcircuit": 1,
+      "truth_table": 1,
+      "update_component": 1,
+      "view_tabs": 2
+    },
+    "lint_scans": 2,
+    "route_diagnostic_passes": 4,
+    "rejected_candidate_findings": {
+      "C2": 1,
+      "G2": 1,
+      "widthMismatch": 1
+    },
+    "lint_layout_warnings": 0,
+    "lint_layout_errors": 0,
+    "lint_electrical_issues": 0,
+    "final_parent_findings": 0,
+    "final_embedded_findings": 0,
+    "truth_table_rows": 32,
+    "rising_edges_verified": 13,
+    "scope_rows": 36,
+    "trigger_sample": 11,
+    "commit": "2106143",
+    "screenshot_sha256": "2b0533540a54c05b9dd27c3143dafb0e0a0e630cc2e134f1136a8302796e5651",
+    "initialization_bytes": {
+      "samples": [
+        2841,
+        2841,
+        2841,
+        2841,
+        2841
+      ],
+      "median": 2841
+    },
+    "request_bytes_excluding_screenshot": {
+      "samples": [
+        12958,
+        12958,
+        12958,
+        12958,
+        12958
+      ],
+      "median": 12958
+    },
+    "reply_bytes_excluding_screenshot": {
+      "samples": [
+        33018,
+        33023,
+        33023,
+        33013,
+        33027
+      ],
+      "median": 33023
+    },
+    "total_tool_bytes_excluding_screenshot": {
+      "samples": [
+        45976,
+        45981,
+        45981,
+        45971,
+        45985
+      ],
+      "median": 45981
+    },
+    "tool_wall_ms_excluding_screenshot": {
+      "samples": [
+        74.776,
+        76.211,
+        74.877,
+        73.625,
+        75.36
+      ],
+      "median": 74.877
+    },
+    "wall_ms_with_startup_and_screenshot": {
+      "samples": [
+        833.349,
+        834.403,
+        835.026,
+        855.766,
+        841.304
+      ],
+      "median": 835.026
+    }
+  },
+  "guarded_with_compatibility_replies": {
+    "workflow": "guarded",
+    "structured_only": false,
+    "calls": 53,
+    "distinct_tools": 22,
+    "calls_by_tool": {
+      "add_components": 3,
+      "connect": 4,
+      "describe_component": 1,
+      "get_circuit": 1,
+      "list_issues": 2,
+      "move_items": 2,
+      "new_circuit": 2,
+      "read_signals": 2,
+      "save_circuit": 1,
+      "scope_configure": 1,
+      "scope_control": 2,
+      "scope_read": 3,
+      "scope_view": 1,
+      "screenshot": 1,
+      "set_inputs": 5,
+      "set_simulation": 1,
+      "set_view": 3,
+      "step": 13,
+      "subcircuit": 1,
+      "truth_table": 1,
+      "update_component": 1,
+      "view_tabs": 2
+    },
+    "lint_scans": 2,
+    "route_diagnostic_passes": 4,
+    "rejected_candidate_findings": {
+      "C2": 1,
+      "G2": 1,
+      "widthMismatch": 1
+    },
+    "lint_layout_warnings": 0,
+    "lint_layout_errors": 0,
+    "lint_electrical_issues": 0,
+    "final_parent_findings": 0,
+    "final_embedded_findings": 0,
+    "truth_table_rows": 32,
+    "rising_edges_verified": 13,
+    "scope_rows": 36,
+    "trigger_sample": 11,
+    "commit": "2106143",
+    "screenshot_sha256": "2b0533540a54c05b9dd27c3143dafb0e0a0e630cc2e134f1136a8302796e5651",
+    "initialization_bytes": {
+      "samples": [
+        2841
+      ],
+      "median": 2841
+    },
+    "request_bytes_excluding_screenshot": {
+      "samples": [
+        12038
+      ],
+      "median": 12038
+    },
+    "reply_bytes_excluding_screenshot": {
+      "samples": [
+        46491
+      ],
+      "median": 46491
+    },
+    "total_tool_bytes_excluding_screenshot": {
+      "samples": [
+        58529
+      ],
+      "median": 58529
+    },
+    "tool_wall_ms_excluding_screenshot": {
+      "samples": [
+        75.279
+      ],
+      "median": 75.279
+    },
+    "wall_ms_with_startup_and_screenshot": {
+      "samples": [
+        834.733
+      ],
+      "median": 834.733
+    }
+  },
+  "first_optimized_workflow_with_structured_only_replies": {
+    "workflow": "optimized",
+    "structured_only": true,
+    "calls": 58,
+    "distinct_tools": 23,
+    "calls_by_tool": {
+      "add_components": 3,
+      "connect": 2,
+      "describe_component": 1,
+      "get_circuit": 1,
+      "list_issues": 7,
+      "move_items": 2,
+      "new_circuit": 2,
+      "read_signals": 2,
+      "reroute": 2,
+      "save_circuit": 1,
+      "scope_configure": 1,
+      "scope_control": 2,
+      "scope_read": 3,
+      "scope_view": 1,
+      "screenshot": 1,
+      "set_inputs": 5,
+      "set_simulation": 1,
+      "set_view": 3,
+      "step": 13,
+      "subcircuit": 1,
+      "truth_table": 1,
+      "update_component": 1,
+      "view_tabs": 2
+    },
+    "lint_scans": 7,
+    "route_diagnostic_passes": 2,
+    "rejected_candidate_findings": {},
+    "lint_layout_warnings": 4,
+    "lint_layout_errors": 1,
+    "lint_electrical_issues": 1,
+    "final_parent_findings": 0,
+    "final_embedded_findings": 0,
+    "truth_table_rows": 32,
+    "rising_edges_verified": 13,
+    "scope_rows": 36,
+    "trigger_sample": 11,
+    "commit": "2106143",
+    "screenshot_sha256": "2b0533540a54c05b9dd27c3143dafb0e0a0e630cc2e134f1136a8302796e5651",
+    "initialization_bytes": {
+      "samples": [
+        2841
+      ],
+      "median": 2841
+    },
+    "request_bytes_excluding_screenshot": {
+      "samples": [
+        12661
+      ],
+      "median": 12661
+    },
+    "reply_bytes_excluding_screenshot": {
+      "samples": [
+        34678
+      ],
+      "median": 34678
+    },
+    "total_tool_bytes_excluding_screenshot": {
+      "samples": [
+        47339
+      ],
+      "median": 47339
+    },
+    "tool_wall_ms_excluding_screenshot": {
+      "samples": [
+        79.04
+      ],
+      "median": 79.04
+    },
+    "wall_ms_with_startup_and_screenshot": {
+      "samples": [
+        842.24
+      ],
+      "median": 842.24
+    }
+  }
+}
