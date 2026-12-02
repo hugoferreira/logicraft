@@ -153,3 +153,56 @@ fn rejects_invalid_wiring_requests_without_editing_or_changing_selection() {
         assert_eq!(session.editor.circuit, circuit);
     }
 }
+
+#[test]
+fn reroute_previews_preserves_branch_connectivity_and_applies_once() {
+    let mut session = Session::new();
+    session.call("new_circuit", json!({}));
+    session.call("add_components", json!({"components": [
+        {"kind": "input", "at": [0, 0], "bits": 4},
+        {"kind": "output", "at": [160, 0], "bits": 4},
+        {"kind": "output", "at": [160, 80], "bits": 4},
+        {"kind": "output", "at": [160, 160], "bits": 1},
+    ]}));
+    session.call("connect", json!({"links": [
+        {"from": {"component": 0}, "to": {"component": 1}},
+        {"from": {"component": 0}, "to": {"component": 2}, "bend": "verticalFirst"},
+        {"from": {"component": 0}, "to": {"component": 3}, "via": [[0, 160]]},
+    ]}));
+    let before = session.editor.circuit.clone();
+    let edits = session.editor.history.undo_len();
+    let request = json!({
+        "nets": [{"component": 0}],
+        "links": [
+            {"from": {"component": 0}, "to": {"component": 1}},
+            {"from": {"component": 0}, "to": {"component": 2}, "via": [[80, 0], [80, 80]]},
+            {"from": {"component": 0}, "to": {"component": 3}, "via": [[0, 160]]},
+        ],
+    });
+    let preview = session.call("reroute", request.clone());
+    assert_eq!(preview["safe_to_apply"], true, "{preview}");
+    assert_eq!(preview["applied"], false);
+    assert!(preview["diagnostics"].as_array().unwrap().iter().any(|diagnostic| {
+        diagnostic["code"] == "widthMismatch"
+            && diagnostic["pins"].as_array().unwrap().len() == 4
+    }));
+    assert_eq!(session.editor.circuit, before);
+    assert_eq!(session.editor.history.undo_len(), edits);
+
+    let mut omitted = request.clone();
+    omitted["links"].as_array_mut().unwrap().remove(1);
+    omitted["expected_revision"] = preview["revision"].clone();
+    let unsafe_route = session.call("reroute", omitted);
+    assert_eq!(unsafe_route["safe_to_apply"], false, "{unsafe_route}");
+    assert_eq!(unsafe_route["applied"], false);
+    assert_eq!(session.editor.circuit, before);
+
+    let mut apply = request;
+    apply["expected_revision"] = preview["revision"].clone();
+    assert_eq!(session.call("reroute", apply.clone())["applied"], true);
+    assert_eq!(session.editor.history.undo_len(), edits + 1);
+    assert_ne!(session.editor.circuit, before);
+    assert!(session.error("reroute", apply).contains("revision"));
+    session.call("undo", json!({}));
+    assert_eq!(session.editor.circuit, before);
+}

@@ -87,6 +87,22 @@ fn endpoint(description: &str) -> Value {
     })
 }
 
+fn links_schema() -> Value {
+    list(
+        "Links to draw",
+        json!({
+            "type": "object",
+            "properties": {
+                "from": endpoint("Start"),
+                "to": endpoint("End"),
+                "bend": choice("Which leg comes first (default horizontalFirst)", &["horizontalFirst", "verticalFirst"]),
+                "via": list("Corner points to pass through instead of one bend", json!({"type": "array"})),
+            },
+            "required": ["from", "to"],
+        }),
+    )
+}
+
 /// Every tool, as `tools/list` serves it.
 pub fn definitions() -> Vec<Value> {
     vec![
@@ -361,22 +377,21 @@ pub fn definitions() -> Vec<Value> {
              another net, which shorts the two.",
             object(
                 json!({
-                    "links": list(
-                        "Links to draw",
-                        json!({
-                            "type": "object",
-                            "properties": {
-                                "from": endpoint("Start"),
-                                "to": endpoint("End"),
-                                "bend": choice("Which leg comes first (default horizontalFirst)", &["horizontalFirst", "verticalFirst"]),
-                                "via": list("Corner points to pass through instead of one bend", json!({"type": "array"})),
-                            },
-                            "required": ["from", "to"],
-                        }),
-                    ),
+                    "links": links_schema(),
                 }),
                 &["links"],
             ),
+            Effect::Edits,
+        ),
+        tool(
+            "reroute",
+            "Preview or replace digital net routes",
+            "Choose existing wired nets by one pin or wire endpoint each. Replacement links must preserve the existing terminal connections. Omit expected_revision to preview paths and diagnostics. Supply the preview revision to apply a connectivity-preserving replacement in one undoable edit. Electrical diagnostics use the candidate circuit's initial digital simulation state.",
+            object(json!({
+                "nets": list("One pin or wire endpoint per selected net", endpoint("Net anchor")),
+                "links": links_schema(),
+                "expected_revision": string("Preview revision to apply, or omit for preview"),
+            }), &["nets", "links"]),
             Effect::Edits,
         ),
         tool(

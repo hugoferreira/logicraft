@@ -7,6 +7,7 @@ use crate::analog::{
     Part,
     wiring::{AWG_PRESETS, CABLES, Conductor, awg_resistance},
 };
+use crate::circuit::topology::{Connectivity, ExpandedCircuit, ROOT_SCOPE};
 use crate::circuit::{Circuit, Kind, Node, Point};
 use crate::format::CircuitDocument as _;
 use crate::package::Package;
@@ -17,7 +18,8 @@ use crate::workbench::{
     subcircuits::{Extraction, PortDirection},
 };
 use serde_json::{Value, json};
-use std::collections::HashSet;
+use std::collections::{BTreeMap, HashMap, HashSet};
+use std::hash::{DefaultHasher, Hash, Hasher};
 use std::path::Path;
 use std::sync::Arc;
 
@@ -789,6 +791,10 @@ impl Workbench {
 
     pub(super) fn tool_connect(&mut self, a: &Args) -> Reply {
         self.root_editable()?;
+        self.add_routes(self.link_routes(a)?)
+    }
+
+    fn link_routes(&self, a: &Args) -> Result<Vec<Vec<Point>>, String> {
         let links = a
             .get("links")
             .and_then(Value::as_array)
@@ -835,7 +841,86 @@ impl Workbench {
         if routes.is_empty() {
             return Err("`links` is empty".into());
         }
-        self.add_routes(routes)
+        Ok(routes)
+    }
+
+    pub(super) fn tool_reroute(&mut self, a: &Args) -> Reply {
+        self.root_editable()?;
+        if self.analog() {
+            return Err("Route replacement is available for digital circuits.".into());
+        }
+        let mut hash = DefaultHasher::new();
+        self.runtime.revision().hash(&mut hash);
+        self.circuit.to_json().hash(&mut hash);
+        let revision = format!("{:016x}", hash.finish());
+        let expected = text(a, "expected_revision")?;
+        if expected.is_some_and(|expected| expected != revision) {
+            return Err("The circuit revision has changed. Preview the route again.".into());
+        }
+        let routes = self.link_routes(a)?;
+        let before = Connectivity::new(&ExpandedCircuit::new(&self.circuit));
+        let old_net = |point| before.points.get(&(ROOT_SCOPE, point)).copied();
+        let anchors = a.get("nets").and_then(Value::as_array)
+            .filter(|nets| !nets.is_empty())
+            .ok_or("`nets` needs at least one connected pin or wire endpoint.")?
+            .iter().map(|endpoint| self.endpoint(endpoint)).collect::<Result<Vec<_>, _>>()?;
+        let selected = anchors.iter().map(|&at| {
+            old_net(at).ok_or_else(|| format!("No net at [{}, {}]. Choose a pin or wire endpoint.", at.0, at.1))
+        }).collect::<Result<HashSet<_>, _>>()?;
+        for (index, route) in routes.iter().enumerate() {
+            let from = old_net(route[0]);
+            let to = old_net(*route.last().unwrap());
+            if from != to || !from.is_some_and(|net| selected.contains(&net)) {
+                return Err(format!("Link {index} must join endpoints of the same selected net."));
+            }
+        }
+
+        let mut candidate = self.circuit.clone();
+        let mut found = HashSet::new();
+        candidate.wires.retain(|wire| {
+            let Some(net) = old_net(wire.0).filter(|net| selected.contains(net)) else {
+                return true;
+            };
+            found.insert(net);
+            false
+        });
+        if found != selected {
+            return Err("Every selected net must have wires to replace.".into());
+        }
+        let removed = self.circuit.wires.len() - candidate.wires.len();
+        let retained_points = candidate.wires.iter().flat_map(|wire| [wire.0, wire.1]).collect::<Vec<_>>();
+        for route in &routes {
+            candidate.wire_path(route);
+        }
+        candidate.join_new_contacts(&self.circuit);
+
+        let after = Connectivity::new(&ExpandedCircuit::new(&candidate));
+        let pins = route_pins(&candidate);
+        let contact_points = pins.keys().copied()
+            .chain(retained_points)
+            .chain(anchors)
+            .chain(routes.iter().flat_map(|route| [route[0], *route.last().unwrap()]));
+        let mut diagnostics = route_connectivity(&before, &after, contact_points, &pins);
+        let safe = diagnostics.is_empty();
+        diagnostics.extend(route_diagnostics(&candidate, self.kernel, &pins));
+        let applied = safe && expected.is_some();
+        let wire_count = candidate.wires.len();
+        if applied {
+            self.select(None);
+            self.edit(|circuit| *circuit = candidate);
+            self.settle();
+        }
+        Ok(json!({
+            "revision": revision,
+            "applied": applied,
+            "safe_to_apply": safe,
+            "routes": routes.iter().map(|path| {
+                path.iter().map(|&Point(x, y)| [x, y]).collect::<Vec<_>>()
+            }).collect::<Vec<_>>(),
+            "removed_wires": removed,
+            "wire_count": wire_count,
+            "diagnostics": diagnostics,
+        }))
     }
 
     pub(super) fn tool_replace_circuit(&mut self, a: &Args) -> Reply {
@@ -1103,4 +1188,101 @@ fn check_embedded_references(document: &Circuit) -> Result<(), String> {
         }
     }
     Ok(())
+}
+
+fn route_pins(circuit: &Circuit) -> BTreeMap<Point, Vec<Value>> {
+    let mut pins = BTreeMap::<Point, Vec<Value>>::new();
+    for (index, node) in circuit.nodes.iter().enumerate() {
+        for (pin_index, (pin, at)) in node.positioned_pins().enumerate() {
+            pins.entry(at).or_default().push(json!({
+                "component": index, "pin": pin_index, "name": node.pin_name(&pin),
+            }));
+        }
+    }
+    pins
+}
+
+fn route_connectivity(
+    before: &Connectivity,
+    after: &Connectivity,
+    points: impl IntoIterator<Item = Point>,
+    pins: &BTreeMap<Point, Vec<Value>>,
+) -> Vec<Value> {
+    let mut previous = HashMap::new();
+    let mut next = HashMap::new();
+    let mut problems = BTreeMap::new();
+    for at in points {
+        let key = (ROOT_SCOPE, at);
+        let Some(&old) = before.points.get(&key) else { continue };
+        let issue = match after.points.get(&key).copied() {
+            None => Some(("lostEndpoint", "The route would remove a preserved endpoint.")),
+            Some(new) => {
+                let merged = previous.insert(new, old).is_some_and(|known| known != old);
+                let split = next.insert(old, new).is_some_and(|known| known != new);
+                if merged {
+                    Some(("joinedNets", "The route would join previously separate nets."))
+                } else if split {
+                    Some(("splitNet", "The route would disconnect an existing branch."))
+                } else {
+                    None
+                }
+            }
+        };
+        if let Some((code, message)) = issue {
+            problems.insert((at, code), message);
+        }
+    }
+    problems.into_iter().map(|((Point(x, y), code), message)| json!({
+        "at": [x, y], "code": code, "category": "connectivity", "severity": "error",
+        "message": message, "pins": pins.get(&Point(x, y)),
+    })).collect()
+}
+
+struct ElectricalRouteIssue {
+    at: Point,
+    issue: crate::sim::NetIssue,
+    pins: Vec<Value>,
+    wires: Vec<usize>,
+}
+
+fn route_diagnostics(
+    circuit: &Circuit, kernel: crate::sim::Kernel, pins: &BTreeMap<Point, Vec<Value>>,
+) -> Vec<Value> {
+    let mut diagnostics: Vec<_> = crate::workbench::lint::lint(circuit).into_iter().map(|finding| {
+        let at = finding.at;
+        json!({
+            "at": [at.0, at.1],
+            "code": finding.rule.id(),
+            "category": "layout",
+            "severity": if finding.rule.is_error() { "error" } else { "warning" },
+            "components": finding.components,
+            "wire": finding.wire,
+            "pins": pins.get(&at),
+            "message": finding.message,
+        })
+    }).collect();
+    let signals = crate::sim::Simulator::with_kernel(circuit, kernel).signal_view();
+    let mut affected = BTreeMap::<usize, ElectricalRouteIssue>::new();
+    for (&at, terminals) in pins {
+        if let Some(net) = signals.read_net(ROOT_SCOPE, at)
+            && let Some(issue) = net.diagnostic()
+        {
+            affected.entry(net.index).or_insert_with(|| ElectricalRouteIssue {
+                at, issue, pins: Vec::new(), wires: Vec::new(),
+            }).pins.extend(terminals.iter().cloned());
+        }
+    }
+    for (wire_index, wire) in circuit.wires.iter().enumerate() {
+        if let Some(net) = signals.scoped_net(ROOT_SCOPE, wire.0)
+            && let Some(entry) = affected.get_mut(&net)
+        {
+            entry.wires.push(wire_index);
+        }
+    }
+    diagnostics.extend(affected.into_values().map(|finding| json!({
+        "at": [finding.at.0, finding.at.1], "code": finding.issue.code(),
+        "category": "electrical", "severity": "error",
+        "pins": finding.pins, "wires": finding.wires, "message": finding.issue.message(),
+    })));
+    diagnostics
 }

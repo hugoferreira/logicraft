@@ -142,6 +142,7 @@ impl Workbench {
             "clipboard" => self.tool_clipboard(a),
             "add_wires" => self.tool_add_wires(a),
             "connect" => self.tool_connect(a),
+            "reroute" => self.tool_reroute(a),
             "replace_circuit" => self.tool_replace_circuit(a),
             "set_chip_layout" => self.tool_chip_layout(a),
             "wiring" => self.tool_wiring(a),

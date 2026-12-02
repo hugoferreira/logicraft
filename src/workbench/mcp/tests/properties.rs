@@ -344,6 +344,16 @@ fn plausible(tool: &str, key: &str, schema: &Value) -> BoxedStrategy<Value> {
 fn hostile_call() -> impl Strategy<Value = (String, Value)> {
     prop::sample::select(definitions()).prop_flat_map(|tool| {
         let name = tool["name"].as_str().unwrap().to_owned();
+        if name == "reroute" {
+            return prop_oneof![
+                4 => word(&["horizontalFirst", "verticalFirst"]).prop_map(|bend| json!({
+                    "nets": [[0, 0]], "links": [{"from": [0, 0], "to": [80, 60], "bend": bend}],
+                })),
+                1 => hostile_value(),
+            ]
+            .prop_map(move |arguments| (name.clone(), arguments))
+            .boxed();
+        }
         if name == "wiring" {
             return prop_oneof![
                 4 => (0u64..6).prop_map(|wire| json!({"action": "convert", "wire": wire})),
@@ -707,6 +717,12 @@ fn completes_in_fixture(name: &str, arguments: &Value) -> bool {
             let mut session = Session::new();
             open_start(&mut session, 0);
             session.call("scope_configure", json!({"open": true}));
+            session
+        }
+        "reroute" => {
+            let mut session = Session::new();
+            session.call("new_circuit", json!({}));
+            session.call("add_wires", json!({"paths": [[[0, 0], [0, 60], [80, 60]]]}));
             session
         }
         "wiring" if arguments["action"] == "convert" => {
