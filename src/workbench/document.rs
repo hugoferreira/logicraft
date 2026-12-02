@@ -67,8 +67,7 @@ impl Workbench {
         self.instruction_window = None;
         self.chip_editor = None;
         self.finder = None;
-        self.definition_edit = None;
-        self.other_definitions.clear();
+        self.definition_tabs.clear();
         self.tabs = Tabs::default();
         self.select(None);
         self.canvas_bounds = None;

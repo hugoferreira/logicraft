@@ -33,7 +33,7 @@ impl eframe::App for Workbench {
 impl Workbench {
     pub(super) fn draw(&mut self, ui: &mut Ui) {
         let mut groups = self.workspace_groups();
-        if self.definition_edit.is_some() {
+        if self.definition_tabs.active().is_some() {
             self.draw_definition_editor(ui, &mut groups);
         } else {
             self.draw_workspace(ui, None, &mut groups);

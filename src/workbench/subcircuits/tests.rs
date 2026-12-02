@@ -100,7 +100,7 @@ fn shared_definition_edits_keep_wiring_and_per_instance_values() {
     let mut workbench = Workbench::headless(&ctx, None);
     workbench.load(root.clone(), "Top".into(), None);
     workbench.open_definition_editor(&ctx, definition).unwrap();
-    let editor = &mut workbench.definition_edit.as_mut().unwrap().editor;
+    let editor = &mut workbench.definition_tabs.active_mut().unwrap().editor;
     let mut value = editor.circuit.nodes[0].clone();
     value.initial = 4;
     editor.edit_node(0, value);
@@ -299,7 +299,7 @@ fn nested_definition_edit_keeps_actions_in_the_toolbar_with_long_titles() {
     let changed = frame(&mut workbench, vec![]);
     assert_eq!(apply_tint(&changed), Some(warning));
     let root = click(&mut workbench, &changed, "Main circuit");
-    assert!(workbench.definition_edit.is_none());
+    assert!(workbench.definition_tabs.active().is_none());
     assert!(label(&root, "View 2").is_none());
     let changed = click(&mut workbench, &root, "Leaf *");
     assert_eq!(workbench.innermost_editor().active_tab(), 1);
@@ -352,7 +352,7 @@ fn saving_a_linked_subcircuit_group_updates_its_file_and_open_instances() {
         circuit.nodes.push(Node::new(Kind::Note, Point(0, 240), "Linked note"));
     });
     assert!(workbench.save_definition_tab(false).unwrap());
-    assert!(workbench.definition_edit.is_some());
+    assert!(workbench.definition_tabs.active().is_some());
     assert!(!workbench.innermost_editor().dirty());
     let saved = crate::import::open(&path).unwrap().circuit;
     for instance in &workbench.circuit.nodes {
@@ -395,17 +395,40 @@ fn undoing_extraction_closes_obsolete_views_and_preserves_only_unapplied_drafts(
         assert!(workbench.embedded_modules().is_empty());
         assert!(workbench.placing_module.is_none());
         assert_eq!(workbench.tab_count(), 1);
-        assert_eq!(workbench.other_definitions.len(), usize::from(dirty));
-        if let Some(recovered) = workbench.other_definitions.first() {
-            assert!(matches!(recovered.source, DefinitionSource::Copy));
+        assert_eq!(workbench.definition_tabs.iter().len(), usize::from(dirty));
+        if let Some(recovered) = workbench.definition_tabs.iter().next() {
+            assert!(!recovered.editor.editing_definition);
             assert_eq!(recovered.editor.title, "Adder block (draft copy)");
             assert_eq!(recovered.editor.circuit.nodes[0].label, "Unapplied edit");
         }
 
         workbench.undo(true);
         assert!(workbench.embedded_module("Adder block").is_ok());
-        assert_eq!(workbench.other_definitions.len(), usize::from(dirty));
+        assert_eq!(workbench.definition_tabs.iter().len(), usize::from(dirty));
     }
+}
+
+#[test]
+fn removing_an_earlier_workspace_group_keeps_the_active_copy_selected() {
+    let ctx = Context::default();
+    let mut workbench = Workbench::headless(&ctx, None);
+    workbench.load(Circuit::half_adder(), "Main circuit".into(), None);
+    let selection = Region {
+        nodes: vec![2, 3],
+        wires: Vec::new(),
+    };
+    let extraction = Extraction::prepare(&workbench.circuit, &selection).unwrap();
+    let names = extraction.names();
+    let (circuit, block) = extraction.finish("Adder block", &names).unwrap();
+    workbench.publish_extraction(circuit, block);
+    let target = workbench.embedded_module("Adder block").unwrap();
+    workbench.open_definition_editor(&ctx, target.clone()).unwrap();
+    workbench.open_definition_copy(&ctx, &target);
+
+    workbench.undo(false);
+
+    assert_eq!(workbench.definition_tabs.iter().len(), 1);
+    assert_eq!(workbench.innermost_editor().title, "Adder block copy");
 }
 
 #[test]
@@ -424,8 +447,8 @@ fn undoing_a_definition_edit_refreshes_its_open_clean_group() {
 
     for (redo, label) in [(false, original_label.as_str()), (true, "Renamed input")] {
         workbench.undo(redo);
-        assert_eq!(workbench.other_definitions.len(), 1);
-        let group = &workbench.other_definitions[0];
+        assert_eq!(workbench.definition_tabs.iter().len(), 1);
+        let group = workbench.definition_tabs.iter().next().unwrap();
         assert_eq!(group.editor.tab_count(), 2);
         assert_eq!(group.editor.circuit.nodes[0].label, label);
         assert!(!group.editor.dirty());
@@ -586,7 +609,7 @@ fn extraction_inside_an_extracted_definition_keeps_the_truth_table() {
     // two components gives it. Its two outputs are adjacent block pins.
     let definition = workbench.circuit.nodes[block].module.clone().unwrap();
     workbench.open_definition_editor(&ctx, definition).unwrap();
-    let editor = &mut workbench.definition_edit.as_mut().unwrap().editor;
+    let editor = &mut workbench.definition_tabs.active_mut().unwrap().editor;
     assert_eq!(adder_rows(&editor.circuit), expected);
     let half = Region {
         nodes: ["X1", "A1"]
@@ -659,18 +682,18 @@ fn a_nested_definition_edit_reaches_instances_outside_its_parent_definition() {
     let mut workbench = Workbench::headless(&ctx, None);
     workbench.load(root.clone(), "Top".into(), None);
     workbench.open_definition_editor(&ctx, mid).unwrap();
-    let mid_editor = &mut workbench.definition_edit.as_mut().unwrap().editor;
+    let mid_editor = &mut workbench.definition_tabs.active_mut().unwrap().editor;
     mid_editor
         .open_definition_editor(&ctx, leaf.clone())
         .unwrap();
-    let leaf_editor = &mut mid_editor.definition_edit.as_mut().unwrap().editor;
+    let leaf_editor = &mut mid_editor.definition_tabs.active_mut().unwrap().editor;
     let mut value = leaf_editor.circuit.nodes[0].clone();
     value.initial = 9;
     leaf_editor.edit_node(0, value);
     // The first apply closes the innermost edit, the second its parent.
     workbench.close_definition_editor(true).unwrap();
     workbench.close_definition_editor(true).unwrap();
-    assert!(workbench.definition_edit.is_none());
+    assert!(workbench.definition_tabs.active().is_none());
 
     let direct = workbench.circuit.nodes[2].module.as_ref().unwrap();
     assert!(!Arc::ptr_eq(direct, &leaf));
@@ -699,9 +722,9 @@ fn nested_apply_preserves_the_identity_of_a_shared_intermediate_definition() {
     let mut workbench = Workbench::headless(&ctx, None);
     workbench.load(root.clone(), "Top".into(), None);
     workbench.open_definition_editor(&ctx, mid).unwrap();
-    let draft = &mut workbench.definition_edit.as_mut().unwrap().editor;
+    let draft = &mut workbench.definition_tabs.active_mut().unwrap().editor;
     draft.open_definition_editor(&ctx, leaf).unwrap();
-    let leaf_editor = &mut draft.definition_edit.as_mut().unwrap().editor;
+    let leaf_editor = &mut draft.definition_tabs.active_mut().unwrap().editor;
     let mut value = leaf_editor.circuit.nodes[0].clone();
     value.initial = 9;
     leaf_editor.edit_node(0, value);
@@ -733,11 +756,11 @@ fn nested_apply_propagates_the_revision_still_present_in_the_draft() {
         let mut workbench = Workbench::headless(&ctx, None);
         workbench.load(root, "Top".into(), None);
         workbench.open_definition_editor(&ctx, mid).unwrap();
-        let draft = &mut workbench.definition_edit.as_mut().unwrap().editor;
+        let draft = &mut workbench.definition_tabs.active_mut().unwrap().editor;
         for initial in [9, 14] {
             let current = draft.circuit.nodes[2].module.as_ref().unwrap().clone();
             draft.open_definition_editor(&ctx, current).unwrap();
-            let editor = &mut draft.definition_edit.as_mut().unwrap().editor;
+            let editor = &mut draft.definition_tabs.active_mut().unwrap().editor;
             let mut value = editor.circuit.nodes[0].clone();
             value.initial = initial;
             editor.edit_node(0, value);
@@ -764,16 +787,16 @@ fn a_nested_revision_undone_in_its_parent_edit_stays_out_of_the_document() {
     let mut workbench = Workbench::headless(&ctx, None);
     workbench.load(root, "Top".into(), None);
     workbench.open_definition_editor(&ctx, mid).unwrap();
-    let mid_editor = &mut workbench.definition_edit.as_mut().unwrap().editor;
+    let mid_editor = &mut workbench.definition_tabs.active_mut().unwrap().editor;
     mid_editor
         .open_definition_editor(&ctx, leaf.clone())
         .unwrap();
-    let leaf_editor = &mut mid_editor.definition_edit.as_mut().unwrap().editor;
+    let leaf_editor = &mut mid_editor.definition_tabs.active_mut().unwrap().editor;
     let mut value = leaf_editor.circuit.nodes[0].clone();
     value.initial = 9;
     leaf_editor.edit_node(0, value);
     workbench.close_definition_editor(true).unwrap();
-    let mid_editor = &mut workbench.definition_edit.as_mut().unwrap().editor;
+    let mid_editor = &mut workbench.definition_tabs.active_mut().unwrap().editor;
     mid_editor.undo(false);
     // A different change keeps the parent edit dirty.
     let mut pin = mid_editor.circuit.nodes[1].clone();

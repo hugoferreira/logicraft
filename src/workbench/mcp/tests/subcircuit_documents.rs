@@ -43,7 +43,7 @@ fn opening_an_embedded_copy_matches_the_inspector_and_respects_document_guards()
     let rejected = agent.error("subcircuit", opening.clone());
     assert!(rejected.contains("Apply or cancel"), "{rejected}");
     assert_eq!(agent.editor.mcp_document(), draft);
-    assert!(agent.editor.definition_edit.is_some());
+    assert!(agent.editor.definition_tabs.active().is_some());
     agent.call("subcircuit", json!({"action": "cancel"}));
     assert_eq!(agent.editor.circuit, parent);
 

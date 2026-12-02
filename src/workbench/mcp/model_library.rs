@@ -234,7 +234,7 @@ impl Workbench {
     }
 
     fn model_source_circuit(&self) -> Result<&crate::circuit::Circuit, String> {
-        if self.definition_edit.is_some() {
+        if self.definition_tabs.active().is_some() {
             return Err(
                 "Digital subcircuit definitions have no configurable analog models.".into(),
             );

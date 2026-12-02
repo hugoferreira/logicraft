@@ -107,7 +107,7 @@ impl Workbench {
         if !closing_definition
             && name != "screenshot"
             && name != "quit"
-            && let Some(edit) = self.definition_edit.as_mut()
+            && let Some(edit) = self.definition_tabs.active_mut()
         {
             return edit.editor.mcp_dispatch(env, name, a);
         }
@@ -191,7 +191,7 @@ impl Workbench {
     /// Acknowledges a quit request and arms the deferred close. The guards
     /// run once, at request time: the acknowledgement is the confirmation.
     fn tool_quit(&mut self, a: &Args) -> Reply {
-        if self.definition_edit.is_some() {
+        if self.definition_tabs.active().is_some() {
             return Err("Apply or cancel the definition edit before quitting.".into());
         }
         self.confirm_discard(a)?;
@@ -253,7 +253,7 @@ impl Workbench {
     }
 
     fn selection_note(&self) -> Option<String> {
-        if let Some(edit) = self.definition_edit.as_ref() {
+        if let Some(edit) = self.definition_tabs.active() {
             return edit.editor.selection_note();
         }
         let region = self.selection();
@@ -713,7 +713,7 @@ impl Workbench {
 
     /// The open circuit as a native document.
     pub fn mcp_document(&self) -> String {
-        self.definition_edit.as_ref().map_or_else(
+        self.definition_tabs.active().map_or_else(
             || crate::format::encode_with_links(&self.circuit),
             |edit| edit.editor.mcp_document(),
         )

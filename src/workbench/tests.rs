@@ -359,7 +359,7 @@ fn double_clicking_subcircuits_opens_and_reuses_instance_tabs(
     if embedded {
         let view = editor.active_view_id();
         assert!(editor.module_view().is_none());
-        let draft = &mut *editor.definition_edit.as_mut().unwrap().editor;
+        let draft = &mut *editor.definition_tabs.active_mut().unwrap().editor;
         assert!(draft.module_view().is_none());
         let mut changed = draft.circuit.nodes[2].clone();
         changed.label = "Renamed gate".into();
@@ -393,14 +393,14 @@ fn double_clicking_subcircuits_opens_and_reuses_instance_tabs(
         assert_eq!(label(&editor), "Renamed gate");
         double_click(&mut editor, 0, 2.0);
         assert_eq!(editor.active_view_id(), view);
-        assert!(editor.definition_edit.is_some());
+        assert!(editor.definition_tabs.active().is_some());
         editor.close_definition_editor(false).unwrap();
         assert_eq!(editor.active_view_id(), view);
         assert_eq!(editor.tab_count(), 1);
         return;
     }
     assert_eq!(editor.module_view().unwrap().path, [0]);
-    assert!(editor.definition_edit.is_none());
+    assert!(editor.definition_tabs.active().is_none());
     double_click(&mut editor, 2, 1.0);
     assert_eq!(editor.module_view().unwrap().path, [0, 2]);
     editor.switch_tab(0);
