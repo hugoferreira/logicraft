@@ -568,3 +568,35 @@ fn a_quit_request_is_acknowledged_then_the_session_exits() {
         }
     }
 }
+
+#[test]
+fn revised_tools_advertise_schemas_and_preserve_text_alongside_structured_results() {
+    let mut server = Server::ready();
+    let listed = server.request("tools/list", json!({}));
+    let tools = listed["result"]["tools"].as_array().unwrap();
+    let scope = tools
+        .iter()
+        .find(|tool| tool["name"] == "scope_control")
+        .unwrap();
+    let props = &scope["outputSchema"]["properties"];
+    assert_eq!(props["waiting_for_trigger"]["type"], "boolean");
+    assert_eq!(props["trigger"]["properties"]["mode"]["enum"][3], "single");
+
+    for (tool, args) in [
+        ("describe_component", json!({"kinds": ["mux", "clock"]})),
+        ("step", json!({"observe": {"components": [0]}})),
+        ("scope_configure", json!({"open": true})),
+        (
+            "scope_control",
+            json!({"mode": "single", "source": {"component": 0}}),
+        ),
+    ] {
+        let result = server.result(tool, args);
+        assert_ne!(result["isError"], true, "{tool}: {result}");
+        let text: Value =
+            serde_json::from_str(result["content"][0]["text"].as_str().unwrap()).unwrap();
+        assert!(result["structuredContent"].is_object(), "{tool}: {result}");
+        assert_eq!(result["structuredContent"], text);
+    }
+    assert!(server.finish());
+}

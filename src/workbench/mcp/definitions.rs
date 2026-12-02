@@ -29,7 +29,7 @@ connect only at their ends: to a pin at the same point, or to another wire that 
 separate. The editor makes every contact a junction: when an edit puts a pin or a wire end on the middle of a wire, it \
 splits that wire there, so a new wire or a part that touches a wire is connected to it. `connect` and `add_wires` return \
 `warnings` when a route joins a net other than the ones it starts and ends on.\n\n\
-Build: `list_components` gives the kinds, `describe_component` every property and pin of one kind. Place parts with \
+Build: `list_components` gives the kinds, `describe_component` the applicable properties and pins of one or more kinds. Place parts with \
 `add_components` (the reply gives each pin position), then join pins with `connect`, which accepts \
 {\"component\": index, \"pin\": name} endpoints, or with `add_wires` for an exact route. Component properties use the native file \
 format's names; `update_component` changes them. `move_items` moves or rotates parts and stretches their wires.\n\n\
@@ -105,7 +105,7 @@ fn links_schema() -> Value {
 
 /// Every tool, as `tools/list` serves it.
 pub fn definitions() -> Vec<Value> {
-    vec![
+    let mut tools = vec![
         tool(
             "get_status",
             "Get status",
@@ -264,15 +264,19 @@ pub fn definitions() -> Vec<Value> {
         ),
         tool(
             "describe_component",
-            "Describe a component kind",
-            "Every property of one kind at its default, in the names `add_components` and `update_component` take, and \
-             its pins for a part at [0, 0].",
+            "Describe one or more component kinds",
+            "Applicable native property names, types, choices, bounds and defaults, and pins for a part at [0, 0]. Use kind for the legacy single-part reply or kinds for compact descriptions in request order.",
             object(
                 json!({
                     "kind": string("A kind from list_components, such as and, dFlipFlop or analog.resistor"),
                     "builtin": string("With kind subcircuit: the 74xx chip number"),
+                    "kinds": list("One to 64 kind strings or {kind, builtin} objects", json!({
+                        "anyOf": [{"type": "string"}, object(json!({
+                            "kind": {"type": "string"}, "builtin": {"type": "string"},
+                        }), &["kind"])]
+                    })),
                 }),
-                &["kind"],
+                &[],
             ),
             Effect::ReadOnly,
         ),
@@ -1001,5 +1005,11 @@ pub fn definitions() -> Vec<Value> {
             object(json!({}), &[]),
             Effect::ReadOnly,
         ),
-    ]
+    ];
+    for tool in &mut tools {
+        if let Some(schema) = tool["name"].as_str().and_then(super::outputs::schema) {
+            tool["outputSchema"] = schema();
+        }
+    }
+    tools
 }

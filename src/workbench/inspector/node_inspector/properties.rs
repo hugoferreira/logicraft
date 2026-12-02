@@ -83,6 +83,59 @@ inspector_entries! {
     }
 }
 
+impl Row {
+    /// Native keys edited by this row, using the same applicability as the UI.
+    pub(in crate::workbench) fn native_fields(self, node: &Node) -> &'static [&'static str] {
+        if !self.applies(node) {
+            return &[];
+        }
+        match self {
+            Self::Label => &["label"],
+            Self::BitWidth => &["bits"],
+            Self::OutputWidth => &["outputBits"],
+            Self::Inputs => &["inputs"],
+            Self::Selector if node.kind == Kind::PinPriorityEncoder => &["selectorBits"],
+            Self::Selector => &["selectorBits", "flipSelector"],
+            Self::AddressWidth => &["addressBits"],
+            Self::Splitter => &["splitter"],
+            Self::Clock => &["frequency", "duty", "realtime", "initial"],
+            Self::Button => &["buttonMode", "activeLow", "buttonCycles"],
+            Self::Display if node.kind == Kind::SevenSegment => &[
+                "size",
+                "commonPin",
+                "commonAnode",
+                "segmentBus",
+                "decimalPoint",
+                "segmentsActiveLow",
+            ],
+            Self::Display => &["size"],
+            Self::Matrix => &["matrix"],
+            Self::Terminal | Self::Keyboard | Self::BaudRate => &["terminal"],
+            Self::Keypad => &["keypadMode"],
+            Self::Speaker => &["volume", "speakerBufferMs"],
+            Self::Delay => &["delayCycles"],
+            Self::Shift => &["shiftRight", "shiftMode", "signed"],
+            Self::ToggleInput => &["enable"],
+            Self::Signed if node.kind == Kind::DigitalDivide => &["signed", "remainderPositive"],
+            Self::Signed => &["signed"],
+            Self::CountLimit => &["countMax"],
+            Self::Driver => &["selectActiveLow", "invertOutput", "flipSelector"],
+            Self::ResetLevel => &["invertOutput"],
+            Self::Blown | Self::Value => &["initial"],
+            Self::SdCapacity => &["sdSizeMiB", "sdImage"],
+            Self::Rectangle => &["dimensions", "stroke", "strokeWidth", "fill"],
+            Self::NumberFormat => &["numberFormat"],
+            Self::InputPin => &["highZ", "threeState", "bidirectional"],
+            Self::SwitchMemory => &["rememberSwitches"],
+            Self::LightColor => &["color"],
+            Self::ChipView => &["chipView"],
+            Self::PinLayout => &["pinLayout"],
+            Self::PinSpacing if node.kind == Kind::BusTransceiver => &["busSpacing"],
+            Self::PinSpacing => &["pinSpacing"],
+        }
+    }
+}
+
 inspector_entries! {
     /// Component-specific blocks below the property card.
     pub(super) enum Group(node, kind) {

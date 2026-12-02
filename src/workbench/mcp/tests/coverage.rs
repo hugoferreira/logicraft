@@ -1326,3 +1326,43 @@ fn an_unknown_word_discards_partial_output_and_preserves_the_existing_file() {
     assert_eq!(std::fs::read(path).unwrap(), b"previous contents");
     assert_eq!(std::fs::read_dir(folder.path()).unwrap().count(), 1);
 }
+
+#[test]
+fn batched_component_discovery_uses_native_choices_and_drops_irrelevant_properties() {
+    let mut session = Session::new();
+    let reply = session.call("describe_component", json!({
+        "kinds": ["mux", "add", "register", "clock", "analog.resistor", {"kind": "subcircuit", "builtin": "7400"}],
+    }));
+    let parts = reply["components"].as_array().unwrap();
+    assert_eq!(parts.len(), 6);
+    let properties = |index: usize| &parts[index]["property_schema"]["properties"];
+    assert!(properties(0).get("selectorBits").is_some());
+    assert!(properties(0).get("duty").is_none());
+    assert_eq!(properties(1)["bits"]["anyOf"][0]["maximum"], 64);
+    assert_eq!(properties(2)["enable"]["type"], "boolean");
+    assert_eq!(properties(3)["realtime"]["default"], true);
+    assert!(properties(4)["value"]["minimum"].is_number());
+    assert!(properties(4).get("bits").is_none());
+    assert_eq!(parts[5]["builtin"], "7400");
+
+    let single = session.call("describe_component", json!({"kind": "output"}));
+    let number_format = &single["property_schema"]["properties"]["numberFormat"];
+    assert_eq!(number_format["default"], single["numberFormat"]);
+    assert!(
+        number_format["enum"]
+            .as_array()
+            .unwrap()
+            .contains(&json!("hexadecimal"))
+    );
+    assert!(
+        !number_format["enum"]
+            .as_array()
+            .unwrap()
+            .contains(&json!("hex"))
+    );
+    session.error("describe_component", json!({"kinds": []}));
+    session.error(
+        "describe_component",
+        json!({"kind": "clock", "kinds": ["clock"]}),
+    );
+}

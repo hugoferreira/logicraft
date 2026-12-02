@@ -23,9 +23,30 @@ impl fmt::Display for Owner<'_> {
 struct Members<'a> {
     map: Map<String, Value>,
     owner: Owner<'a>,
+    schema: Option<&'a mut Map<String, Value>>,
 }
 
 impl Members<'_> {
+    fn property(&mut self, key: &str, build: impl FnOnce() -> Value) {
+        if let Some(schema) = &mut self.schema {
+            schema.insert(key.to_owned(), build());
+        }
+    }
+
+    fn nested<'a>(&'a mut self, key: &str, map: Map<String, Value>) -> Members<'a> {
+        let schema = self.schema.as_deref_mut().map(|schema| {
+            let object = &mut schema[key];
+            object["properties"] = Value::Object(Map::new());
+            object["additionalProperties"] = Value::Bool(false);
+            object["properties"].as_object_mut().unwrap()
+        });
+        Members {
+            map,
+            owner: self.owner,
+            schema,
+        }
+    }
+
     fn fail<T>(&self, key: &str, expected: &str) -> Result<T, String> {
         Err(format!("“{key}” on {} must be {expected}.", self.owner))
     }
@@ -39,6 +60,7 @@ impl Members<'_> {
     }
 
     fn boolean(&mut self, key: &str) -> Result<Option<bool>, String> {
+        self.property(key, || serde_json::json!({"type": "boolean"}));
         match self.take(key) {
             None => Ok(None),
             Some(Value::Bool(value)) => Ok(Some(value)),
@@ -47,6 +69,7 @@ impl Members<'_> {
     }
 
     fn text(&mut self, key: &str) -> Result<Option<String>, String> {
+        self.property(key, || serde_json::json!({"type": "string"}));
         match self.take(key) {
             None => Ok(None),
             Some(Value::String(value)) => Ok(Some(value)),
@@ -56,6 +79,7 @@ impl Members<'_> {
 
     /// An unsigned integer, written as a number or as a `0x` string.
     fn unsigned(&mut self, key: &str) -> Result<Option<u64>, String> {
+        self.property(key, || serde_json::json!({"anyOf": [{"type": "integer", "minimum": 0}, {"type": "string"}]}));
         match self.take(key) {
             None => Ok(None),
             Some(Value::Number(value)) => match value.as_u64() {
@@ -92,10 +116,16 @@ impl Members<'_> {
 
     /// An integer clamped into `low..=high`.
     fn clamped(&mut self, key: &str, low: u64, high: u64) -> Result<Option<u64>, String> {
-        Ok(self.unsigned(key)?.map(|value| value.clamp(low, high)))
+        let value = self.unsigned(key)?.map(|value| value.clamp(low, high));
+        self.property(key, || serde_json::json!({
+            "anyOf": [{"type": "integer", "minimum": low, "maximum": high}, {"type": "string"}],
+            "description": "Integer or decimal, binary, or hexadecimal text. Values are clamped to the integer bounds.",
+        }));
+        Ok(value)
     }
 
     fn real(&mut self, key: &str) -> Result<Option<f64>, String> {
+        self.property(key, || serde_json::json!({"type": "number"}));
         match self.take(key) {
             None => Ok(None),
             Some(Value::Number(value)) => match value.as_f64().filter(|value| value.is_finite()) {
@@ -107,7 +137,12 @@ impl Members<'_> {
     }
 
     fn choice<T: NativeChoice>(&mut self, key: &str) -> Result<Option<T>, String> {
-        let Some(text) = self.text(key)? else {
+        let value = self.text(key)?;
+        self.property(
+            key,
+            || serde_json::json!({"type": "string", "enum": T::IDS}),
+        );
+        let Some(text) = value else {
             return Ok(None);
         };
         match T::from_native_id(&text) {
@@ -117,6 +152,7 @@ impl Members<'_> {
     }
 
     fn point(&mut self, key: &str) -> Result<Option<Point>, String> {
+        self.property(key, || serde_json::json!({"type": "array", "minItems": 2, "maxItems": 2, "items": {"type": "integer", "minimum": -MAX_COORDINATE, "maximum": MAX_COORDINATE}}));
         match self.take(key) {
             None => Ok(None),
             Some(value) => match read_point(&value) {
@@ -127,7 +163,11 @@ impl Members<'_> {
     }
 
     fn object(&mut self, key: &str) -> Result<Option<Map<String, Value>>, String> {
+        self.property(key, || serde_json::json!({"type": "object"}));
         match self.take(key) {
+            None if self.schema.is_some() && matches!(key, "splitter" | "matrix" | "terminal") => {
+                Ok(Some(Map::new()))
+            }
             None => Ok(None),
             Some(Value::Object(map)) => Ok(Some(map)),
             Some(_) => self.fail(key, "an object"),
@@ -184,7 +224,11 @@ fn read_op_amp(
     owner: Owner<'_>,
 ) -> Result<crate::analog::op_amp::OpAmpSettings, String> {
     use crate::analog::op_amp::{Encoding, OpAmpSettings};
-    let mut model = Members { map, owner };
+    let mut model = Members {
+        map,
+        owner,
+        schema: None,
+    };
     let header = ModelHeader::read(&mut model, "1 for a configurable op-amp model")?;
     let values = model.take("values").and_then(real_array);
     let common_mode_headroom = model.optional_real_array("commonModeHeadroom", "two numbers")?;
@@ -222,7 +266,11 @@ fn read_semiconductor(
     family: crate::analog::semiconductor::Family,
 ) -> Result<crate::analog::semiconductor::Settings, String> {
     use crate::analog::semiconductor::{Encoding, Settings};
-    let mut model = Members { map, owner };
+    let mut model = Members {
+        map,
+        owner,
+        schema: None,
+    };
     let header = ModelHeader::read(&mut model, "1 for a semiconductor model")?;
     let negative = model.boolean("negative")?;
     let values = model.take("values").and_then(|value| {
@@ -471,6 +519,7 @@ impl Scope<'_> {
         value: Value,
         index: usize,
         references: &References<'_>,
+        schema: Option<&mut Map<String, Value>>,
     ) -> Result<Node, String> {
         let Value::Object(mut map) = value else {
             return Err(format!("Component {} must be an object.", index + 1));
@@ -484,7 +533,7 @@ impl Scope<'_> {
             number: index + 1,
             kind: &kind_name,
         };
-        let mut members = Members { map, owner };
+        let mut members = Members { map, owner, schema };
         let pos = members
             .point("at")?
             .ok_or_else(|| format!("“at” is missing on {owner}."))?;
@@ -561,6 +610,10 @@ impl Scope<'_> {
         if let Some(rotation) = members.unsigned("rotation")? {
             node.rotation = (rotation % 4) as u8;
         }
+        members.property(
+            "rotation",
+            || serde_json::json!({"type": "integer", "minimum": 0, "maximum": 3}),
+        );
         flag!("mirrored", node.mirrored);
         if let Kind::Analog(part) = kind {
             if let Some(side) = members.choice("caption")? {
@@ -576,6 +629,14 @@ impl Scope<'_> {
             }
             if let Some(value) = members.real("value")? {
                 node.analog.set_value(part, value);
+            }
+            if let Some((unit, _, range)) = part.parameter() {
+                members.property("value", || {
+                    serde_json::json!({
+                        "type": "number", "minimum": range.start(), "maximum": range.end(),
+                        "description": unit,
+                    })
+                });
             }
             if let Some(value) = members.real("frequency")? {
                 node.analog.set_frequency(value);
@@ -594,14 +655,23 @@ impl Scope<'_> {
                     Choice::Count { min, max, .. } => members
                         .clamped(field.key, min.into(), max.into())?
                         .map(|count| count as u8),
-                    Choice::Flag => members
-                        .take(field.key)
-                        .map(|flag| u8::from(flag == Value::Bool(true))),
-                    Choice::Named(_, keys) => members.take(field.key).and_then(|name| {
-                        keys.iter()
-                            .position(|key| name.as_str() == Some(key))
-                            .map(|choice| choice as u8)
-                    }),
+                    Choice::Flag => {
+                        members.property(field.key, || serde_json::json!({"type": "boolean"}));
+                        members
+                            .take(field.key)
+                            .map(|flag| u8::from(flag == Value::Bool(true)))
+                    }
+                    Choice::Named(_, keys) => {
+                        members.property(
+                            field.key,
+                            || serde_json::json!({"type": "string", "enum": keys}),
+                        );
+                        members.take(field.key).and_then(|name| {
+                            keys.iter()
+                                .position(|key| name.as_str() == Some(key))
+                                .map(|choice| choice as u8)
+                        })
+                    }
                 };
                 if let Some(value) = value {
                     node.analog.set_structure(part, index, value);
@@ -618,6 +688,11 @@ impl Scope<'_> {
             {
                 node.analog.set_gate_inputs(inputs.min(255) as u8);
             }
+            members.property("extra", || {
+                serde_json::json!({
+                    "type": "array", "items": {"type": "number"}, "maxItems": part.extras().len(),
+                })
+            });
             if let Some(extra) = members.take("extra") {
                 let values = extra
                     .as_array()
@@ -636,6 +711,13 @@ impl Scope<'_> {
             {
                 node.analog.set_op_amp(read_op_amp(map, owner)?);
             }
+            members.property("geometry", || {
+                serde_json::json!({
+                    "type": "array", "items": {
+                        "type": "array", "minItems": 2, "maxItems": 2, "items": {"type": "integer"}
+                    }
+                })
+            });
             if let Some(geometry) = members.take("geometry") {
                 let pins = geometry
                     .as_array()
@@ -659,7 +741,9 @@ impl Scope<'_> {
         }
         number!("bits", node.bits, 1u8, 64u8);
         number!("outputBits", node.output_bits, 1u8, 64u8);
-        number!("inputs", node.inputs, 2u8, 62u8);
+        if !matches!(kind, Kind::Analog(part) if part.is_gate() && part != AnalogPart::NotGate) {
+            number!("inputs", node.inputs, 2u8, 62u8);
+        }
         number!("selectorBits", node.selector_bits, 1u8, MAX_SELECTOR_BITS);
         flag!("flipSelector", node.flip_selector);
         flag!("selectActiveLow", node.select_active_low);
@@ -670,7 +754,7 @@ impl Scope<'_> {
         }
         number!("busSpacing", node.bus_spacing, 1u8, 16u8);
         if let Some(map) = members.object("splitter")? {
-            let mut splitter = Members { map, owner };
+            let mut splitter = members.nested("splitter", map);
             let fresh = Splitter::default();
             let inputs = splitter.text("inputs")?.unwrap_or(fresh.inputs);
             let outputs = splitter.text("outputs")?.unwrap_or(fresh.outputs);
@@ -737,10 +821,16 @@ impl Scope<'_> {
             }
         }
         if let Some(map) = members.object("matrix")? {
-            let mut matrix = Members { map, owner };
+            let mut matrix = members.nested("matrix", map);
             number!(@in matrix, "width", node.matrix.width, 1u16, MAX_MATRIX_SIZE);
             number!(@in matrix, "height", node.matrix.height, 1u16, MAX_MATRIX_SIZE);
-            if let Some(depth) = matrix.unsigned("depth")? {
+            let depth = matrix.unsigned("depth")?;
+            matrix.property("depth", || {
+                serde_json::json!({
+                    "enum": MatrixSettings::DEPTHS.map(|(depth, _)| depth),
+                })
+            });
+            if let Some(depth) = depth {
                 if !MatrixSettings::DEPTHS
                     .iter()
                     .any(|&(supported, _)| u64::from(supported) == depth)
@@ -755,7 +845,7 @@ impl Scope<'_> {
             matrix.finish()?;
         }
         if let Some(map) = members.object("terminal")? {
-            let mut terminal = Members { map, owner };
+            let mut terminal = members.nested("terminal", map);
             let settings = &mut node.terminal;
             number!(@in terminal, "baud", settings.baud, *BAUD_RANGE.start(), *BAUD_RANGE.end());
             number!(@in terminal, "columns", settings.columns, *COLUMNS.start(), *COLUMNS.end());
@@ -858,7 +948,11 @@ impl Scope<'_> {
             }
             (None, None, Some(map)) if kind == Kind::Subcircuit => {
                 let mut values = std::collections::BTreeMap::new();
-                let mut encoded = Members { map, owner };
+                let mut encoded = Members {
+                    map,
+                    owner,
+                    schema: None,
+                };
                 for key in encoded.map.keys().cloned().collect::<Vec<_>>() {
                     let id = key
                         .parse::<u64>()
@@ -892,7 +986,11 @@ impl Scope<'_> {
             return Err(format!("The {owner} must be an object."));
         };
         let owner = Owner::Document(owner);
-        let mut members = Members { map, owner };
+        let mut members = Members {
+            map,
+            owner,
+            schema: None,
+        };
         let mut circuit = Circuit::default();
         let domain = members.text("domain")?;
         let simulation = members.object("simulation")?;
@@ -900,7 +998,11 @@ impl Scope<'_> {
             Some("analog") => {
                 let mut settings = AnalogSettings::default();
                 if let Some(map) = simulation {
-                    let mut simulation = Members { map, owner };
+                    let mut simulation = Members {
+                        map,
+                        owner,
+                        schema: None,
+                    };
                     if let Some(step) = simulation.clamped(
                         "stepNs",
                         u64::from(*AnalogSettings::STEP_RANGE.start()),
@@ -925,7 +1027,11 @@ impl Scope<'_> {
             return Err("The document needs a “domain”.".into());
         }
         if let Some(map) = members.object("symbol")? {
-            let mut symbol = Members { map, owner };
+            let mut symbol = Members {
+                map,
+                owner,
+                schema: None,
+            };
             let target = &mut circuit.symbol;
             if let Some(generic) = symbol.boolean("generic")? {
                 target.generic = generic;
@@ -977,7 +1083,9 @@ impl Scope<'_> {
             Some(Value::Array(components)) => {
                 circuit.nodes.reserve(components.len());
                 for (index, component) in components.into_iter().enumerate() {
-                    circuit.nodes.push(self.node(component, index, references)?);
+                    circuit
+                        .nodes
+                        .push(self.node(component, index, references, None)?);
                 }
             }
             None => {}
@@ -1064,4 +1172,20 @@ pub(super) fn read_document(
     };
     let circuit = scope.circuit(Value::Object(map), "document", true, references)?;
     Ok(circuit)
+}
+
+// Run the component decoder on the same minimal object used by discovery.
+// Its field readers publish the accepted JSON syntax and data bounds.
+pub(super) fn component_properties(component: Value) -> Result<(Node, Map<String, Value>), String> {
+    let mut files = Files::default();
+    let mut scope = Scope {
+        files: &mut files,
+        directory: None,
+        definitions: HashMap::new(),
+        version: VERSION,
+    };
+    let mut properties = Map::new();
+    let references = References::root(None, REFERENCE_LIMIT);
+    let node = scope.node(component, 0, &references, Some(&mut properties))?;
+    Ok((node, properties))
 }

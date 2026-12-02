@@ -17,6 +17,7 @@ mod analyse;
 mod definitions;
 mod edit;
 mod model_library;
+mod outputs;
 mod scope_control;
 mod scope_view;
 mod simulate;
@@ -75,7 +76,13 @@ impl Workbench {
         let empty = Map::new();
         let args = args.as_object().unwrap_or(&empty);
         let mut result = match self.mcp_dispatch(env, name, args) {
-            Ok(Outcome::Json(value)) => text_result(value.to_string(), false),
+            Ok(Outcome::Json(value)) => {
+                let mut result = text_result(value.to_string(), false);
+                if outputs::schema(name).is_some() {
+                    result["structuredContent"] = value;
+                }
+                result
+            }
             Ok(Outcome::Image(png, caption)) => image_result(&png, "image/png", caption),
             Err(message) => text_result(message, true),
         };
@@ -687,28 +694,97 @@ impl Workbench {
         }))
     }
 
-    fn tool_describe_component(&mut self, a: &Args) -> Reply {
-        let mut object = Map::new();
-        object.insert("kind".into(), json!(required_text(a, "kind")?));
-        object.insert("at".into(), json!([0, 0]));
-        if let Some(builtin) = a.get("builtin").filter(|v| !v.is_null()) {
-            object.insert("builtin".into(), builtin.clone());
+    fn tool_describe_component(&self, a: &Args) -> Reply {
+        let kind = text(a, "kind")?;
+        let builtin = text(a, "builtin")?;
+        let Some(kinds) = a.get("kinds").filter(|value| !value.is_null()) else {
+            return self.describe_kind(kind.ok_or("Supply `kind` or `kinds`.")?, builtin, true);
+        };
+        if kind.is_some() || builtin.is_some() {
+            return Err("Choose `kind` with optional `builtin`, or `kinds`.".into());
         }
-        let analog = matches!(a.get("kind").and_then(Value::as_str), Some(kind) if kind.starts_with("analog."));
-        let node = node_from_json(analog, Value::Object(object))?;
+        let kinds = kinds
+            .as_array()
+            .filter(|kinds| (1..=64).contains(&kinds.len()))
+            .ok_or("`kinds` needs 1 to 64 component kinds.")?;
+        let descriptions = kinds
+            .iter()
+            .enumerate()
+            .map(|(index, entry)| {
+                let result = if let Some(kind) = entry.as_str() {
+                    self.describe_kind(kind, None, false)
+                } else if let Some(entry) = entry.as_object()
+                    && entry
+                        .keys()
+                        .all(|key| matches!(key.as_str(), "kind" | "builtin"))
+                {
+                    self.describe_kind(
+                        required_text(entry, "kind")?,
+                        text(entry, "builtin")?,
+                        false,
+                    )
+                } else {
+                    Err("Choose a kind string or an object with kind and optional builtin.".into())
+                };
+                result.map_err(|message| format!("kinds[{index}]: {message}"))
+            })
+            .collect::<Result<Vec<_>, _>>()?;
+        Ok(json!({"components": descriptions}))
+    }
+
+    fn describe_kind(&self, kind: &str, builtin: Option<&str>, legacy: bool) -> Reply {
+        if builtin.is_some() && kind != "subcircuit" {
+            return Err("`builtin` requires kind subcircuit.".into());
+        }
+        let mut component = json!({"kind": kind, "at": [0, 0]});
+        if let Some(builtin) = builtin {
+            component["builtin"] = json!(builtin);
+        }
+        let (node, mut properties) =
+            crate::format::component_properties(component).map_err(component_error)?;
         let circuit = Circuit {
             nodes: vec![node],
             ..Circuit::default()
         };
         let mut value = self.component_value(&circuit, 0, true);
-        if let Some(object) = value.as_object_mut() {
-            object.remove("index");
+        let node = &circuit.nodes[0];
+        let applicable = component_property_keys(node);
+        properties.retain(|key, _| applicable.contains(key.as_str()));
+        for (key, schema) in &mut properties {
+            if key == "label" {
+                schema["description"] = json!("Omit to assign a label from the component library.");
+            } else if let Some(default) = value.get(key) {
+                schema["default"] = default.clone();
+            }
         }
-        value["description"] = json!(circuit.nodes[0].kind.description());
-        value["note"] = json!(
-            "Every stored property is shown at its default, including those this kind does not \
-             use. Pins are positions for a part at [0, 0] with rotation 0."
-        );
+        if node.kind == Kind::Clock {
+            // MCP placement starts a new clock in timed mode unless specified.
+            properties.get_mut("realtime").unwrap()["default"] = json!(true);
+        }
+        if node.kind == Kind::Subcircuit
+            && let Some(builtin) = builtin
+        {
+            properties.get_mut("builtin").unwrap()["default"] = json!(builtin);
+        }
+        if legacy {
+            value.as_object_mut().unwrap().remove("index");
+            value["note"] = json!(
+                "The top-level defaults include stored fields. property_schema lists applicable inputs. Pins are positions for a part at [0, 0]."
+            );
+        } else {
+            value = json!({
+                "kind": value["kind"],
+                "name": value["name"],
+                "pins": value["pins"],
+            });
+            if let Some(builtin) = builtin {
+                value["builtin"] = json!(builtin);
+            }
+        }
+        value["description"] = json!(node.kind.description());
+        value["property_schema"] = json!({
+            "type": "object", "properties": properties, "additionalProperties": false,
+        });
         Ok(value)
     }
 
@@ -731,6 +807,86 @@ impl Workbench {
 // ---------------------------------------------------------------------------
 // Argument and value helpers
 // ---------------------------------------------------------------------------
+
+fn component_property_keys(node: &Node) -> std::collections::BTreeSet<&'static str> {
+    use super::inspector::Row;
+
+    let mut keys = std::collections::BTreeSet::from(["label", "at", "rotation", "mirrored"]);
+    let kind = node.kind;
+    if let Kind::Analog(part) = kind {
+        keys.extend(["caption", "captionValue", "geometry"]);
+        if part.parameter().is_some() {
+            keys.insert("value");
+        }
+        if part.periodic() {
+            keys.insert("frequency");
+        }
+        if part.has_series_resistance() {
+            keys.insert("seriesResistance");
+        }
+        if !part.extras().is_empty() {
+            keys.insert("extra");
+        }
+        if part.mechanical() || part == crate::analog::Part::Switch {
+            keys.insert("initial");
+        }
+        if part == crate::analog::Part::Spdt {
+            keys.insert("throws");
+        }
+        if part.is_flip_flop() {
+            keys.insert("controls");
+        }
+        if part.is_gate() && part != crate::analog::Part::NotGate {
+            keys.insert("inputs");
+        }
+        if part == crate::analog::Part::ConfigurableOpAmp {
+            keys.insert("opAmp");
+        }
+        if part.semiconductor_family().is_some() {
+            keys.insert("semiconductor");
+        }
+        keys.extend(part.structure().iter().map(|field| field.key));
+        return keys;
+    }
+    keys.extend(
+        Row::ORDER
+            .iter()
+            .flat_map(|row| row.native_fields(node))
+            .copied(),
+    );
+    if kind.read_only_memory() {
+        keys.extend(["rom", "programMemory"]);
+    }
+    if kind.writable_memory() {
+        keys.insert("ram");
+    }
+    match kind {
+        Kind::Subcircuit => keys.extend(["builtin", "definition", "file", "parameters", "symbol"]),
+        Kind::Input | Kind::Output | Kind::Clock => keys.extend(["pinNumber", "portId"]),
+        Kind::Constant => {
+            keys.insert("parameterId");
+        }
+        Kind::Other => keys.extend(["element", "unsupportedOptions"]),
+        Kind::Test => {
+            keys.insert("testData");
+        }
+        Kind::Mux | Kind::Demux | Kind::Decoder => {
+            keys.insert("selectActiveLow");
+        }
+        Kind::Register
+        | Kind::RegisterBank
+        | Kind::Counter
+        | Kind::CounterPreset
+        | Kind::ShiftRegister => {
+            keys.insert("enable");
+        }
+        _ => {}
+    }
+    if kind.fan_in() {
+        keys.extend(["invertedPins", "invertOutput", "wide"]);
+    }
+    keys
+}
 
 fn installed_example_library(source: &str) -> Option<ExampleLibrary> {
     match source {

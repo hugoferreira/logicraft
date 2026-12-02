@@ -23,8 +23,9 @@ mod node_inspector;
 mod signal_inspector;
 
 pub(super) use clock_inspector::{clock_controls, fast_clock, toggling_label};
+pub(super) use node_inspector::Row;
 #[cfg(test)]
-pub(super) use node_inspector::{Row, actions, live_value_title};
+pub(super) use node_inspector::{actions, live_value_title};
 
 /// Title of the section that holds the editable rows of a component.
 pub(super) const PROPERTIES: &str = "PROPERTIES";

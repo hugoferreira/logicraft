@@ -256,6 +256,12 @@ pub fn save(circuit: &Circuit, path: &Path) -> Result<(), String> {
     circuit.save(path)
 }
 
+/// The native decoder's property types and bounds for a component object.
+/// Some accepted storage fields only affect particular component kinds.
+pub fn component_properties(component: Value) -> Result<(Node, Map<String, Value>), String> {
+    read::component_properties(component)
+}
+
 /// One component as the native writer stores it. `explicit` includes the
 /// properties that are at their default. A subcircuit names its definition
 /// without the definition itself.
