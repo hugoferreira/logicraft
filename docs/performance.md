@@ -9,6 +9,44 @@ The figures here are measurements at the stated checkpoints. The
 [release comparison record](../benches/release-performance.md) tracks the
 application workloads and their revisions.
 
+## Alpha 6 versus Alpha 5
+
+These results compare the published Alpha 5 tag (`e71d122`) with the Alpha 6
+source snapshot (`0c32850`) on one Apple M1 Pro using Rust 1.99.0 and
+ThinLTO on both builds. The maximum-speed and rebuild figures are medians
+of six alternating pairs. The 1 MHz check uses four separate alternating
+pairs. The CPU benchmark checks that the terminal prints `6765` after the
+same 1,458 clock edges. The nested rebuild uses the same fixture source in
+both builds and checks that two of its 128 register instances retain their values.
+
+| Fixture | Kernel | Alpha 5 | Alpha 6 | Change |
+| --- | --- | ---: | ---: | ---: |
+| Crazy Small CPU boot replay | Full scan | 17,617 ns/edge | 17,921 ns/edge | +1.7% time |
+| Crazy Small CPU boot replay | Changed signals | 324.4 ns/edge | 343.6 ns/edge | +5.9% time |
+| Crazy Small CPU boot replay | Combinational plan | 337.8 ns/edge | 344.1 ns/edge | +1.9% time |
+| Crazy Small CPU worker, maximum speed | Changed signals | 1.355 MHz | 1.335 MHz | −1.5% rate |
+| Crazy Small CPU worker, maximum speed | Combinational plan | 1.384 MHz | 1.330 MHz | −3.9% rate |
+| Crazy Small CPU worker, 1 MHz requested | Changed signals | 996.4 kHz | 992.3 kHz | −0.4% rate |
+| Crazy Small CPU worker, 1 MHz requested | Combinational plan | 994.7 kHz | 995.2 kHz | +0.05% rate |
+| Rebuild a nested circuit after an edit | Changed signals | 607.4 µs | 575.3 µs | −5.3% time |
+
+The changed-signals boot replay took about 28 µs longer in total. Neither
+changed-signals nor combinational-plan recorded a clock-limited sample at
+the 1 MHz target. The installed Digital corpus test verified the CPU result
+and the Dadda multiplier across kernels. The installed CircuitJS1 corpus
+passed, and an imported full-wave rectifier produced 80 Hz ripple from a
+40 Hz input with no solver error.
+
+On each revision, run the CPU replay with `DIGITAL_EXAMPLES` pointing to
+the same Digital v0.31 installation. Add `CPU_CLOCK_HZ=1000000` to repeat
+the paced check. Use the Alpha 6 application harness on both builds to
+select the identical nested edit workload.
+
+```sh
+DIGITAL_EXAMPLES=/Applications/Digital/examples cargo bench --locked --bench execution -- --crazy-small-cpu
+cargo bench --locked --bench release_application -- --only nested-edit-rebuild
+```
+
 ## Alpha 5 versus Alpha 4
 
 The release comparison uses published Alpha 4 (`7ab098c`) and the Alpha 5
