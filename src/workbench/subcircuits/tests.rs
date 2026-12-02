@@ -352,7 +352,7 @@ fn saving_a_linked_subcircuit_group_updates_its_file_and_open_instances() {
     draft.edit(|circuit| {
         circuit.nodes.push(Node::new(Kind::Note, Point(0, 240), "Linked note"));
     });
-    assert!(workbench.save_definition_tab(false).unwrap());
+    assert!(workbench.save_definition_tab(DefinitionSave::Current).unwrap());
     assert!(workbench.definition_tabs.active().is_some());
     assert!(!workbench.innermost_editor().dirty());
     let saved = crate::import::open(&path).unwrap().circuit;
@@ -443,7 +443,7 @@ fn undoing_a_definition_edit_refreshes_its_open_clean_group() {
     let editor = workbench.innermost_editor();
     editor.duplicate_active_view();
     editor.edit(|circuit| circuit.nodes[0].label = "Renamed input".into());
-    assert!(workbench.save_definition_tab(false).unwrap());
+    assert!(workbench.save_definition_tab(DefinitionSave::Current).unwrap());
     workbench.activate_workspace_group(&[]);
 
     for (redo, label) in [(false, original_label.as_str()), (true, "Renamed input")] {

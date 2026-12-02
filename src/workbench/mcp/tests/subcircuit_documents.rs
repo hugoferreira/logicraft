@@ -47,10 +47,12 @@ fn opening_an_embedded_copy_matches_the_inspector_and_respects_document_guards()
     agent.call("subcircuit", json!({"action": "cancel"}));
     assert_eq!(agent.editor.circuit, parent);
 
-    person.editor.perform(
-        Action::OpenModule(instance.try_into().unwrap()),
-        &person.ctx,
-    );
+    let index = usize::try_from(instance).unwrap();
+    person.editor.open_module_group(index, &person.ctx);
+    assert_eq!(person.editor.circuit, parent);
+    assert!(person.editor.definition_tabs.active().is_some());
+    let inspector_copy = person.editor.innermost_editor();
+    assert_eq!(inspector_copy.title, "Half adder copy");
     // The window may have a prompt or an import report for the previous document.
     agent.editor.pending = Some(Action::NewAnalog);
     agent.editor.import_report = Some(("Previous import", vec!["Old report".into()]));
@@ -63,12 +65,12 @@ fn opening_an_embedded_copy_matches_the_inspector_and_respects_document_guards()
     assert_ne!(result["isError"], true, "{result}");
     let opened: Value =
         serde_json::from_str(result["content"][0]["text"].as_str().unwrap()).unwrap();
-    assert_eq!(opened["title"], person.editor.title);
+    assert_eq!(opened["title"], parent.nodes[index].name());
     assert_eq!(opened["path"], Value::Null);
     assert_eq!(opened["unsaved_changes"], false);
     assert_eq!(opened["can_undo"], false);
     assert!(opened["notice"].as_str().unwrap().contains("Opened a copy"));
-    assert_eq!(agent.editor.circuit, person.editor.circuit);
+    assert_eq!(agent.editor.circuit, inspector_copy.circuit);
     assert!(agent.editor.pending.is_none());
     assert!(agent.editor.import_report.is_none());
 }

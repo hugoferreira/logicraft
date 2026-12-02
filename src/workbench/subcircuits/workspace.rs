@@ -13,7 +13,7 @@ use std::borrow::Cow;
 use std::collections::HashMap;
 
 pub(in crate::workbench) enum DefinitionAction {
-    Apply,
+    Save,
     Close,
 }
 
@@ -21,6 +21,17 @@ pub(in crate::workbench) enum DefinitionAction {
 pub(in crate::workbench) enum DefinitionControls {
     Apply,
     Save,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(in crate::workbench) enum DefinitionSave {
+    Current,
+    SaveAs,
+}
+
+#[derive(Default)]
+pub(in crate::workbench) struct DefinitionDocument {
+    pub(in crate::workbench) pending_save: Option<DefinitionSave>,
 }
 
 enum DefinitionSource {
@@ -248,7 +259,7 @@ impl Workbench {
         self.release_control();
         editor.panels = self.panels;
         editor.read_clipboard = self.read_clipboard.clone();
-        editor.subcircuit_document = true;
+        editor.subcircuit_document = Some(DefinitionDocument::default());
         self.definition_tabs.open(source, editor);
     }
 
@@ -442,6 +453,24 @@ impl Workbench {
         Ok(())
     }
 
+    /// Open the selected definition in its own group, keeping the parent document.
+    pub(in crate::workbench) fn open_module_group(&mut self, index: usize, ctx: &Context) {
+        let Some(module) = self
+            .visible_circuit()
+            .nodes
+            .get(index)
+            .and_then(|node| node.module.clone())
+            .filter(|module| !module.built_in)
+        else {
+            return;
+        };
+        if module.embedded {
+            self.open_definition_copy(ctx, &module);
+        } else if let Err(error) = self.open_linked_definition_tab(ctx, module.path.clone()) {
+            self.notice = Some(error);
+        }
+    }
+
     pub(in crate::workbench) fn open_definition_copy(&mut self, ctx: &Context, module: &Module) {
         let mut editor = Box::new(Self::headless(ctx, None));
         let title = format!("{} copy", module.path.display());
@@ -473,14 +502,15 @@ impl Workbench {
         if edit.editor.has_dirty_subcircuit_tabs() {
             return Err("Save or discard changes in this subcircuit’s other groups first.".into());
         }
-        if apply && !self.save_definition_tab(false)? {
+        if apply && !self.save_definition_tab(DefinitionSave::Current)? {
             return Ok(());
         }
         self.definition_tabs.close_active();
         Ok(())
     }
 
-    pub(super) fn save_definition_tab(&mut self, as_new: bool) -> Result<bool, String> {
+    pub(super) fn save_definition_tab(&mut self, save: DefinitionSave) -> Result<bool, String> {
+        let as_new = save == DefinitionSave::SaveAs;
         let edit = self.definition_tabs.active_mut().unwrap();
         let target = match &edit.source {
             DefinitionSource::Embedded(_) if !edit.editor.dirty() => return Ok(true),
@@ -577,8 +607,12 @@ impl Workbench {
             DefinitionSource::File(_) | DefinitionSource::Copy => DefinitionControls::Save,
         };
         let action = edit.editor.draw_workspace(ui, Some(controls), groups);
-        let save_as = edit.editor.subcircuit_save.take();
-        let action = action.or(save_as.map(|_| DefinitionAction::Apply));
+        let pending_save = edit
+            .editor
+            .subcircuit_document
+            .as_mut()
+            .and_then(|document| document.pending_save.take());
+        let action = action.or(pending_save.map(|_| DefinitionAction::Save));
         let action = match action {
             Some(DefinitionAction::Close) if edit.editor.has_dirty_subcircuit_tabs() => {
                 edit.error =
@@ -626,8 +660,8 @@ impl Workbench {
         };
         if let Some(action) = action {
             let result = match action {
-                DefinitionAction::Apply => self
-                    .save_definition_tab(save_as.unwrap_or(false))
+                DefinitionAction::Save => self
+                    .save_definition_tab(pending_save.unwrap_or(DefinitionSave::Current))
                     .map(|_| ()),
                 DefinitionAction::Close => self.close_definition_editor(false),
             };

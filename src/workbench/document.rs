@@ -6,6 +6,7 @@ use super::{
 };
 use crate::atomic_file::{self, Publish};
 use crate::format::CircuitDocument as _;
+use super::subcircuits::DefinitionSave;
 use std::io::{self, BufWriter, Write};
 use std::path::Path;
 
@@ -23,7 +24,6 @@ pub(super) enum Action {
         index: usize,
         revision: u64,
     },
-    OpenModule(usize),
     Quit,
 }
 
@@ -175,20 +175,7 @@ impl Workbench {
     }
 
     pub(super) fn action(&mut self, action: Action, ctx: &Context) {
-        if let Action::OpenModule(index) = action {
-            let Some(module) = self.visible_circuit().nodes.get(index)
-                .and_then(|node| node.module.clone())
-                .filter(|module| !module.built_in) else {
-                return;
-            };
-            if module.embedded {
-                self.open_definition_copy(ctx, &module);
-            } else if let Err(error) = self.open_linked_definition_tab(ctx, module.path.clone()) {
-                self.notice = Some(error);
-            }
-            return;
-        }
-        if self.editing_definition || self.subcircuit_document {
+        if self.editing_definition || self.subcircuit_document.is_some() {
             self.notice =
                 Some("Switch to the main circuit to open another document.".into());
             return;
@@ -279,11 +266,6 @@ impl Workbench {
                     );
                 }
             }
-            Action::OpenModule(i) => {
-                if let Err(message) = self.open_module_document(i) {
-                    self.notice = Some(format!("Could not open circuit. {message}"));
-                }
-            }
             Action::Open | Action::Import => {
                 let (name, extensions) = match action {
                     Action::Open => NATIVE_CIRCUITS,
@@ -304,8 +286,12 @@ impl Workbench {
     }
 
     pub(super) fn save(&mut self, as_new: bool) -> bool {
-        if self.subcircuit_document {
-            self.subcircuit_save = Some(as_new && !self.editing_definition);
+        if let Some(document) = &mut self.subcircuit_document {
+            document.pending_save = Some(if as_new && !self.editing_definition {
+                DefinitionSave::SaveAs
+            } else {
+                DefinitionSave::Current
+            });
             return true;
         }
         self.save_document_file(as_new)

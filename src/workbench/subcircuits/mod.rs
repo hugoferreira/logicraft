@@ -16,7 +16,10 @@ mod tests;
 
 pub(super) use definitions::{DefinitionRevision, DefinitionUse};
 use definitions::{definition_usage, embedded_definitions, instance_count};
-pub(super) use workspace::{DefinitionAction, DefinitionControls, DefinitionTabs, WorkspaceGroups};
+pub(super) use workspace::{
+    DefinitionAction, DefinitionControls, DefinitionDocument, DefinitionSave, DefinitionTabs,
+    WorkspaceGroups,
+};
 use extraction::InvalidName;
 pub(super) use extraction::{Extraction, PortDirection};
 

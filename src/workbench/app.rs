@@ -448,7 +448,7 @@ impl Workbench {
             tip,
         );
         if apply.clicked() {
-            Some(DefinitionAction::Apply)
+            Some(DefinitionAction::Save)
         } else if close.clicked() {
             Some(DefinitionAction::Close)
         } else {
@@ -577,7 +577,7 @@ impl Workbench {
                 );
             } else if let Some(notice) = &self.notice {
                 text(ui, notice, 12.0, ORANGE);
-            } else if self.subcircuit_document {
+            } else if self.subcircuit_document.is_some() {
                 text(
                     ui,
                     if self.dirty() { "Unapplied changes" } else { "No changes" },
