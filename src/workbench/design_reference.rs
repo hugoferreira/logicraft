@@ -1,17 +1,16 @@
 //! Interactive specimens of the primitives used by the editor.
 use super::{
-    analysis::truth_rows,
-    app::{configure, run_button, toolbar_button},
     library::Library,
     simulation_settings::execution_kernel_selector,
-    subcircuits::primary_button,
 };
 use crate::render::paint::{BG, BLUE, BORDER, Icon, MINT, MUTED, PALETTE, TEXT, TOP, signal_color};
+use crate::widgets::buttons::{BarButtonStyle, primary_button, run_button, styled_bar_button, toolbar_button};
+use crate::widgets::tables::truth_table;
 use crate::widgets::tabs::{TAB_HEIGHT, ViewTab, ViewTabAction, ViewTabState, sidebar_tab};
 use crate::widgets::{
-    BarButtonStyle, Form, Property, SignalMarker, SignalRow, SignalValue, divider, hint,
+    Form, Property, SignalMarker, SignalRow, SignalValue, divider, hint,
     icon_button, inspector_card, menu_field, multiline, panel_frame, reading_row, reading_title,
-    section, settings_group, signal_list, styled_bar_button, text, warning,
+    configure, section, settings_group, signal_list, text, warning,
 };
 use crate::{
     analog::{format_quantity, quantity_parts},
@@ -437,12 +436,12 @@ fn signals(ui: &mut Ui) {
     });
 }
 
-fn tables(ui: &mut Ui, truth_table: &TruthTable) {
+fn tables(ui: &mut Ui, table: &TruthTable) {
     ui.add_space(10.0);
     section(ui, "TABLES");
     inspector_card(ui, |ui| {
         reading_title(ui, "Truth table");
-        truth_rows(ui, truth_table);
+        truth_table(ui, table);
     });
     inspector_card(ui, |ui| {
         signal_list(ui, |ui| {

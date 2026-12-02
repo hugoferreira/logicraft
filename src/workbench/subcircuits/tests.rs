@@ -1,5 +1,6 @@
 use super::*;
 use crate::circuit::{GRID, Point, Wire};
+use crate::render::paint::MINT_BG;
 use crate::sim::Simulator;
 use crate::subcircuit::component;
 use crate::workbench::{Region, lint};

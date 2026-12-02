@@ -3,7 +3,7 @@ use super::{
     BG, BORDER, Context, FontId, Frame, Margin, Rect, RichText, SURFACE, Sense, Stroke, StrokeKind,
     TEXT, Ui, egui, pos2, vec2,
 };
-use crate::widgets::{CONTROL_RADIUS, settings_window};
+use crate::widgets::{CONTROL_RADIUS, SettingsWindow, settings_window};
 use std::borrow::Cow;
 use std::sync::Arc;
 
@@ -96,10 +96,12 @@ pub(super) fn show(ctx: &Context) {
     let position = pos2(screen.center().x - width / 2.0 - 12.0, screen.top() + 38.0);
     settings_window(
         ctx,
-        id,
-        TITLE,
-        position,
-        width,
+        SettingsWindow {
+            id,
+            title: TITLE,
+            default_pos: position,
+            width,
+        },
         &mut open,
         |_| {},
         |ui| {

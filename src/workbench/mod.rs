@@ -24,8 +24,9 @@ use crate::sim::{Kernel, SignalView, TruthTable};
 use crate::snapshot;
 use crate::subcircuit::{self, Module};
 use crate::terminal::{self, KeyboardMode};
+use crate::widgets::buttons::toolbar_button;
 use crate::widgets::{
-    bar_button, bar_button_sized, card_frame, divider, focus_outline, icon_button, panel_frame,
+    bar_button, bar_button_sized, card_frame, configure, divider, icon_button, panel_frame,
     panel_rows, section, segments, settings_card, settings_window, text, visible_rows,
 };
 use eframe::egui::{
@@ -43,7 +44,6 @@ use std::time::{Duration, Instant};
 mod analysis;
 mod app;
 use analysis::{Analysis, csv_writer};
-use app::{configure, toolbar_button};
 
 mod analog_ui;
 

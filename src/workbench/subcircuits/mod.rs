@@ -1,9 +1,10 @@
 //! Definition edits and extraction shared by the editor and MCP.
 use super::{
-    Align, Arc, Circuit, Context, Key, Kind, Layout, MINT, MINT_BG, MUTED, Module, Node,
-    PathBuf, RichText, Selected, Tool, Ui, Workbench, egui, section, text,
+    Align, Arc, Circuit, Context, Key, Kind, Layout, MUTED, Module, Node,
+    PathBuf, Selected, Tool, Ui, Workbench, egui, section, text,
 };
 use crate::subcircuit::ModuleSetting;
+use crate::widgets::buttons::primary_button;
 use crate::widgets::{hint, warning};
 use std::collections::BTreeSet;
 
@@ -105,14 +106,6 @@ pub(super) fn elided(name: &str, limit: usize) -> std::borrow::Cow<'_, str> {
         Some((end, _)) => format!("{}…", &name[..end]).into(),
         None => name.into(),
     }
-}
-
-/// A button for the action that completes a dialog or an edit.
-pub(super) fn primary_button(ui: &mut Ui, enabled: bool, title: &str) -> egui::Response {
-    ui.add_enabled(
-        enabled,
-        egui::Button::new(RichText::new(title).color(MINT)).fill(MINT_BG),
-    )
 }
 
 fn unique_name(names: &mut BTreeSet<String>, base: &str) -> String {

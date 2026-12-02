@@ -1,14 +1,11 @@
 //! Desktop window integration and frame layout.
 use super::subcircuits::{DefinitionAction, DefinitionControls, WorkspaceGroups};
 use super::{
-    Action, Align, Align2, Analysis, BG, BORDER, ComponentFinder, Context, Example, ExampleLibrary,
-    FontId, Frame, Icon, Key, Kind, Layout, MINT, MINT_BG, MUTED, ORANGE, PANEL, PointerButton,
-    Response, RichText, SAMPLE_INTERVAL, SURFACE, Sense, Stroke, StrokeKind, TEXT, TOP, Tool, Ui,
-    Workbench, bar_button_sized, divider, egui, focus_outline, format_quantity, icon, label,
-    panel_frame, text, vec2,
+    Action, Align, Analysis, ComponentFinder, Context, Example, ExampleLibrary, Frame, Icon, Key,
+    Kind, Layout, MINT, MUTED, ORANGE, PANEL, PointerButton, RichText, SAMPLE_INTERVAL, Sense,
+    TOP, Tool, Ui, Workbench, divider, egui, format_quantity, panel_frame, text, vec2,
 };
-
-use crate::widgets::{BarButtonStyle, CONTROL_RADIUS, styled_bar_button};
+use crate::widgets::buttons::{BarButtonStyle, TOOLBAR_BUTTON_HEIGHT, run_button, styled_bar_button, toolbar_button};
 
 impl eframe::App for Workbench {
     fn logic(&mut self, ctx: &Context, frame: &mut eframe::Frame) {
@@ -207,112 +204,13 @@ impl Workbench {
     }
 }
 
-pub(super) fn configure(ctx: &Context) {
-    let mut visuals = egui::Visuals::dark();
-    visuals.panel_fill = PANEL;
-    visuals.window_fill = PANEL;
-    visuals.extreme_bg_color = BG;
-    visuals.override_text_color = Some(TEXT);
-    visuals.widgets.inactive.bg_fill = SURFACE;
-    visuals.widgets.inactive.weak_bg_fill = SURFACE;
-    visuals.widgets.inactive.bg_stroke = Stroke::new(1.0, BORDER);
-    visuals.widgets.hovered.bg_fill = BORDER;
-    visuals.widgets.active.bg_fill = MINT_BG;
-    visuals.selection.bg_fill = MINT_BG;
-    visuals.selection.stroke = Stroke::new(1.0, MINT);
-    let widgets = &mut visuals.widgets;
-    for state in [
-        &mut widgets.noninteractive,
-        &mut widgets.inactive,
-        &mut widgets.hovered,
-        &mut widgets.active,
-        &mut widgets.open,
-    ] {
-        state.corner_radius = CONTROL_RADIUS.into();
-    }
-    ctx.set_theme(egui::Theme::Dark);
-    ctx.set_visuals(visuals);
-    ctx.style_mut_of(egui::Theme::Dark, |style| {
-        style.spacing.item_spacing = vec2(6.0, 7.0);
-        style.spacing.interact_size.y = 28.0;
-        style
-            .text_styles
-            .insert(egui::TextStyle::Body, FontId::proportional(14.0));
-    });
-}
-
 pub(super) const TOOLBAR_HEIGHT: f32 = if cfg!(target_os = "macos") {
     34.0
 } else {
     46.0
 };
-const TOOLBAR_BUTTON_HEIGHT: f32 = if cfg!(target_os = "macos") {
-    28.0
-} else {
-    33.0
-};
 #[cfg(target_os = "macos")]
 const WINDOW_CONTROLS_GUTTER: f32 = 76.0;
-
-pub(super) fn toolbar_button(
-    ui: &mut Ui,
-    symbol: Icon,
-    title: &str,
-    width: f32,
-    selected: bool,
-    enabled: bool,
-    tip: &str,
-) -> Response {
-    bar_button_sized(
-        ui,
-        symbol,
-        title,
-        vec2(width, TOOLBAR_BUTTON_HEIGHT),
-        selected,
-        enabled,
-        tip,
-    )
-}
-
-pub(super) fn run_button(ui: &mut Ui, running: bool) -> Response {
-    let (rect, response) =
-        ui.allocate_exact_size(vec2(88.0, TOOLBAR_BUTTON_HEIGHT), Sense::click());
-    let (tint, icon_kind, title, action) = if running {
-        (MINT, Icon::Pause, "Running", "Pause simulation (Space)")
-    } else {
-        (ORANGE, Icon::Play, "Paused", "Resume simulation (Space)")
-    };
-    let emphasis = if response.hovered() { 0.25 } else { 0.15 };
-    ui.painter().rect(
-        rect,
-        CONTROL_RADIUS,
-        tint.gamma_multiply(emphasis),
-        Stroke::new(1.0, tint.gamma_multiply(0.53)),
-        StrokeKind::Inside,
-    );
-    icon(
-        ui.painter(),
-        rect.left_center() + vec2(16.0, 0.0),
-        16.0,
-        tint,
-        icon_kind,
-    );
-    label(
-        ui.painter(),
-        rect.left_center() + vec2(30.0, 0.0),
-        Align2::LEFT_CENTER,
-        title,
-        13.0,
-        tint,
-    );
-    focus_outline(ui.painter(), rect, &response);
-    response.widget_info(|| {
-        egui::WidgetInfo::labeled(egui::WidgetType::Button, response.enabled(), title)
-    });
-    response
-        .on_hover_cursor(egui::CursorIcon::PointingHand)
-        .on_hover_text(action)
-}
 
 impl Workbench {
     pub(super) fn toolbar(

@@ -1,33 +1,68 @@
 //! Shared editor widgets and layouts.
 pub(crate) mod analysis_toolbar;
+pub(crate) mod buttons;
 mod properties;
+mod segments;
 mod signals;
+pub(crate) mod tables;
 pub(crate) mod tabs;
 
 #[cfg(test)]
 pub(crate) use signals::SignalColumns;
 
+pub(crate) use buttons::{bar_button, bar_button_sized, icon_button};
 pub(crate) use properties::{
     CONTROL_NUMBER, CONTROL_PADDING, Form, Property, control_frame_shape, menu_field, multiline,
-    segments, vertical_segments,
 };
+pub(crate) use segments::{segments, vertical_segments};
 pub(crate) use signals::{
     SIGNAL_ROW_HEIGHT, SIGNAL_SECTION_GAP, SignalMarker, SignalRow, SignalValue, reading_row,
     reading_title, signal_list,
 };
 
-use crate::render::paint::{
-    BG, BORDER, DIM, Icon, MINT, MINT_BG, MUTED, ORANGE, PANEL, SURFACE, TEXT, icon,
-    label,
-};
+use crate::render::paint::{BG, BORDER, Icon, MINT, MINT_BG, MUTED, ORANGE, PANEL, SURFACE, TEXT};
 use eframe::egui::{
-    self, Align, Align2, Color32, Context, Frame, Id, Layout, Margin, Painter, Pos2, Rect,
-    Response, RichText, Sense, Stroke, StrokeKind, Ui, Vec2, pos2, vec2,
+    self, Align, Color32, Context, FontId, Frame, Id, Layout, Margin, Painter, Pos2, Rect,
+    Response, RichText, Sense, Stroke, StrokeKind, Ui, pos2, vec2,
 };
 
 /// Outer corner radius of a Logicraft control, in points.
 pub(crate) const CONTROL_RADIUS: u8 = 6;
 const CARD_RADIUS: u8 = 6;
+
+pub(crate) fn configure(ctx: &Context) {
+    let mut visuals = egui::Visuals::dark();
+    visuals.panel_fill = PANEL;
+    visuals.window_fill = PANEL;
+    visuals.extreme_bg_color = BG;
+    visuals.override_text_color = Some(TEXT);
+    visuals.widgets.inactive.bg_fill = SURFACE;
+    visuals.widgets.inactive.weak_bg_fill = SURFACE;
+    visuals.widgets.inactive.bg_stroke = Stroke::new(1.0, BORDER);
+    visuals.widgets.hovered.bg_fill = BORDER;
+    visuals.widgets.active.bg_fill = MINT_BG;
+    visuals.selection.bg_fill = MINT_BG;
+    visuals.selection.stroke = Stroke::new(1.0, MINT);
+    let widgets = &mut visuals.widgets;
+    for state in [
+        &mut widgets.noninteractive,
+        &mut widgets.inactive,
+        &mut widgets.hovered,
+        &mut widgets.active,
+        &mut widgets.open,
+    ] {
+        state.corner_radius = CONTROL_RADIUS.into();
+    }
+    ctx.set_theme(egui::Theme::Dark);
+    ctx.set_visuals(visuals);
+    ctx.style_mut_of(egui::Theme::Dark, |style| {
+        style.spacing.item_spacing = vec2(6.0, 7.0);
+        style.spacing.interact_size.y = 28.0;
+        style
+            .text_styles
+            .insert(egui::TextStyle::Body, FontId::proportional(14.0));
+    });
+}
 
 pub(crate) fn visible_rows(
     ui: &mut Ui,
@@ -138,128 +173,6 @@ fn focus_outline_with_color(painter: &Painter, rect: Rect, response: &Response, 
     }
 }
 
-pub(crate) fn bar_button(
-    ui: &mut Ui,
-    symbol: Icon,
-    title: &str,
-    width: f32,
-    selected: bool,
-    enabled: bool,
-    tip: &str,
-) -> Response {
-    bar_button_sized(ui, symbol, title, vec2(width, 33.0), selected, enabled, tip)
-}
-
-pub(crate) fn bar_button_sized(
-    ui: &mut Ui,
-    symbol: Icon,
-    title: &str,
-    size: Vec2,
-    selected: bool,
-    enabled: bool,
-    tip: &str,
-) -> Response {
-    let style = if selected {
-        BarButtonStyle::Selected
-    } else {
-        BarButtonStyle::Plain
-    };
-    styled_bar_button(ui, symbol, title, size, style, enabled, tip)
-}
-
-#[derive(Clone, Copy, PartialEq, Eq)]
-pub(crate) enum BarButtonStyle {
-    Plain,
-    Selected,
-    Warning,
-}
-
-// O(L) time and space for laying out a title of L characters.
-pub(crate) fn styled_bar_button(
-    ui: &mut Ui,
-    symbol: Icon,
-    title: &str,
-    size: Vec2,
-    style: BarButtonStyle,
-    enabled: bool,
-    tip: &str,
-) -> Response {
-    let enabled = enabled && ui.is_enabled();
-    let (rect, response) = ui.allocate_exact_size(
-        size,
-        if enabled {
-            Sense::click()
-        } else {
-            Sense::hover()
-        },
-    );
-    let p = ui.painter();
-    let accent = match style {
-        BarButtonStyle::Selected => Some((MINT, MINT_BG, MINT.gamma_multiply(0.32))),
-        BarButtonStyle::Warning if enabled => {
-            let strength = if response.hovered() { 0.25 } else { 0.15 };
-            Some((
-                ORANGE,
-                ORANGE.gamma_multiply(strength),
-                ORANGE.gamma_multiply(0.53),
-            ))
-        }
-        BarButtonStyle::Plain | BarButtonStyle::Warning => None,
-    };
-    let color = if !enabled {
-        DIM.gamma_multiply(0.62)
-    } else {
-        accent.map_or(MUTED, |(tint, _, _)| tint)
-    };
-    if let Some((_, fill, border)) = accent {
-        p.rect(
-            rect,
-            CONTROL_RADIUS,
-            fill,
-            Stroke::new(1.0, border),
-            StrokeKind::Inside,
-        );
-    } else {
-        let fill = if response.hovered() && enabled {
-            SURFACE
-        } else {
-            Color32::TRANSPARENT
-        };
-        p.rect_filled(rect, CONTROL_RADIUS, fill);
-    }
-    let pos = if title.is_empty() {
-        rect.center()
-    } else {
-        pos2(rect.left() + 16.0, rect.center().y)
-    };
-    icon(p, pos, 16.0, color, symbol);
-    if !title.is_empty() {
-        label(
-            p,
-            pos + vec2(13.0, 0.0),
-            Align2::LEFT_CENTER,
-            title,
-            13.0,
-            if enabled && accent.is_none() { TEXT } else { color },
-        );
-    }
-    focus_outline_with_color(p, rect, &response, accent.map_or(MINT, |(tint, _, _)| tint));
-    response.widget_info(|| {
-        egui::WidgetInfo::selected(
-            egui::WidgetType::Button,
-            enabled,
-            style == BarButtonStyle::Selected,
-            tip,
-        )
-    });
-    let response = response.on_hover_text(tip);
-    if enabled {
-        response.on_hover_cursor(egui::CursorIcon::PointingHand)
-    } else {
-        response
-    }
-}
-
 pub(crate) fn card_frame(fill: Color32, radius: u8, margin: Margin) -> Frame {
     Frame::NONE
         .fill(fill)
@@ -299,30 +212,26 @@ pub(crate) fn settings_group_title(ui: &mut Ui, title: &str) {
     ui.label(RichText::new(title).size(11.0).strong().color(MUTED));
 }
 
-pub(crate) fn icon_button(
-    ui: &mut Ui,
-    symbol: Icon,
-    selected: bool,
-    enabled: bool,
-    tooltip: &str,
-) -> Response {
-    bar_button_sized(ui, symbol, "", vec2(25.0, 24.0), selected, enabled, tooltip)
+pub(crate) struct SettingsWindow<'a> {
+    pub id: Id,
+    pub title: &'a str,
+    pub default_pos: Pos2,
+    pub width: f32,
 }
 
-#[expect(
-    clippy::too_many_arguments,
-    reason = "Window layout and the two independent widget callbacks are passed directly by a small set of callers"
-)]
 pub(crate) fn settings_window<T, A>(
     ctx: &Context,
-    id: Id,
-    title: &str,
-    default_pos: Pos2,
-    width: f32,
+    window: SettingsWindow<'_>,
     open: &mut bool,
     actions: impl FnOnce(&mut Ui) -> A,
     contents: impl FnOnce(&mut Ui) -> T,
 ) -> Option<(A, T)> {
+    let SettingsWindow {
+        id,
+        title,
+        default_pos,
+        width,
+    } = window;
     let style = ctx.style_of(egui::Theme::Dark);
     let (actions, value, close) = egui::Window::new(title)
         .id(id)

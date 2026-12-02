@@ -5,7 +5,7 @@ use super::{
 };
 use crate::analog::{Integration, Settings};
 use crate::runtime::SAMPLE_RATES_HZ;
-use crate::widgets::{Form, Property, settings_group_title, vertical_segments};
+use crate::widgets::{Form, Property, SettingsWindow, settings_group_title, vertical_segments};
 
 #[derive(Clone, Copy, Default, PartialEq, Eq)]
 enum Page {
@@ -72,10 +72,12 @@ impl Workbench {
         );
         let (_, dismiss) = settings_window(
             ui.ctx(),
-            ui.id().with("simulation settings"),
-            "Simulation settings",
-            origin,
-            width,
+            SettingsWindow {
+                id: ui.id().with("simulation settings"),
+                title: "Simulation settings",
+                default_pos: origin,
+                width,
+            },
             &mut panel.open,
             |_| {},
             |ui| {
