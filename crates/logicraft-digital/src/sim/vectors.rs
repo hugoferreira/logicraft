@@ -52,21 +52,96 @@ enum Column {
     },
 }
 
-// For N circuit nodes and C columns, resolving costs O(N * C) label
-// comparisons and O(C) column records, plus the bytes of the copied labels.
-fn resolve_columns(circuit: &Circuit, table: &VectorTable<'_>) -> Result<Vec<Column>, String> {
+#[derive(Default)]
+struct PinMatches {
+    input: Option<usize>,
+    output: Option<usize>,
+    multiple_inputs: bool,
+    multiple_outputs: bool,
+}
+
+impl PinMatches {
+    fn add(&mut self, index: usize, input: bool) {
+        let (first, multiple) = if input {
+            (&mut self.input, &mut self.multiple_inputs)
+        } else {
+            (&mut self.output, &mut self.multiple_outputs)
+        };
+        *multiple |= first.is_some();
+        first.get_or_insert(index);
+    }
+
+    fn column(&self, name: &str) -> Result<(usize, bool), String> {
+        match (self.input, self.output) {
+            (Some(_), Some(_)) => Err(format!("pin '{name}' is both an input and an output")),
+            (Some(_), None) if self.multiple_inputs => {
+                Err(format!("pin '{name}' matches more than one input"))
+            }
+            (None, Some(_)) if self.multiple_outputs => {
+                Err(format!("pin '{name}' matches more than one output"))
+            }
+            (Some(index), None) => Ok((index, true)),
+            (None, Some(index)) => Ok((index, false)),
+            (None, None) => Err(format!("pin '{name}' is not an input or output")),
+        }
+    }
+}
+
+struct PinIndex<'a> {
+    by_label: HashMap<&'a str, PinMatches>,
+    by_number: HashMap<u16, PinMatches>,
+}
+
+impl<'a> PinIndex<'a> {
+    // O(N + B) expected time for N circuit nodes and B bytes of pin labels;
+    // O(P) space for P distinct labels and pin numbers, borrowing the labels.
+    fn new(circuit: &'a Circuit, first_columns: usize) -> Self {
+        let mut pins = Self {
+            by_label: HashMap::with_capacity(first_columns.min(circuit.nodes.len())),
+            by_number: HashMap::new(),
+        };
+        for (index, node) in circuit.nodes.iter().enumerate() {
+            let input = node.kind.live_source();
+            if !(input || node.kind.sink()) {
+                continue;
+            }
+            if !node.label.is_empty() {
+                pins.by_label
+                    .entry(&node.label)
+                    .or_default()
+                    .add(index, input);
+            }
+            if let Some(number) = node.pin_number {
+                pins.by_number.entry(number).or_default().add(index, input);
+            }
+        }
+        pins
+    }
+
+    fn for_column(&self, name: &str) -> Option<&PinMatches> {
+        let number = name
+            .strip_prefix('/')
+            .and_then(|pin| pin.parse::<u16>().ok());
+        match number {
+            Some(number) => self.by_number.get(&number),
+            None => self.by_label.get(name),
+        }
+    }
+}
+
+// With the pin index built, resolving C columns and B bytes of names
+// takes expected O(C + B) time and O(C + B) space for the resolved columns.
+fn resolve_columns(
+    circuit: &Circuit,
+    pins: &PinIndex<'_>,
+    table: &VectorTable<'_>,
+) -> Result<Vec<Column>, String> {
     let mut resolved = Vec::with_capacity(table.columns.len());
     let mut used = HashSet::with_capacity(table.columns.len());
     for &name in &table.columns {
-        let pin = name
-            .strip_prefix('/')
-            .and_then(|pin| pin.parse::<u16>().ok());
-        let mut matches = circuit.nodes.iter().enumerate().filter(|(_, node)| {
-            let named = pin.map_or_else(|| node.label == name, |pin| node.pin_number == Some(pin));
-            named && (node.kind.live_source() || node.kind.sink())
-        });
+        let matches = pins.for_column(name);
         if table.declares(name) {
-            if matches.next().is_some() {
+            if matches.is_some() {
                 return Err(format!("declared output '{name}' also names a circuit pin"));
             }
             resolved.push(Column::Check {
@@ -76,20 +151,10 @@ fn resolve_columns(circuit: &Circuit, table: &VectorTable<'_>) -> Result<Vec<Col
             });
             continue;
         }
-        let Some((index, node)) = matches.next() else {
-            return Err(format!("pin '{name}' is not an input or output"));
-        };
-        let drive = node.kind.live_source();
-        if let Some((_, duplicate)) = matches.next() {
-            return Err(if drive != duplicate.kind.live_source() {
-                format!("pin '{name}' is both an input and an output")
-            } else {
-                format!(
-                    "pin '{name}' matches more than one {}",
-                    if drive { "input" } else { "output" }
-                )
-            });
-        }
+        let (index, drive) = matches
+            .ok_or_else(|| format!("pin '{name}' is not an input or output"))?
+            .column(name)?;
+        let node = &circuit.nodes[index];
         if !used.insert(index) {
             return Err(format!(
                 "pin '{name}' references a component already listed in the header"
@@ -120,10 +185,11 @@ fn resolve_columns(circuit: &Circuit, table: &VectorTable<'_>) -> Result<Vec<Col
 
 fn run_case(
     circuit: &Circuit,
+    pins: &PinIndex<'_>,
     kernel: Kernel,
     table: &VectorTable<'_>,
 ) -> Result<VectorOutcome, String> {
-    let columns = resolve_columns(circuit, table)?;
+    let columns = resolve_columns(circuit, pins, table)?;
     let sim = if table.initializers.is_empty() {
         Simulator::with_kernel(circuit, kernel)
     } else {
@@ -132,20 +198,11 @@ fn run_case(
     if sim.hierarchy_truncated {
         return Err("this circuit has too many nested parts to run".to_string());
     }
-    let mut outputs = HashMap::new();
-    for (index, node) in circuit.nodes.iter().enumerate() {
-        if node.kind.sink() && !node.label.is_empty() {
-            outputs
-                .entry(node.label.as_str())
-                .and_modify(|entry| *entry = None)
-                .or_insert(Some(index));
-        }
-    }
     let mut runner = RowRunner {
         simulator: sim,
         circuit,
         columns,
-        outputs,
+        pins,
         drives: Vec::new(),
         clocks: Vec::new(),
         wildcards: Vec::new(),
@@ -245,7 +302,7 @@ struct RowRunner<'a> {
     simulator: Simulator,
     circuit: &'a Circuit,
     columns: Vec<Column>,
-    outputs: HashMap<&'a str, Option<usize>>,
+    pins: &'a PinIndex<'a>,
     drives: Vec<(usize, Signal)>,
     clocks: Vec<usize>,
     wildcards: Vec<(usize, u8)>,
@@ -255,16 +312,25 @@ struct RowRunner<'a> {
 
 impl Target for &mut RowRunner<'_> {
     fn read_output(&self, name: &str) -> Result<i64, String> {
-        match self.outputs.get(name) {
-            Some(Some(index)) => match self
-                .simulator
-                .read_node(*index, &self.circuit.nodes[*index])
-            {
-                Signal::Bits(value, _) => Ok(value as i64),
-                _ => Err(format!("test output '{name}' has no fully driven value")),
-            },
-            Some(None) => Err(format!("more than one test output is named '{name}'")),
-            None => Err(format!("unknown variable or test output '{name}'")),
+        let matches = self.pins.by_label.get(name);
+        match matches {
+            Some(PinMatches {
+                multiple_outputs: true,
+                ..
+            }) => Err(format!("more than one test output is named '{name}'")),
+            Some(PinMatches {
+                output: Some(index),
+                ..
+            }) => {
+                match self
+                    .simulator
+                    .read_node(*index, &self.circuit.nodes[*index])
+                {
+                    Signal::Bits(value, _) => Ok(value as i64),
+                    _ => Err(format!("test output '{name}' has no fully driven value")),
+                }
+            }
+            _ => Err(format!("unknown variable or test output '{name}'")),
         }
     }
 
@@ -384,6 +450,7 @@ pub fn run_test_cases(circuit: &Circuit, kernel: Kernel) -> Result<Vec<CaseResul
     if cases.is_empty() {
         return Err("the circuit has no test vectors".to_string());
     }
+    let mut pins = None;
     let mut results = Vec::with_capacity(cases.len());
     for (index, (name, data)) in cases.iter().enumerate() {
         let label = if name.is_empty() {
@@ -392,8 +459,9 @@ pub fn run_test_cases(circuit: &Circuit, kernel: Kernel) -> Result<Vec<CaseResul
             name.to_string()
         };
         let table = parse_table(data).map_err(|error| format!("{label}: {error}"))?;
-        let outcome =
-            run_case(circuit, kernel, &table).map_err(|error| format!("{label}: {error}"))?;
+        let pins = pins.get_or_insert_with(|| PinIndex::new(circuit, table.columns.len()));
+        let outcome = run_case(circuit, pins, kernel, &table)
+            .map_err(|error| format!("{label}: {error}"))?;
         results.push(CaseResult { label, outcome });
     }
     Ok(results)
@@ -820,14 +888,26 @@ mod tests {
     }
 
     #[test]
+    fn a_numbered_pin_cannot_be_listed_again_by_label() {
+        let mut circuit = dff_circuit("D /007 C Q\n0 0 0 0\n");
+        circuit.nodes[0].pin_number = Some(7);
+        let error = run_test_cases(&circuit, Kernel::FullScan).unwrap_err();
+        assert_eq!(
+            error,
+            "D flip-flop: pin '/007' references a component already listed in the header"
+        );
+    }
+
+    #[test]
     fn a_pin_that_is_both_input_and_output_is_an_error() {
         let mut input = Node::new(Kind::Input, Point(-60, 0), "P");
         input.bits = 1;
+        let another_input = Node::new(Kind::Input, Point(-60, 120), "P");
         let out = Node::new(Kind::Output, Point(60, 0), "P");
         let mut test = Node::new(Kind::Test, Point(-60, 60), "Clash");
         test.test_data = Some("P\n0\n".into());
         let circuit = Circuit {
-            nodes: vec![input, out, test],
+            nodes: vec![input, another_input, out, test],
             wires: vec![Wire(Point(-60, 0), Point(60, 0))],
             ..Circuit::default()
         };
