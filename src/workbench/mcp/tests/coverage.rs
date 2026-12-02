@@ -1041,6 +1041,27 @@ fn a_route_that_turns_on_another_net_is_reported() {
     assert!(same_net.get("warnings").is_none(), "{same_net}");
 
     // A corner on the second input of the AND gate, which neither end is on.
+    let before = session.editor.circuit.clone();
+    let blocked = session.call(
+        "connect",
+        json!({
+            "require_clean": true,
+            "links": [{"from": [200, 300], "to": [300, 160], "bend": "verticalFirst"}],
+        }),
+    );
+    assert_eq!(blocked["applied"], false);
+    assert!(
+        blocked["diagnostics"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|issue| {
+                issue["code"] == "unintendedContact" && issue["at"] == json!([200, 160])
+            }),
+        "{blocked}"
+    );
+    assert_eq!(session.editor.circuit, before);
+
     let shorted = session.call(
         "connect",
         json!({"links": [{"from": [200, 300], "to": [300, 160], "bend": "verticalFirst"}]}),

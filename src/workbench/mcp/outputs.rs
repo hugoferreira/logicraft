@@ -221,7 +221,7 @@ fn reroute() -> Value {
             "wires": {"type": "array", "items": {"type": "integer"}},
             "pins": optional_value(array(pin)),
         }),
-        &["at", "code", "category", "severity", "message"],
+        &["code", "category", "severity", "message"],
     );
     object(
         json!({

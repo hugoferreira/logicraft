@@ -183,9 +183,11 @@ Call `subcircuit {}` to list definitions with their `instances` count and `remov
 
 Call `subcircuit {"action":"remove_definition","definition":"Half adder"}` from an editable tab to remove the named definition as one undoable edit. The name must be unique in the open circuit. Save and reopen to disambiguate definitions with the same name. Save the document after removal to keep the change on disk.
 
-### Replace a route
+### Check new wiring and replace routes
 
-Pass one pin or wire endpoint per net in `nets`, with the replacement `links` in the same format as `connect`. A preview returns `routes`, connectivity, electrical and layout diagnostics, and a revision. An electrical preview evaluates the candidate's initial state. `safe_to_apply` reports whether terminal connectivity is preserved. Layout and electrical diagnostics describe the proposed result for review. Call again with `expected_revision` to apply the replacement atomically.
+Use `connect` with `require_clean: true` to check the proposed digital wiring before committing. It applies the whole batch only if the candidate has no unintended contacts, electrical issues in its initial simulation state, or layout findings. If a check fails, the response returns `applied: false` with diagnostics, and the document and undo history remain intact. Supply the corrected links in the next call.
+
+Pass one pin or wire endpoint per net in `nets`, with the replacement `links` in the same format as `connect`. A preview returns `routes`, connectivity, electrical and layout diagnostics, and a revision. An electrical preview evaluates the candidate's initial state. `safe_to_apply` reports whether terminal connectivity is preserved. Set `require_clean: true` to also require zero electrical and layout findings. Call again with `expected_revision` to apply the replacement atomically.
 
 ### Embed a native definition
 

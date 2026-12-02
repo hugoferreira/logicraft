@@ -378,10 +378,11 @@ pub fn definitions() -> Vec<Value> {
             "Wire pins together",
             "Draw a wire for each link between two endpoints, routed with one bend as the wire tool does. An endpoint \
              that lies on an existing wire joins it. The reply carries `warnings` when a route joins a pin or wire of \
-             another net, which shorts the two.",
+             another net, which shorts the two. For digital circuits, require_clean checks the candidate first and returns applied=false and diagnostics if any findings would remain.",
             object(
                 json!({
                     "links": links_schema(),
+                    "require_clean": boolean("Apply the batch only if the candidate has no connectivity, electrical, or layout findings"),
                 }),
                 &["links"],
             ),
@@ -395,6 +396,7 @@ pub fn definitions() -> Vec<Value> {
                 "nets": list("One pin or wire endpoint per selected net", endpoint("Net anchor")),
                 "links": links_schema(),
                 "expected_revision": string("Preview revision to apply, or omit for preview"),
+                "require_clean": boolean("Also require the candidate to have no electrical or layout findings"),
             }), &["nets", "links"]),
             Effect::Edits,
         ),
