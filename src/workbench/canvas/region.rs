@@ -224,6 +224,12 @@ impl Workbench {
         true
     }
 
+    pub(in crate::workbench) fn cut_selection(&mut self, ctx: &Context) {
+        if self.copy_selection(ctx) {
+            self.delete();
+        }
+    }
+
     pub(in crate::workbench) fn copy_fragment(&self, region: &Region) -> Result<String, String> {
         if region.is_empty() {
             return Err("Select at least one component or wire to copy.".into());

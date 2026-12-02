@@ -1,7 +1,7 @@
 //! The Inspector panel: its tabs, the dispatch on the selection, and the
 //! pieces that the digital and analog Inspectors share.
 use super::{
-    Action, Align, Align2, Analysis, Arc, AudioStatus, BLUE, BORDER, ButtonMode, Circuit, Color32,
+    Align, Align2, Analysis, Arc, AudioStatus, BLUE, BORDER, ButtonMode, Circuit, Color32,
     Command, Context, FontId, Frame, HashMap, Icon, Key, KeyboardMode, KeypadMode, Kind, Layout,
     MINT, MINT_BG, MUTED, Margin, Module, Node, NumberFormat, ORANGE, Point, PropertyDraft,
     RECTANGLE_SIZE, RED, Rect, Response, RichText, RomImage, SURFACE, Selected, Sense, Signal,

@@ -1456,11 +1456,7 @@ impl Workbench {
             Some(egui::Event::Copy) => {
                 self.copy_selection(ctx);
             }
-            Some(egui::Event::Cut) => {
-                if self.copy_selection(ctx) {
-                    self.delete();
-                }
-            }
+            Some(egui::Event::Cut) => self.cut_selection(ctx),
             Some(egui::Event::Paste(text)) => self.paste_selection(ctx, &text),
             _ => {}
         }

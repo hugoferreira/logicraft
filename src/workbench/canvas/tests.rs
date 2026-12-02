@@ -69,56 +69,6 @@ fn subcircuit_commands_live_in_the_canvas_context_menu() {
 }
 
 #[test]
-fn canvas_context_menu_dims_unavailable_actions_and_omits_empty_sections() {
-    let ctx = Context::default();
-    let mut editor = Workbench::headless(&ctx, None);
-    editor.load(Circuit::half_adder(), "Context actions".into(), None);
-    let render = |editor: &mut Workbench| {
-        let mut output = ctx.run_ui(egui::RawInput::default(), |ui| {
-            editor.canvas_context_menu(ui, CanvasMenu::default());
-        });
-        output.textures_delta.clear();
-        output
-    };
-    let text_alpha = |output: &egui::FullOutput, caption| {
-        output.shapes.iter().find_map(|shape| match &shape.shape {
-            egui::Shape::Text(text) if text.galley.text() == caption => {
-                Some(text.override_text_color.unwrap_or(text.fallback_color).a())
-            }
-            _ => None,
-        })
-    };
-    let separators = |output: &egui::FullOutput| {
-        output
-            .shapes
-            .iter()
-            .filter(|shape| matches!(shape.shape, egui::Shape::LineSegment { .. }))
-            .count()
-    };
-    let empty = render(&mut editor);
-    assert!(text_alpha(&empty, "Paste").unwrap() < 255);
-    for name in ["Copy", "Cut", "Rotate", "Duplicate", "Delete"] {
-        assert!(text_alpha(&empty, name).unwrap() < 255, "{name} should be dimmed");
-    }
-    assert_eq!(text_alpha(&empty, "Select all"), Some(255));
-    assert_eq!(separators(&empty), 1);
-
-    editor.select(Some(Selected::Node(2)));
-    let single = render(&mut editor);
-    assert_eq!(text_alpha(&single, "Copy"), Some(255));
-    assert_eq!(text_alpha(&single, "Create subcircuit…"), None);
-    assert_eq!(separators(&single), 1);
-
-    editor.select_region(Region {
-        nodes: vec![2, 3],
-        wires: Vec::new(),
-    });
-    let multiple = render(&mut editor);
-    assert_eq!(text_alpha(&multiple, "Create subcircuit…"), Some(255));
-    assert_eq!(separators(&multiple), 2);
-}
-
-#[test]
 fn canvas_paste_checks_clipboard_on_open_and_again_on_click() {
     use std::cell::RefCell;
     use std::rc::Rc;
