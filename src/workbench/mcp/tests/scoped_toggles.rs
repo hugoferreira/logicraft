@@ -130,3 +130,24 @@ fn canvas_clicks_flip_a_switch_and_a_bus_key_in_one_instance() {
     assert_eq!(control_values(&mut session), [1, 0, 1]);
     assert!(!session.editor.dirty());
 }
+
+#[test]
+fn root_keypad_rejects_keys_outside_the_simulator_control_width() {
+    let mut keypad = Node::new(Kind::DigitKeypad, Point(0, 0), "Key bus");
+    keypad.bits = 4;
+    let mut session = Session::new();
+    session.editor.load(
+        Circuit {
+            nodes: vec![keypad],
+            ..Circuit::default()
+        },
+        "Narrow keypad".into(),
+        None,
+    );
+    let accepted = session.call("press", json!({"component": 0, "bit": 3}));
+    assert_eq!(accepted["value"]["value"], 8);
+    let error = session.error("press", json!({"component": 0, "bit": 4}));
+    assert!(error.contains("must be below 4"), "{error}");
+    let sample = session.call("read_signals", json!({"points": [{"component": 0}]}));
+    assert_eq!(sample["points"][0]["value"]["value"], 8);
+}

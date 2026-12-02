@@ -1262,6 +1262,32 @@ mod tests {
             );
             assert_same(&full, &execute, "isolated leaf instances");
         }
+
+        // A real reader in the parent scope keeps the entire first chain
+        // on the dirty scheduler. The second instance still compiles.
+        let parent_gate = Node::new(Kind::Not, Point(200, 0), "");
+        let result = output(&parent_gate);
+        let wire = Wire(endpoints[0], input(&parent_gate));
+        circuit.nodes.push(parent_gate);
+        circuit.wires.push(wire);
+        let mut full = Simulator::new(&circuit);
+        let mut execute = Simulator::with_kernel(&circuit, Kernel::Execute);
+        let Scheduler::Dirty(scheduler) = &execute.scheduler else {
+            panic!("Execute should use the dirty scheduler");
+        };
+        for (instance, &start) in execute.scope_starts.iter().enumerate() {
+            for gate in [start + 2, start + 3] {
+                assert_eq!(scheduler.active_nodes.contains(&gate), instance == 0);
+            }
+        }
+        for high in [1, 0, 1] {
+            for sim in [&mut full, &mut execute] {
+                sim.set_source(0, bits(high, 1));
+                sim.settle();
+            }
+            assert_eq!(execute.at(result), bits(1 - high, 1));
+            assert_same(&full, &execute, "leaf feeding a parent-scope gate");
+        }
     }
 
     #[test]
@@ -1340,7 +1366,10 @@ mod tests {
     }
 
     #[test]
-    fn plan_keeps_a_derived_clock_pulse_and_accelerates_its_independent_branch() {
+    fn compiled_gates_keep_a_derived_clock_pulse_and_accelerate_its_independent_branch() {
+        use logicraft_circuit::circuit::topology::ROOT_SCOPE;
+        use logicraft_circuit::subcircuit::{Module, component};
+        use std::sync::Arc;
         let mut circuit = Circuit::default();
         let source = Point(0, 0);
         let power = Point(0, 100);
@@ -1368,22 +1397,58 @@ mod tests {
             Wire(pin(4, 2), pin(5, 1)),
             Wire(source, pin(6, 0)),
         ];
-        let mut full = Simulator::new(&circuit);
-        let mut planned = Simulator::with_kernel(&circuit, Kernel::Planned);
-        let Scheduler::Dirty(scheduler) = &planned.scheduler else {
-            unreachable!();
+        // Planned can compile gates at the root. Execute only compiles leaf
+        // subcircuits, so run the same clock and pure branch inside one.
+        circuit.nodes[0].label = "A".into();
+        let module = Arc::new(
+            Module::from_circuit("derived-clock.logicraft".into(), circuit.clone()).unwrap(),
+        );
+        let instance = component(module, Point(100, 0));
+        let pin = instance
+            .positioned_pins()
+            .find(|(pin, _)| !pin.output)
+            .unwrap()
+            .1;
+        let nested = Circuit {
+            nodes: vec![Node::new(Kind::Input, pin, ""), instance],
+            ..Circuit::default()
         };
-        assert!(scheduler.active_nodes.contains(&4));
-        assert!(!scheduler.active_nodes.contains(&6));
-        assert_eq!(planned.at(q), bits(0, 1));
+        for (kernel, circuit, scope) in [
+            (Kernel::Planned, &circuit, ROOT_SCOPE),
+            (Kernel::Execute, &nested, 1),
+        ] {
+            let mut full = Simulator::new(circuit);
+            let mut candidate = Simulator::with_kernel(circuit, kernel);
+            let Scheduler::Dirty(scheduler) = &candidate.scheduler else {
+                unreachable!();
+            };
+            let start = if scope == ROOT_SCOPE {
+                0
+            } else {
+                candidate.scope_starts[scope - 1]
+            };
+            for local in [2, 3, 4, 5] {
+                assert!(
+                    scheduler.active_nodes.contains(&(start + local)),
+                    "{kernel:?} deferred a clock path"
+                );
+            }
+            assert!(
+                !scheduler.active_nodes.contains(&(start + 6)),
+                "{kernel:?} did not compile the independent gate"
+            );
+            let q = candidate.scoped_net(scope, q).unwrap();
+            let display = candidate.scoped_net(scope, display).unwrap();
+            assert_eq!(candidate.view.nets[q].signal(1), bits(0, 1));
 
-        for sim in [&mut full, &mut planned] {
-            sim.set_source(0, bits(1, 1));
-            sim.settle();
+            for sim in [&mut full, &mut candidate] {
+                sim.set_source(0, bits(1, 1));
+                sim.settle();
+            }
+            assert_same(&full, &candidate, "derived clock and independent branch");
+            assert_eq!(candidate.view.nets[q].signal(1), bits(1, 1));
+            assert_eq!(candidate.view.nets[display].signal(1), bits(0, 1));
         }
-        assert_same(&full, &planned, "derived clock and independent branch");
-        assert_eq!(planned.at(q), bits(1, 1));
-        assert_eq!(planned.at(display), bits(0, 1));
     }
 
     #[test]

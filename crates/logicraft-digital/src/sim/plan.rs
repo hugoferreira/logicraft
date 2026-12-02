@@ -85,6 +85,193 @@ impl Operation {
     }
 }
 
+/// When an input becomes available relative to the compiled graph.
+pub(super) enum InputTiming {
+    Undriven,
+    Delta,
+    Compiled,
+}
+
+#[derive(Clone, Copy)]
+struct Dependencies {
+    remaining: usize,
+    input_depth: usize,
+}
+
+pub(super) struct GateOrder {
+    waiting: Vec<Option<Dependencies>>,
+    ready: Vec<usize>,
+    compiled: Vec<bool>,
+}
+
+impl GateOrder {
+    /// O(N) time and space for N flat nodes. Scratch can be reused across
+    /// disjoint ranges of nodes, such as separate leaf subcircuits.
+    pub(super) fn new(node_count: usize) -> Self {
+        Self {
+            waiting: vec![None; node_count],
+            ready: Vec::new(),
+            compiled: vec![false; node_count],
+        }
+    }
+
+    /// Finds acyclic gates within the delta limit, then removes every path to
+    /// a reader that needs its value during delta propagation.
+    ///
+    /// Ranges passed to the same order are disjoint. For N nodes in the range
+    /// and E outgoing reader edges, each pass takes O(N + E) time and the
+    /// queues and result take O(N) space. Each candidate has at most two inputs.
+    pub(super) fn select(
+        &mut self,
+        range: std::ops::Range<usize>,
+        operations: &[Option<Operation>],
+        nets: &[Net],
+        input_timing: impl Fn(usize, &Net) -> Option<InputTiming>,
+        reads_after_settle: impl Fn(usize) -> bool,
+    ) -> Vec<usize> {
+        let Self {
+            waiting,
+            ready,
+            compiled,
+        } = self;
+        for op in operations[range.clone()].iter().flatten() {
+            let mut dependencies = Dependencies {
+                remaining: 0,
+                input_depth: 0,
+            };
+            let valid = op.inputs().iter().all(|&input| {
+                let net = &nets[input];
+                if !net.direct() {
+                    return false;
+                }
+                match input_timing(input, net) {
+                    Some(InputTiming::Undriven) => {}
+                    Some(InputTiming::Delta) => dependencies.input_depth = 1,
+                    Some(InputTiming::Compiled) => dependencies.remaining += 1,
+                    None => return false,
+                }
+                true
+            });
+            if valid {
+                waiting[op.node] = Some(dependencies);
+                if dependencies.remaining == 0 {
+                    ready.push(op.node);
+                }
+            }
+        }
+        let mut ordered = Vec::new();
+        while let Some(index) = ready.pop() {
+            let depth = waiting[index].unwrap().input_depth + 1;
+            if depth > OSCILLATION_LIMIT + OSCILLATION_GRACE {
+                continue;
+            }
+            let op = operations[index].as_ref().unwrap();
+            compiled[index] = true;
+            ordered.push(index);
+            // Readers are stored once per input pin. A binary gate with
+            // both inputs tied to the same net consumes two dependencies.
+            for &reader in &nets[op.output].readers {
+                if range.contains(&reader)
+                    && let Some(dependencies) = &mut waiting[reader]
+                {
+                    dependencies.input_depth = dependencies.input_depth.max(depth);
+                    dependencies.remaining -= 1;
+                    if dependencies.remaining == 0 {
+                        ready.push(reader);
+                    }
+                }
+            }
+        }
+        for &index in ordered.iter().rev() {
+            let op = operations[index].as_ref().unwrap();
+            compiled[index] = nets[op.output].readers.iter().all(|&reader| {
+                (range.contains(&reader) && compiled[reader]) || reads_after_settle(reader)
+            });
+        }
+        ordered.retain(|&index| compiled[index]);
+        ordered
+    }
+
+    pub(super) fn is_compiled(&self, node: usize) -> bool {
+        self.compiled[node]
+    }
+
+    /// Removes compiled gates from the dirty scheduler in O(N + M + E) time
+    /// and O(1) space for N active nodes, M nets, and E reader edges.
+    pub(super) fn detach_compiled(&self, nets: &mut [Net], active_nodes: &mut Vec<usize>) {
+        for net in nets {
+            net.readers.retain(|&node| !self.is_compiled(node));
+        }
+        active_nodes.retain(|&node| !self.is_compiled(node));
+    }
+}
+
+/// Net subscriptions built in compiled group order.
+#[derive(Default)]
+pub(super) struct BoundaryInputs {
+    readers: Vec<Vec<usize>>,
+}
+
+impl BoundaryInputs {
+    /// Adds each external input once per group in amortized O(G) time and
+    /// O(G) additional space for G gates. The first group also allocates
+    /// the M-net subscription table. Each gate has at most two inputs.
+    pub(super) fn register(
+        &mut self,
+        group: usize,
+        operations: &[Operation],
+        nets: &[Net],
+        internal_driver: impl Fn(usize) -> bool,
+    ) {
+        if self.readers.is_empty() {
+            self.readers.resize_with(nets.len(), Vec::new);
+        }
+        for &input in operations.iter().flat_map(Operation::inputs) {
+            if matches!(nets[input].drivers.as_slice(), [(driver, _)] if internal_driver(*driver)) {
+                continue;
+            }
+            let readers = &mut self.readers[input];
+            if readers.last() != Some(&group) {
+                readers.push(group);
+            }
+        }
+    }
+
+    /// Schedules every compiled group for its initial evaluation in O(G)
+    /// time and space for G groups.
+    pub(super) fn schedule(self, groups: usize) -> CompiledSchedule {
+        let mut pending = Pending::new(groups);
+        pending.reset(0..groups);
+        CompiledSchedule {
+            inputs: self,
+            pending,
+        }
+    }
+}
+
+#[derive(Default)]
+pub(super) struct CompiledSchedule {
+    inputs: BoundaryInputs,
+    pending: Pending,
+}
+
+impl CompiledSchedule {
+    /// Queues the U groups that read a net in amortized O(U) time with at
+    /// most O(U) added queue slots and O(1) scratch.
+    pub(super) fn net_changed(&mut self, net: usize) {
+        if let Some(groups) = self.inputs.readers.get(net) {
+            for &group in groups {
+                self.pending.insert(group);
+            }
+        }
+    }
+
+    /// Borrows the pending queue without allocating.
+    pub(super) fn drain(&mut self) -> std::vec::Drain<'_, usize> {
+        self.pending.drain()
+    }
+}
+
 /// Truth table for a small stateless region with scalar inputs and outputs.
 /// Each row packs the values of all the region's gates in evaluation order.
 struct RegionTable {
@@ -230,8 +417,7 @@ impl Region {
 #[derive(Default)]
 pub(super) struct Plan {
     regions: Vec<Region>,
-    readers: Vec<Vec<usize>>,
-    pending: Pending,
+    schedule: CompiledSchedule,
 }
 
 impl Plan {
@@ -241,76 +427,29 @@ impl Plan {
             .map(|index| Operation::compile(sim, nets, index))
             .collect();
 
-        // Only admit clean single-driver dependencies and stable boundary sources.
-        // Any unsupported dependency keeps this gate and its descendants in delta scheduling.
-        let mut waiting = vec![None; count];
-        let mut ready = Vec::new();
-        for op in operations.iter().flatten() {
-            let mut count = 0;
-            let mut depth = 0;
-            let valid = op.inputs().iter().all(|&input| {
-                let net = &nets[input];
-                if !net.direct() {
-                    return false;
+        let mut order = GateOrder::new(count);
+        let ordered = order.select(
+            0..count,
+            &operations,
+            nets,
+            |_, net| match net.drivers.as_slice() {
+                [] => Some(InputTiming::Undriven),
+                &[(driver, _)] if operations[driver].is_some() => Some(InputTiming::Compiled),
+                &[(driver, _)] if direct_source(sim.nodes[driver].node.kind) => {
+                    Some(InputTiming::Delta)
                 }
-                match net.drivers.as_slice() {
-                    [] => true,
-                    &[(driver, _)] if operations[driver].is_some() => {
-                        count += 1;
-                        true
-                    }
-                    &[(driver, _)] if direct_source(sim.nodes[driver].node.kind) => {
-                        depth = 1;
-                        true
-                    }
-                    _ => false,
-                }
-            });
-            if valid {
-                waiting[op.node] = Some((count, depth));
-                if count == 0 {
-                    ready.push(op.node);
-                }
-            }
-        }
-        let mut ordered = Vec::new();
-        let mut compiled = vec![false; count];
-        while let Some(index) = ready.pop() {
-            let (_, input_depth) = waiting[index].unwrap();
-            let depth = input_depth + 1;
-            if depth > OSCILLATION_LIMIT + OSCILLATION_GRACE {
-                continue;
-            }
-            let op = operations[index].as_ref().unwrap();
-            compiled[index] = true;
-            ordered.push(index);
-            for &reader in &nets[op.output].readers {
-                if let Some((remaining, input_depth)) = &mut waiting[reader] {
-                    *input_depth = (*input_depth).max(depth);
-                    *remaining -= 1;
-                    if *remaining == 0 {
-                        ready.push(reader);
-                    }
-                }
-            }
-        }
-        // Retain delta timing on every path to an active component outside the plan.
-        for &index in ordered.iter().rev() {
-            let op = operations[index].as_ref().unwrap();
-            compiled[index] = nets[op.output]
-                .readers
-                .iter()
-                .all(|&reader| compiled[reader]);
-        }
-
-        if !compiled.contains(&true) {
+                _ => None,
+            },
+            |_| false,
+        );
+        if ordered.is_empty() {
             return Self::default();
         }
         let mut groups = NetGroups::new(count);
-        for &index in ordered.iter().filter(|&&index| compiled[index]) {
+        for &index in &ordered {
             for &input in operations[index].as_ref().unwrap().inputs() {
                 if let [(driver, _)] = nets[input].drivers.as_slice()
-                    && compiled[*driver]
+                    && order.is_compiled(*driver)
                 {
                     groups.join_into(index, *driver);
                 }
@@ -319,7 +458,7 @@ impl Plan {
 
         let mut regions = Vec::new();
         let mut region_for_root = vec![None; count];
-        for index in ordered.into_iter().filter(|&index| compiled[index]) {
+        for index in ordered {
             let root = groups.root(index);
             let region = *region_for_root[root].get_or_insert_with(|| {
                 regions.push(Vec::new());
@@ -332,7 +471,7 @@ impl Plan {
         // Keep larger regions intact so their existing specializations survive.
         let mut single_gates = std::collections::HashMap::<_, usize>::new();
         let mut merged = Vec::<Vec<Operation>>::new();
-        let mut readers = vec![Vec::new(); nets.len()];
+        let mut boundaries = BoundaryInputs::default();
         for operations in regions {
             let region = merged.len();
             if let [operation] = operations.as_slice() {
@@ -344,40 +483,24 @@ impl Plan {
                     continue;
                 }
             }
-            for op in &operations {
-                for &input in op.inputs() {
-                    if !matches!(nets[input].drivers.as_slice(), [(driver, _)] if compiled[*driver])
-                        && readers[input].last() != Some(&region)
-                    {
-                        readers[input].push(region);
-                    }
-                }
-            }
+            boundaries.register(region, &operations, nets, |driver| {
+                order.is_compiled(driver)
+            });
             merged.push(operations);
         }
-        for net in nets.iter_mut() {
-            net.readers.retain(|&node| !compiled[node]);
-        }
-        active_nodes.retain(|&node| !compiled[node]);
-        let mut pending = Pending::new(merged.len());
-        pending.reset(0..merged.len());
+        order.detach_compiled(nets, active_nodes);
         Self {
-            pending,
+            schedule: boundaries.schedule(merged.len()),
             regions: merged.into_iter().map(Region::new).collect(),
-            readers,
         }
     }
 
     pub(super) fn net_changed(&mut self, net: usize) {
-        if let Some(readers) = self.readers.get(net) {
-            for &region in readers {
-                self.pending.insert(region);
-            }
-        }
+        self.schedule.net_changed(net);
     }
 
     pub(super) fn run(&mut self, sim: &mut Simulator) {
-        for region in self.pending.drain() {
+        for region in self.schedule.drain() {
             self.regions[region].run(sim);
         }
     }

@@ -56,16 +56,115 @@ pub(super) enum Value {
 enum Expression<'a> {
     Integer(i64),
     Variable(&'a str),
-    Unary(&'a str, Box<Self>),
-    Binary(&'a str, Box<Self>, Box<Self>),
-    Call(Function, Vec<Self>),
+    Unary(Prefix, Box<Self>),
+    Binary(Infix, Box<Self>, Box<Self>),
+    Call(Box<Builtin<'a>>),
 }
 
 #[derive(Clone, Copy, Debug)]
-enum Function {
-    If,
-    SignExtend,
-    Random,
+enum Prefix {
+    Negate,
+    Complement,
+    Not,
+}
+
+impl Prefix {
+    fn parse(token: &str) -> Option<Self> {
+        match token {
+            "-" => Some(Self::Negate),
+            "~" => Some(Self::Complement),
+            "!" => Some(Self::Not),
+            _ => None,
+        }
+    }
+
+    fn apply(self, value: i64) -> i64 {
+        match self {
+            Self::Negate => value.wrapping_neg(),
+            Self::Complement => !value,
+            Self::Not => i64::from(value == 0),
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug)]
+enum Infix {
+    Or,
+    Xor,
+    And,
+    Equal,
+    NotEqual,
+    Less,
+    LessEqual,
+    Greater,
+    GreaterEqual,
+    ShiftLeft,
+    ShiftRight,
+    Add,
+    Subtract,
+    Multiply,
+    Divide,
+    Remainder,
+}
+
+impl Infix {
+    fn parse(token: &str) -> Option<(Self, u8)> {
+        Some(match token {
+            "|" => (Self::Or, 1),
+            "^" => (Self::Xor, 2),
+            "&" => (Self::And, 3),
+            "=" | "==" => (Self::Equal, 4),
+            "!=" => (Self::NotEqual, 4),
+            "<" => (Self::Less, 5),
+            "<=" => (Self::LessEqual, 5),
+            ">" => (Self::Greater, 5),
+            ">=" => (Self::GreaterEqual, 5),
+            "<<" => (Self::ShiftLeft, 6),
+            ">>" => (Self::ShiftRight, 6),
+            "+" => (Self::Add, 7),
+            "-" => (Self::Subtract, 7),
+            "*" => (Self::Multiply, 8),
+            "/" => (Self::Divide, 8),
+            "%" => (Self::Remainder, 8),
+            _ => return None,
+        })
+    }
+
+    fn apply(self, left: i64, right: i64) -> Result<i64, String> {
+        Ok(match self {
+            Self::Or => left | right,
+            Self::Xor => left ^ right,
+            Self::And => left & right,
+            Self::Equal => i64::from(left == right),
+            Self::NotEqual => i64::from(left != right),
+            Self::Less => i64::from(left < right),
+            Self::LessEqual => i64::from(left <= right),
+            Self::Greater => i64::from(left > right),
+            Self::GreaterEqual => i64::from(left >= right),
+            Self::ShiftLeft => left.wrapping_shl(right as u32),
+            Self::ShiftRight => left.wrapping_shr(right as u32),
+            Self::Add => left.wrapping_add(right),
+            Self::Subtract => left.wrapping_sub(right),
+            Self::Multiply => left.wrapping_mul(right),
+            Self::Divide if right != 0 => left.wrapping_div(right),
+            Self::Remainder if right != 0 => left.wrapping_rem(right),
+            Self::Divide | Self::Remainder => return Err("division by zero".into()),
+        })
+    }
+}
+
+#[derive(Debug)]
+enum Builtin<'a> {
+    If {
+        condition: Expression<'a>,
+        when_true: Expression<'a>,
+        when_false: Expression<'a>,
+    },
+    SignExtend {
+        width: Expression<'a>,
+        value: Expression<'a>,
+    },
+    Random(Expression<'a>),
 }
 
 #[derive(Clone, Copy)]
@@ -100,50 +199,32 @@ impl Expression<'_> {
                 .find_map(|scope| scope.get(name).copied())
                 .map_or_else(|| read_output(name), Ok)?,
             Self::Unary(operator, value) => {
-                let value = value.eval(variables, random, read_output)?;
-                match *operator {
-                    "-" => value.wrapping_neg(),
-                    "~" => !value,
-                    "!" => i64::from(value == 0),
-                    _ => unreachable!(),
-                }
+                operator.apply(value.eval(variables, random, read_output)?)
             }
-            Self::Binary(operator, a, b) => {
-                let a = a.eval(variables, random, read_output)?;
-                let b = b.eval(variables, random, read_output)?;
-                match *operator {
-                    "+" => a.wrapping_add(b),
-                    "-" => a.wrapping_sub(b),
-                    "*" => a.wrapping_mul(b),
-                    "/" if b != 0 => a.wrapping_div(b),
-                    "%" if b != 0 => a.wrapping_rem(b),
-                    "/" | "%" => return Err("division by zero".into()),
-                    "<<" => a.wrapping_shl(b as u32),
-                    ">>" => a.wrapping_shr(b as u32),
-                    "<" => i64::from(a < b),
-                    "<=" => i64::from(a <= b),
-                    ">" => i64::from(a > b),
-                    ">=" => i64::from(a >= b),
-                    "=" | "==" => i64::from(a == b),
-                    "!=" => i64::from(a != b),
-                    "&" => a & b,
-                    "^" => a ^ b,
-                    "|" => a | b,
-                    _ => unreachable!(),
-                }
+            Self::Binary(operator, left, right) => {
+                let left = left.eval(variables, random, read_output)?;
+                let right = right.eval(variables, random, read_output)?;
+                operator.apply(left, right)?
             }
-            Self::Call(function, arguments) => match function {
-                Function::If => {
-                    let condition = arguments[0].eval(variables, random, read_output)?;
-                    let branch = if condition == 0 { 2 } else { 1 };
-                    arguments[branch].eval(variables, random, read_output)?
+            Self::Call(builtin) => match builtin.as_ref() {
+                Builtin::If {
+                    condition,
+                    when_true,
+                    when_false,
+                } => {
+                    let branch = if condition.eval(variables, random, read_output)? == 0 {
+                        when_false
+                    } else {
+                        when_true
+                    };
+                    branch.eval(variables, random, read_output)?
                 }
-                Function::SignExtend => {
-                    let width = arguments[0].eval(variables, random, read_output)?;
+                Builtin::SignExtend { width, value } => {
+                    let width = width.eval(variables, random, read_output)?;
                     if !(0..=63).contains(&width) {
                         return Err(format!("signExt width {width} is outside 0..=63"));
                     }
-                    let value = arguments[1].eval(variables, random, read_output)?;
+                    let value = value.eval(variables, random, read_output)?;
                     let width_mask = if width == 0 {
                         0
                     } else {
@@ -156,28 +237,14 @@ impl Expression<'_> {
                         low
                     }
                 }
-                Function::Random => {
+                Builtin::Random(limit) => {
                     let word = random.next_word();
-                    let limit = arguments[0].eval(variables, random, read_output)? as u64;
+                    let limit = limit.eval(variables, random, read_output)? as u64;
                     word.checked_rem(limit)
                         .ok_or("random limit must be nonzero")? as i64
                 }
             },
         })
-    }
-}
-
-fn precedence(operator: &str) -> u8 {
-    match operator {
-        "|" => 1,
-        "^" => 2,
-        "&" => 3,
-        "=" | "==" | "!=" => 4,
-        "<" | "<=" | ">" | ">=" => 5,
-        "<<" | ">>" => 6,
-        "+" | "-" => 7,
-        "*" | "/" | "%" => 8,
-        _ => 0,
     }
 }
 
@@ -295,9 +362,9 @@ impl<'a> Parser<'a, '_> {
                 self.expect(")")?;
                 expression
             }
-            "-" | "~" | "!" => {
+            token if let Some(operator) = Prefix::parse(token) => {
                 let expression = self.expression_at(9, end)?;
-                Expression::Unary(token, Box::new(expression))
+                Expression::Unary(operator, Box::new(expression))
             }
             token => match digital_number(token) {
                 Some(value) => Expression::Integer(value as i64),
@@ -307,8 +374,9 @@ impl<'a> Parser<'a, '_> {
             },
         };
         loop {
-            let operator = self.peek();
-            let binding = precedence(operator);
+            let Some((operator, binding)) = Infix::parse(self.peek()) else {
+                return Ok(left);
+            };
             if binding < minimum {
                 return Ok(left);
             }
@@ -319,22 +387,26 @@ impl<'a> Parser<'a, '_> {
     }
 
     fn call(&mut self, name: &'a str, end: usize) -> Result<Expression<'a>, String> {
-        let (function, count) = match name {
-            "ite" => (Function::If, 3),
-            "signExt" => (Function::SignExtend, 2),
-            "random" => (Function::Random, 1),
+        let builtin = match name {
+            "ite" => Builtin::If {
+                condition: self.argument("(", end)?,
+                when_true: self.argument(",", end)?,
+                when_false: self.argument(",", end)?,
+            },
+            "signExt" => Builtin::SignExtend {
+                width: self.argument("(", end)?,
+                value: self.argument(",", end)?,
+            },
+            "random" => Builtin::Random(self.argument("(", end)?),
             _ => return Err(self.error(format_args!("unknown test function '{name}'"))),
         };
-        self.expect("(")?;
-        let mut arguments = Vec::with_capacity(count);
-        for i in 0..count {
-            if i != 0 {
-                self.expect(",")?;
-            }
-            arguments.push(self.expression_at(1, end)?);
-        }
         self.expect(")")?;
-        Ok(Expression::Call(function, arguments))
+        Ok(Expression::Call(Box::new(builtin)))
+    }
+
+    fn argument(&mut self, delimiter: &str, end: usize) -> Result<Expression<'a>, String> {
+        self.expect(delimiter)?;
+        self.expression_at(1, end)
     }
 
     fn constant(&mut self) -> Result<i64, String> {

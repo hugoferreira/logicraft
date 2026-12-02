@@ -221,7 +221,24 @@ fn subcircuit_tools_share_extraction_definition_edits_and_undo() {
         "subcircuit",
         json!({"action":"extract","components":[2,3],"preview":true}),
     );
-    assert_eq!(preview["ports"].as_array().unwrap().len(), 4);
+    let ports = preview["ports"].as_array().unwrap();
+    assert_eq!(ports.len(), 4);
+    for (direction, count) in [("input", 2), ("output", 2)] {
+        assert_eq!(
+            ports
+                .iter()
+                .filter(|port| port["direction"] == direction)
+                .count(),
+            count
+        );
+    }
+    let undo_len = session.editor.history.undo_len();
+    let error = session.error(
+        "subcircuit",
+        json!({"action": "extract", "components": [2, 3], "port_names": ["A", " A ", "C", "D"]}),
+    );
+    assert!(error.contains("need distinct labels"), "{error}");
+    assert_eq!(session.editor.history.undo_len(), undo_len);
     assert_eq!(session.editor.mcp_document(), original);
     let block = session.call(
         "subcircuit",
@@ -648,7 +665,7 @@ fn rom_contents_are_written_as_an_edit_and_read_back(mut session: Session) {
 }
 
 #[rstest]
-fn binary_memory_import_checks_the_destination_before_reading(mut session: Session) {
+fn memory_import_checks_the_destination_before_reading_or_parsing(mut session: Session) {
     use crate::circuit::{Circuit, Kind, Node, Point};
 
     let mut rom = Node::new(Kind::Rom, Point(0, 0), "ROM");
@@ -662,19 +679,45 @@ fn binary_memory_import_checks_the_destination_before_reading(mut session: Sessi
     let folder = tempfile::tempdir().unwrap();
     let path = folder.path().join("image.bin");
     let original = session.editor.mcp_document();
-    let overflow = session.error("memory_write", json!({"component": 0, "start": 16, "file": path}));
+    let overflow = session.error(
+        "memory_write",
+        json!({"component": 0, "start": 16, "file": path}),
+    );
     assert!(overflow.contains("exceeds memory"), "{overflow}");
 
+    let oversized_words = session.error(
+        "memory_write",
+        json!({"component": 0, "start": 14, "words": ["invalid", 1, 2]}),
+    );
+    assert!(
+        oversized_words.contains("exceeds memory"),
+        "{oversized_words}"
+    );
+    let bad_word = session.error(
+        "memory_write",
+        json!({"component": 0, "start": 14, "words": [1, "invalid"]}),
+    );
+    assert!(bad_word.contains("not a hexadecimal word"), "{bad_word}");
+
     std::fs::write(&path, [0xA5, 0xFF, 0x42]).unwrap();
-    let oversized = session.error("memory_write", json!({"component": 0, "start": 14, "file": path}));
+    let oversized = session.error(
+        "memory_write",
+        json!({"component": 0, "start": 14, "file": path}),
+    );
     assert!(oversized.contains("exceeds memory"), "{oversized}");
     assert_eq!(session.editor.mcp_document(), original);
     assert!(!session.editor.history.can_undo());
 
     std::fs::write(&path, [0xA5, 0xFF]).unwrap();
-    let written = session.call("memory_write", json!({"component": 0, "start": 14, "file": path}));
+    let written = session.call(
+        "memory_write",
+        json!({"component": 0, "start": 14, "file": path}),
+    );
     assert_eq!(written["words_written"], 2);
-    let read = session.call("memory_read", json!({"component": 0, "start": 14, "count": 2}));
+    let read = session.call(
+        "memory_read",
+        json!({"component": 0, "start": 14, "count": 2}),
+    );
     assert_eq!(read["words"], json!(["A5", "FF"]));
     session.call("undo", json!({}));
     assert_eq!(session.editor.mcp_document(), original);

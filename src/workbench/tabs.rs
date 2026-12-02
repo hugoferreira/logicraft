@@ -36,10 +36,16 @@ pub(super) struct ModuleView {
 impl ModuleView {
     /// Finds an input among P public ports in O(P) time and O(1) space.
     pub(super) fn drives_from_parent(&self, index: usize) -> bool {
+        self.parent_driven_nodes().any(|node| node == index)
+    }
+
+    /// Visits up to P public ports in O(P) time and O(1) space.
+    pub(super) fn parent_driven_nodes(&self) -> impl Iterator<Item = usize> + '_ {
         self.module
             .ports
             .iter()
-            .any(|port| port.node == index && !port.output)
+            .filter(|port| port.driven_from_parent())
+            .map(|port| port.node)
     }
 
     /// Walks the D instance indices in O(D) time and O(1) auxiliary space.

@@ -12,7 +12,10 @@ use crate::format::CircuitDocument as _;
 use crate::package::Package;
 use crate::render::paint;
 use crate::workbench::canvas::region::{Region, Transform};
-use crate::workbench::{Tool, Workbench, subcircuits::Extraction};
+use crate::workbench::{
+    Tool, Workbench,
+    subcircuits::{Extraction, PortDirection},
+};
 use serde_json::{Value, json};
 use std::path::Path;
 
@@ -203,7 +206,18 @@ impl Workbench {
                 };
                 let draft = Extraction::prepare(&self.circuit, &region)?;
                 if super::flag(a, "preview") {
-                    return Ok(json!({"ports": draft.preview()}));
+                    let ports: Vec<_> = draft
+                        .ports()
+                        .map(|port| {
+                            let direction = match port.direction {
+                                PortDirection::Input => "input",
+                                PortDirection::Output => "output",
+                                PortDirection::Bidirectional => "inout",
+                            };
+                            json!({"name": port.name, "bits": port.bits, "direction": direction})
+                        })
+                        .collect();
+                    return Ok(json!({"ports": ports}));
                 }
                 let names = match a.get("port_names") {
                     Some(value) => serde_json::from_value(value.clone())
