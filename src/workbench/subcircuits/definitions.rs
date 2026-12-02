@@ -268,10 +268,30 @@ impl DefinitionChanges {
     }
 }
 
+// For P old and Q new ports, matching visits O(P * Q) pairs after
+// materializing the instances' pins once in O(P + Q) space. Each moved or
+// replaced port may also scan the N external pins and W wires, in O(N + W)
+// time and O(maximum pins per component) temporary space.
 fn check_pin_changes(circuit: &Circuit, index: usize, revision: &Node) -> Result<(), String> {
     let old = &circuit.nodes[index];
     let old_module = old.module.as_ref().unwrap();
     let new_module = revision.module.as_ref().unwrap();
+    let old_pins: Vec<_> = old
+        .positioned_pins()
+        .map(|(pin, point)| {
+            let port = pin
+                .channel
+                .and_then(|channel| old_module.ports.get(usize::from(channel)));
+            (port, point)
+        })
+        .collect();
+    let new_pins: Vec<_> = revision
+        .positioned_pins()
+        .filter_map(|(pin, point)| {
+            let port = new_module.ports.get(usize::from(pin.channel?))?;
+            Some((port, point))
+        })
+        .collect();
     let touches = |at| {
         circuit
             .nodes
@@ -279,21 +299,19 @@ fn check_pin_changes(circuit: &Circuit, index: usize, revision: &Node) -> Result
             .enumerate()
             .any(|(i, node)| i != index && node.positioned_pins().any(|(_, point)| point == at))
     };
-    for (pin, at) in old.positioned_pins() {
-        let Some(port) = pin
-            .channel
-            .and_then(|channel| old_module.ports.get(usize::from(channel)))
-        else {
+    for &(port, at) in &old_pins {
+        let Some(port) = port else {
             continue;
         };
-        let matched = revision.positioned_pins().find_map(|(other, to)| {
-            let other = new_module.ports.get(usize::from(other.channel?))?;
-            port.matches(other).then_some((other, to))
+        let matched = new_pins
+            .iter()
+            .copied()
+            .find(|(other, _)| port.matches(other));
+        let compatible = matched.is_some_and(|(other, _)| {
+            (other.bits, other.output, other.bidirectional)
+                == (port.bits, port.output, port.bidirectional)
         });
-        if matched.is_some_and(|(other, to)| {
-            (other.bits, other.output, other.bidirectional, to)
-                == (port.bits, port.output, port.bidirectional, at)
-        }) {
+        if compatible && matched.is_some_and(|(_, to)| to == at) {
             continue;
         }
         let touching = touches(at);
@@ -301,10 +319,6 @@ fn check_pin_changes(circuit: &Circuit, index: usize, revision: &Node) -> Result
             .wires
             .iter()
             .any(|wire| wire.0 == at || wire.1 == at);
-        let compatible = matched.is_some_and(|(other, _)| {
-            (other.bits, other.output, other.bidirectional)
-                == (port.bits, port.output, port.bidirectional)
-        });
         if touching || (wired && !compatible) {
             return Err(format!(
                 "Disconnect {} on {} before changing that pin.",
@@ -316,7 +330,7 @@ fn check_pin_changes(circuit: &Circuit, index: usize, revision: &Node) -> Result
             && to != at
             && (touches(to)
                 || (circuit.wires.iter().any(|wire| wire.contains(to))
-                    && !old.positioned_pins().any(|(_, point)| point == to)))
+                    && !old_pins.iter().any(|&(_, point)| point == to)))
         {
             return Err(format!(
                 "Pin {} on {} would touch another connection.",
@@ -325,14 +339,11 @@ fn check_pin_changes(circuit: &Circuit, index: usize, revision: &Node) -> Result
             ));
         }
     }
-    for (pin, at) in revision.positioned_pins() {
-        if let Some(port) = pin
-            .channel
-            .and_then(|channel| new_module.ports.get(usize::from(channel)))
-            && !old_module
-                .ports
-                .iter()
-                .any(|previous| previous.matches(port))
+    for (port, at) in new_pins {
+        if !old_module
+            .ports
+            .iter()
+            .any(|previous| previous.matches(port))
             && (touches(at) || circuit.wires.iter().any(|wire| wire.contains(at)))
         {
             return Err(format!(
