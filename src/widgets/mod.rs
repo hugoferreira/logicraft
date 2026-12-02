@@ -11,16 +11,16 @@ pub(crate) mod tabs;
 pub(crate) use signals::SignalColumns;
 
 pub(crate) use buttons::{bar_button, bar_button_sized, icon_button};
-pub(crate) use properties::{
-    CONTROL_NUMBER, CONTROL_PADDING, Form, Property, control_frame_shape, menu_field, multiline,
-};
+pub(crate) use properties::{CONTROL_NUMBER, Form, Property, menu_field, multiline};
 pub(crate) use segments::{segments, vertical_segments};
 pub(crate) use signals::{
     SIGNAL_ROW_HEIGHT, SIGNAL_SECTION_GAP, SignalMarker, SignalRow, SignalValue, reading_row,
     reading_title, signal_list,
 };
 
-use crate::render::paint::{BG, BORDER, Icon, MINT, MINT_BG, MUTED, ORANGE, PANEL, SURFACE, TEXT};
+use crate::render::paint::{
+    BG, BORDER, DIM, Icon, MINT, MINT_BG, MUTED, ORANGE, PANEL, SURFACE, TEXT,
+};
 use eframe::egui::{
     self, Align, Color32, Context, FontId, Frame, Id, Layout, Margin, Painter, Pos2, Rect,
     Response, RichText, Sense, Stroke, StrokeKind, Ui, pos2, vec2,
@@ -29,6 +29,34 @@ use eframe::egui::{
 /// Outer corner radius of a Logicraft control, in points.
 pub(crate) const CONTROL_RADIUS: u8 = 6;
 const CARD_RADIUS: u8 = 6;
+
+/// Default height of a property control.
+const CONTROL_HEIGHT: f32 = 26.0;
+/// Space between a control's left or right border and its content.
+pub(crate) const CONTROL_PADDING: f32 = 7.0;
+
+fn control_stroke(hovered: bool, focused: bool) -> Stroke {
+    let color = if focused {
+        MINT.gamma_multiply(0.5)
+    } else if hovered {
+        DIM
+    } else {
+        BORDER
+    };
+    Stroke::new(1.0, color)
+}
+
+/// The frame shared by every property control.
+pub(crate) fn control_frame_shape(rect: Rect, hovered: bool, focused: bool) -> egui::Shape {
+    egui::epaint::RectShape::new(
+        rect,
+        CONTROL_RADIUS,
+        SURFACE,
+        control_stroke(hovered, focused),
+        StrokeKind::Inside,
+    )
+    .into()
+}
 
 pub(crate) fn configure(ctx: &Context) {
     let mut visuals = egui::Visuals::dark();

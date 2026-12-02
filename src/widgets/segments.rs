@@ -1,6 +1,5 @@
 //! Shared segmented choices and switch rendering.
-use super::CONTROL_RADIUS;
-use super::properties::{CONTROL_HEIGHT, CONTROL_PADDING, control_frame_shape};
+use super::{CONTROL_HEIGHT, CONTROL_PADDING, CONTROL_RADIUS, control_frame_shape};
 use crate::render::paint::{BORDER, MINT, MINT_BG, MUTED, TEXT, one_line};
 use eframe::egui::emath::GuiRounding;
 use eframe::egui::{

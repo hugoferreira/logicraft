@@ -1,12 +1,12 @@
 //! Shared inspector and settings fields.
 
 use super::segments::{paint_toggle, segments};
-use super::{CONTROL_RADIUS, text};
+use super::{CONTROL_HEIGHT, CONTROL_PADDING, CONTROL_RADIUS, control_stroke, text};
 use crate::analog::{SI_PREFIXES, format_quantity};
-use crate::render::paint::{BORDER, DIM, MINT, MUTED, SURFACE};
+use crate::render::paint::{MUTED, SURFACE};
 use eframe::egui::{
-    self, Align, Color32, FontId, Layout, Margin, Rect, Response, RichText, Sense,
-    Stroke, StrokeKind, Ui, Vec2, pos2, vec2,
+    self, Align, Color32, FontId, Layout, Margin, Rect, Response, RichText, Sense, Ui, Vec2, pos2,
+    vec2,
 };
 
 fn si_unit(unit: &str) -> Option<(f64, &str)> {
@@ -76,40 +76,14 @@ fn parse_property_value(text: &str, unit: &str) -> Option<f64> {
     })
 }
 
-/// Height of every property control.
-pub(super) const CONTROL_HEIGHT: f32 = 26.0;
-/// Space between a control's left or right border and its content.
-pub(crate) const CONTROL_PADDING: f32 = 7.0;
 /// Size of text and choices inside a control.
 const CONTROL_TEXT: f32 = 12.5;
 /// Size of the monospace numbers inside a control.
 pub(crate) const CONTROL_NUMBER: f32 = 11.5;
-fn control_stroke(hovered: bool, focused: bool) -> Stroke {
-    let color = if focused {
-        MINT.gamma_multiply(0.5)
-    } else if hovered {
-        DIM
-    } else {
-        BORDER
-    };
-    Stroke::new(1.0, color)
-}
-
-/// The frame shared by every property control.
-pub(crate) fn control_frame_shape(rect: Rect, hovered: bool, focused: bool) -> egui::Shape {
-    egui::epaint::RectShape::new(
-        rect,
-        CONTROL_RADIUS,
-        SURFACE,
-        control_stroke(hovered, focused),
-        StrokeKind::Inside,
-    )
-    .into()
-}
 
 /// Give the egui widgets added to `ui` the control frame, size, padding and
 /// fonts. Text fields, combo boxes, drag fields and buttons then draw the
-/// same frame as [`control_frame_shape`].
+/// same frame as [`control_frame_shape`](super::control_frame_shape).
 fn control_style(ui: &mut Ui, size: Vec2) {
     let spacing = ui.spacing_mut();
     spacing.interact_size = size;
