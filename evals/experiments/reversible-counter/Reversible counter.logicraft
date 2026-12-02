@@ -1,0 +1,67 @@
+{
+  "format": "logicraft",
+  "version": 5,
+  "domain": "digital",
+  "subcircuits": ["Next count copy"],
+  "components": [
+    { "kind": "subcircuit", "at": [0, 0], "definition": "Next count copy", "label": "Next count" },
+    { "kind": "input", "at": [-280, 20], "label": "DOWN" },
+    { "kind": "input", "at": [320, 40], "label": "PRESET", "bits": 4, "numberFormat": "hexadecimal" },
+    { "kind": "input", "at": [320, 160], "label": "LOAD" },
+    { "kind": "clock", "at": [640, 40], "label": "CLK" },
+    { "kind": "input", "at": [640, 200], "label": "ENABLE", "initial": 1 },
+    { "kind": "mux", "at": [480, 0], "label": "Load or count", "bits": 4 },
+    { "kind": "register", "at": [780, 20], "label": "Count register", "bits": 4 },
+    { "kind": "output", "at": [1060, 40], "label": "COUNT", "bits": 4, "numberFormat": "hexadecimal" }
+  ],
+  "wires": [
+    [-280, 20, 0, 20],
+    [60, 0, 480, 0],
+    [320, 40, 480, 40],
+    [320, 160, 500, 160],
+    [500, 160, 500, 60],
+    [720, 200, 640, 200],
+    [720, 200, 720, 60],
+    [720, 60, 780, 60],
+    [840, 40, 920, 40],
+    [920, 40, 1060, 40],
+    [920, 40, 920, -180],
+    [920, -180, -140, -180],
+    [-140, -180, -140, 0],
+    [-140, 0, 0, 0],
+    [640, 40, 780, 40],
+    [520, 20, 560, 20],
+    [560, 20, 560, -80],
+    [560, -80, 740, -80],
+    [740, -80, 740, 20],
+    [740, 20, 780, 20]
+  ],
+  "definitions": {
+    "Next count copy": {
+      "components": [
+        { "kind": "input", "at": [0, -120], "label": "CURRENT", "bits": 4 },
+        { "kind": "input", "at": [0, 120], "label": "DOWN" },
+        { "kind": "constant", "at": [0, 0], "label": "+1", "bits": 4 },
+        { "kind": "constant", "at": [0, 40], "label": "−1", "bits": 4, "initial": 15 },
+        { "kind": "mux", "at": [180, 0], "label": "Direction", "bits": 4 },
+        { "kind": "ground", "at": [400, -60], "rotation": 1 },
+        { "kind": "add", "at": [420, -120], "label": "Add delta", "bits": 4 },
+        { "kind": "output", "at": [620, -120], "label": "NEXT", "bits": 4 },
+        { "kind": "noConnect", "at": [480, -100] }
+      ],
+      "wires": [
+        [0, -120, 420, -120],
+        [0, 120, 200, 120],
+        [200, 120, 200, 60],
+        [0, 0, 180, 0],
+        [0, 40, 180, 40],
+        [220, 20, 300, 20],
+        [300, 20, 300, -100],
+        [300, -100, 420, -100],
+        [400, -60, 400, -80],
+        [400, -80, 420, -80],
+        [480, -120, 620, -120]
+      ]
+    }
+  }
+}
