@@ -1,3 +1,4 @@
+use crate::widgets::QuantityProperty as _;
 use super::{
     Align2, AnalogPart, Analysis, Arc, BG, BLUE, BORDER, Circuit, Color32, Command, Context, DIM,
     HashMap, Icon, Kind, MINT, MUTED, Node, ORANGE, Painter, Point, Pos2, Rect, Response, RichText,

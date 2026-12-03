@@ -1,4 +1,5 @@
 //! Shared layout and controls for configurable component models.
+use crate::widgets::QuantityProperty as _;
 use super::{
     Align, Align2, BG, BORDER, FontId, Layout, MUTED, Painter, Rect, Response, RichText, Sense,
     Stroke, TEXT, Ui, egui, format_quantity, pos2, section, vec2,

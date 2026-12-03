@@ -1,3 +1,4 @@
+use crate::widgets::QuantityProperty as _;
 use super::{
     Align, AnalogPart, Command, Icon, Kernel, Kind, Layout, MUTED, RichText, Tool, Ui, Workbench,
     analog_ui, bar_button_sized, clock_controls, egui, icon_button, pos2, segments, settings_card,

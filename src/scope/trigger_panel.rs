@@ -1,3 +1,4 @@
+use crate::widgets::QuantityProperty as _;
 use super::{
     Capture,
     acquisition::{Edge, Mode, Trigger},
