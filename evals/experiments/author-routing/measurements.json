@@ -1,0 +1,1386 @@
+{
+  "full-baseline": {
+    "preview_ms_median": 8.48,
+    "preview": {
+      "applied": false,
+      "diagnostics": [
+        {
+          "at": [
+            200,
+            400
+          ],
+          "code": "R8",
+          "components": [
+            4
+          ],
+          "message": "swapping input pins 0 and 1 on First AND can remove this crossing",
+          "severity": "warning"
+        },
+        {
+          "at": [
+            360,
+            200
+          ],
+          "code": "R8",
+          "components": [
+            6
+          ],
+          "message": "swapping input pins 0 and 1 on Second AND can remove this crossing",
+          "severity": "warning"
+        },
+        {
+          "at": [
+            520,
+            40
+          ],
+          "code": "R8",
+          "components": [
+            7
+          ],
+          "message": "swapping input pins 0 and 1 on Carry OR can remove this crossing",
+          "severity": "warning"
+        }
+      ],
+      "metrics": {
+        "bends": 15,
+        "crossings": 5,
+        "wire_length": 3540
+      },
+      "positions": [
+        {
+          "at": [
+            0,
+            400
+          ],
+          "id": "A",
+          "index": 0
+        },
+        {
+          "at": [
+            0,
+            240
+          ],
+          "id": "B",
+          "index": 1
+        },
+        {
+          "at": [
+            240,
+            40
+          ],
+          "id": "CIN",
+          "index": 2
+        },
+        {
+          "at": [
+            240,
+            200
+          ],
+          "id": "First XOR",
+          "index": 3
+        },
+        {
+          "at": [
+            240,
+            400
+          ],
+          "id": "First AND",
+          "index": 4
+        },
+        {
+          "at": [
+            400,
+            0
+          ],
+          "id": "Second XOR",
+          "index": 5
+        },
+        {
+          "at": [
+            400,
+            200
+          ],
+          "id": "Second AND",
+          "index": 6
+        },
+        {
+          "at": [
+            560,
+            0
+          ],
+          "id": "Carry OR",
+          "index": 7
+        },
+        {
+          "at": [
+            720,
+            20
+          ],
+          "id": "SUM",
+          "index": 8
+        },
+        {
+          "at": [
+            720,
+            200
+          ],
+          "id": "COUT",
+          "index": 9
+        }
+      ],
+      "revision": "73132556ac694a0f",
+      "safe_to_apply": true
+    },
+    "truth_rows": 8,
+    "span": 720,
+    "electrical_issues": 0,
+    "layout_findings": 3,
+    "calls": {
+      "author": 4,
+      "truth_table": 1,
+      "list_issues": 1,
+      "save_circuit": 1,
+      "set_view": 1,
+      "screenshot": 1
+    },
+    "wire_bytes_without_screenshot": {
+      "request": 5426,
+      "reply": 10638
+    },
+    "preview_wire_bytes": {
+      "request": 1211,
+      "reply": 2215
+    }
+  },
+  "full-candidate": {
+    "preview_ms_median": 71.14,
+    "preview": {
+      "applied": false,
+      "diagnostics": [
+        {
+          "at": [
+            240,
+            160
+          ],
+          "code": "R8",
+          "components": [
+            4
+          ],
+          "message": "swapping input pins 0 and 1 on First AND can remove this crossing",
+          "severity": "warning"
+        },
+        {
+          "at": [
+            600,
+            160
+          ],
+          "code": "R8",
+          "components": [
+            6
+          ],
+          "message": "swapping input pins 0 and 1 on Second AND can remove this crossing",
+          "severity": "warning"
+        }
+      ],
+      "metrics": {
+        "bends": 10,
+        "crossings": 4,
+        "wire_length": 2960
+      },
+      "positions": [
+        {
+          "at": [
+            0,
+            0
+          ],
+          "id": "A",
+          "index": 0
+        },
+        {
+          "at": [
+            200,
+            40
+          ],
+          "id": "B",
+          "index": 1
+        },
+        {
+          "at": [
+            560,
+            40
+          ],
+          "id": "CIN",
+          "index": 2
+        },
+        {
+          "at": [
+            280,
+            0
+          ],
+          "id": "First XOR",
+          "index": 3
+        },
+        {
+          "at": [
+            280,
+            160
+          ],
+          "id": "First AND",
+          "index": 4
+        },
+        {
+          "at": [
+            640,
+            0
+          ],
+          "id": "Second XOR",
+          "index": 5
+        },
+        {
+          "at": [
+            640,
+            160
+          ],
+          "id": "Second AND",
+          "index": 6
+        },
+        {
+          "at": [
+            800,
+            140
+          ],
+          "id": "Carry OR",
+          "index": 7
+        },
+        {
+          "at": [
+            960,
+            20
+          ],
+          "id": "SUM",
+          "index": 8
+        },
+        {
+          "at": [
+            960,
+            160
+          ],
+          "id": "COUT",
+          "index": 9
+        }
+      ],
+      "revision": "73132556ac694a0f",
+      "safe_to_apply": true
+    },
+    "truth_rows": 8,
+    "span": 960,
+    "electrical_issues": 0,
+    "layout_findings": 2,
+    "calls": {
+      "author": 4,
+      "truth_table": 1,
+      "list_issues": 1,
+      "save_circuit": 1,
+      "set_view": 1,
+      "screenshot": 1
+    },
+    "wire_bytes_without_screenshot": {
+      "request": 5427,
+      "reply": 9257
+    },
+    "preview_wire_bytes": {
+      "request": 1211,
+      "reply": 1911
+    }
+  },
+  "full-delegated": {
+    "preview_ms_median": 403.37,
+    "preview": {
+      "applied": false,
+      "diagnostics": [],
+      "metrics": {
+        "bends": 10,
+        "crossings": 0,
+        "wire_length": 2920
+      },
+      "positions": [
+        {
+          "at": [
+            0,
+            0
+          ],
+          "id": "A",
+          "index": 0
+        },
+        {
+          "at": [
+            200,
+            40
+          ],
+          "id": "B",
+          "index": 1
+        },
+        {
+          "at": [
+            560,
+            40
+          ],
+          "id": "CIN",
+          "index": 2
+        },
+        {
+          "at": [
+            280,
+            0
+          ],
+          "id": "First XOR",
+          "index": 3
+        },
+        {
+          "at": [
+            280,
+            160
+          ],
+          "id": "First AND",
+          "index": 4
+        },
+        {
+          "at": [
+            640,
+            0
+          ],
+          "id": "Second XOR",
+          "index": 5
+        },
+        {
+          "at": [
+            640,
+            160
+          ],
+          "id": "Second AND",
+          "index": 6
+        },
+        {
+          "at": [
+            800,
+            180
+          ],
+          "id": "Carry OR",
+          "index": 7
+        },
+        {
+          "at": [
+            960,
+            20
+          ],
+          "id": "SUM",
+          "index": 8
+        },
+        {
+          "at": [
+            960,
+            200
+          ],
+          "id": "COUT",
+          "index": 9
+        }
+      ],
+      "revision": "73132556ac694a0f",
+      "safe_to_apply": true
+    },
+    "truth_rows": 8,
+    "span": 960,
+    "electrical_issues": 0,
+    "layout_findings": 0,
+    "calls": {
+      "author": 4,
+      "truth_table": 1,
+      "list_issues": 1,
+      "save_circuit": 1,
+      "set_view": 1,
+      "screenshot": 1
+    },
+    "wire_bytes_without_screenshot": {
+      "request": 5627,
+      "reply": 6474
+    },
+    "preview_wire_bytes": {
+      "request": 1261,
+      "reply": 1299
+    }
+  },
+  "ripple-baseline": {
+    "preview_ms_median": 45.01,
+    "preview": {
+      "applied": false,
+      "diagnostics": [
+        {
+          "at": [
+            200,
+            1600
+          ],
+          "code": "R8",
+          "components": [
+            28
+          ],
+          "message": "swapping input pins 0 and 1 on G3 can remove this crossing",
+          "severity": "warning"
+        },
+        {
+          "at": [
+            360,
+            200
+          ],
+          "code": "R8",
+          "components": [
+            6
+          ],
+          "message": "swapping input pins 0 and 1 on P0 can remove this crossing",
+          "severity": "warning"
+        }
+      ],
+      "metrics": {
+        "bends": 56,
+        "crossings": 35,
+        "wire_length": 24660
+      },
+      "positions": [
+        {
+          "at": [
+            240,
+            40
+          ],
+          "id": "CIN",
+          "index": 0
+        },
+        {
+          "at": [
+            0,
+            200
+          ],
+          "id": "A0",
+          "index": 1
+        },
+        {
+          "at": [
+            0,
+            240
+          ],
+          "id": "B0",
+          "index": 2
+        },
+        {
+          "at": [
+            240,
+            200
+          ],
+          "id": "X0",
+          "index": 3
+        },
+        {
+          "at": [
+            240,
+            400
+          ],
+          "id": "G0",
+          "index": 4
+        },
+        {
+          "at": [
+            400,
+            0
+          ],
+          "id": "SX0",
+          "index": 5
+        },
+        {
+          "at": [
+            400,
+            200
+          ],
+          "id": "P0",
+          "index": 6
+        },
+        {
+          "at": [
+            560,
+            0
+          ],
+          "id": "C0",
+          "index": 7
+        },
+        {
+          "at": [
+            1680,
+            20
+          ],
+          "id": "S0",
+          "index": 8
+        },
+        {
+          "at": [
+            0,
+            600
+          ],
+          "id": "A1",
+          "index": 9
+        },
+        {
+          "at": [
+            0,
+            640
+          ],
+          "id": "B1",
+          "index": 10
+        },
+        {
+          "at": [
+            240,
+            600
+          ],
+          "id": "X1",
+          "index": 11
+        },
+        {
+          "at": [
+            240,
+            800
+          ],
+          "id": "G1",
+          "index": 12
+        },
+        {
+          "at": [
+            720,
+            0
+          ],
+          "id": "SX1",
+          "index": 13
+        },
+        {
+          "at": [
+            720,
+            200
+          ],
+          "id": "P1",
+          "index": 14
+        },
+        {
+          "at": [
+            880,
+            0
+          ],
+          "id": "C1",
+          "index": 15
+        },
+        {
+          "at": [
+            1680,
+            200
+          ],
+          "id": "S1",
+          "index": 16
+        },
+        {
+          "at": [
+            0,
+            1000
+          ],
+          "id": "A2",
+          "index": 17
+        },
+        {
+          "at": [
+            0,
+            1040
+          ],
+          "id": "B2",
+          "index": 18
+        },
+        {
+          "at": [
+            240,
+            1000
+          ],
+          "id": "X2",
+          "index": 19
+        },
+        {
+          "at": [
+            240,
+            1200
+          ],
+          "id": "G2",
+          "index": 20
+        },
+        {
+          "at": [
+            1040,
+            0
+          ],
+          "id": "SX2",
+          "index": 21
+        },
+        {
+          "at": [
+            1040,
+            200
+          ],
+          "id": "P2",
+          "index": 22
+        },
+        {
+          "at": [
+            1200,
+            0
+          ],
+          "id": "C2",
+          "index": 23
+        },
+        {
+          "at": [
+            1680,
+            400
+          ],
+          "id": "S2",
+          "index": 24
+        },
+        {
+          "at": [
+            0,
+            1600
+          ],
+          "id": "A3",
+          "index": 25
+        },
+        {
+          "at": [
+            0,
+            1440
+          ],
+          "id": "B3",
+          "index": 26
+        },
+        {
+          "at": [
+            240,
+            1400
+          ],
+          "id": "X3",
+          "index": 27
+        },
+        {
+          "at": [
+            240,
+            1600
+          ],
+          "id": "G3",
+          "index": 28
+        },
+        {
+          "at": [
+            1360,
+            0
+          ],
+          "id": "SX3",
+          "index": 29
+        },
+        {
+          "at": [
+            1360,
+            200
+          ],
+          "id": "P3",
+          "index": 30
+        },
+        {
+          "at": [
+            1520,
+            0
+          ],
+          "id": "C3",
+          "index": 31
+        },
+        {
+          "at": [
+            1680,
+            600
+          ],
+          "id": "S3",
+          "index": 32
+        },
+        {
+          "at": [
+            1680,
+            800
+          ],
+          "id": "COUT",
+          "index": 33
+        }
+      ],
+      "revision": "73132556ac694a0f",
+      "safe_to_apply": true
+    },
+    "truth_rows": 512,
+    "span": 1680,
+    "electrical_issues": 0,
+    "layout_findings": 2,
+    "calls": {
+      "author": 4,
+      "truth_table": 1,
+      "list_issues": 1,
+      "save_circuit": 1,
+      "set_view": 1,
+      "screenshot": 1
+    },
+    "wire_bytes_without_screenshot": {
+      "request": 14620,
+      "reply": 62802
+    },
+    "preview_wire_bytes": {
+      "request": 3509,
+      "reply": 3835
+    }
+  },
+  "ripple-candidate": {
+    "preview_ms_median": 45.31,
+    "preview": {
+      "applied": false,
+      "diagnostics": [
+        {
+          "at": [
+            200,
+            1600
+          ],
+          "code": "R8",
+          "components": [
+            28
+          ],
+          "message": "swapping input pins 0 and 1 on G3 can remove this crossing",
+          "severity": "warning"
+        },
+        {
+          "at": [
+            360,
+            200
+          ],
+          "code": "R8",
+          "components": [
+            6
+          ],
+          "message": "swapping input pins 0 and 1 on P0 can remove this crossing",
+          "severity": "warning"
+        }
+      ],
+      "metrics": {
+        "bends": 56,
+        "crossings": 35,
+        "wire_length": 24660
+      },
+      "positions": [
+        {
+          "at": [
+            240,
+            40
+          ],
+          "id": "CIN",
+          "index": 0
+        },
+        {
+          "at": [
+            0,
+            200
+          ],
+          "id": "A0",
+          "index": 1
+        },
+        {
+          "at": [
+            0,
+            240
+          ],
+          "id": "B0",
+          "index": 2
+        },
+        {
+          "at": [
+            240,
+            200
+          ],
+          "id": "X0",
+          "index": 3
+        },
+        {
+          "at": [
+            240,
+            400
+          ],
+          "id": "G0",
+          "index": 4
+        },
+        {
+          "at": [
+            400,
+            0
+          ],
+          "id": "SX0",
+          "index": 5
+        },
+        {
+          "at": [
+            400,
+            200
+          ],
+          "id": "P0",
+          "index": 6
+        },
+        {
+          "at": [
+            560,
+            0
+          ],
+          "id": "C0",
+          "index": 7
+        },
+        {
+          "at": [
+            1680,
+            20
+          ],
+          "id": "S0",
+          "index": 8
+        },
+        {
+          "at": [
+            0,
+            600
+          ],
+          "id": "A1",
+          "index": 9
+        },
+        {
+          "at": [
+            0,
+            640
+          ],
+          "id": "B1",
+          "index": 10
+        },
+        {
+          "at": [
+            240,
+            600
+          ],
+          "id": "X1",
+          "index": 11
+        },
+        {
+          "at": [
+            240,
+            800
+          ],
+          "id": "G1",
+          "index": 12
+        },
+        {
+          "at": [
+            720,
+            0
+          ],
+          "id": "SX1",
+          "index": 13
+        },
+        {
+          "at": [
+            720,
+            200
+          ],
+          "id": "P1",
+          "index": 14
+        },
+        {
+          "at": [
+            880,
+            0
+          ],
+          "id": "C1",
+          "index": 15
+        },
+        {
+          "at": [
+            1680,
+            200
+          ],
+          "id": "S1",
+          "index": 16
+        },
+        {
+          "at": [
+            0,
+            1000
+          ],
+          "id": "A2",
+          "index": 17
+        },
+        {
+          "at": [
+            0,
+            1040
+          ],
+          "id": "B2",
+          "index": 18
+        },
+        {
+          "at": [
+            240,
+            1000
+          ],
+          "id": "X2",
+          "index": 19
+        },
+        {
+          "at": [
+            240,
+            1200
+          ],
+          "id": "G2",
+          "index": 20
+        },
+        {
+          "at": [
+            1040,
+            0
+          ],
+          "id": "SX2",
+          "index": 21
+        },
+        {
+          "at": [
+            1040,
+            200
+          ],
+          "id": "P2",
+          "index": 22
+        },
+        {
+          "at": [
+            1200,
+            0
+          ],
+          "id": "C2",
+          "index": 23
+        },
+        {
+          "at": [
+            1680,
+            400
+          ],
+          "id": "S2",
+          "index": 24
+        },
+        {
+          "at": [
+            0,
+            1600
+          ],
+          "id": "A3",
+          "index": 25
+        },
+        {
+          "at": [
+            0,
+            1440
+          ],
+          "id": "B3",
+          "index": 26
+        },
+        {
+          "at": [
+            240,
+            1400
+          ],
+          "id": "X3",
+          "index": 27
+        },
+        {
+          "at": [
+            240,
+            1600
+          ],
+          "id": "G3",
+          "index": 28
+        },
+        {
+          "at": [
+            1360,
+            0
+          ],
+          "id": "SX3",
+          "index": 29
+        },
+        {
+          "at": [
+            1360,
+            200
+          ],
+          "id": "P3",
+          "index": 30
+        },
+        {
+          "at": [
+            1520,
+            0
+          ],
+          "id": "C3",
+          "index": 31
+        },
+        {
+          "at": [
+            1680,
+            600
+          ],
+          "id": "S3",
+          "index": 32
+        },
+        {
+          "at": [
+            1680,
+            800
+          ],
+          "id": "COUT",
+          "index": 33
+        }
+      ],
+      "revision": "73132556ac694a0f",
+      "safe_to_apply": true
+    },
+    "truth_rows": 512,
+    "span": 1680,
+    "electrical_issues": 0,
+    "layout_findings": 2,
+    "calls": {
+      "author": 4,
+      "truth_table": 1,
+      "list_issues": 1,
+      "save_circuit": 1,
+      "set_view": 1,
+      "screenshot": 1
+    },
+    "wire_bytes_without_screenshot": {
+      "request": 14621,
+      "reply": 62803
+    },
+    "preview_wire_bytes": {
+      "request": 3509,
+      "reply": 3835
+    }
+  },
+  "ripple-delegated": {
+    "preview_ms_median": 1459.0,
+    "preview": {
+      "applied": false,
+      "diagnostics": [],
+      "metrics": {
+        "bends": 46,
+        "crossings": 20,
+        "wire_length": 19400
+      },
+      "positions": [
+        {
+          "at": [
+            560,
+            0
+          ],
+          "id": "CIN",
+          "index": 0
+        },
+        {
+          "at": [
+            0,
+            0
+          ],
+          "id": "A0",
+          "index": 1
+        },
+        {
+          "at": [
+            200,
+            40
+          ],
+          "id": "B0",
+          "index": 2
+        },
+        {
+          "at": [
+            280,
+            0
+          ],
+          "id": "X0",
+          "index": 3
+        },
+        {
+          "at": [
+            280,
+            160
+          ],
+          "id": "G0",
+          "index": 4
+        },
+        {
+          "at": [
+            640,
+            0
+          ],
+          "id": "SX0",
+          "index": 5
+        },
+        {
+          "at": [
+            640,
+            160
+          ],
+          "id": "P0",
+          "index": 6
+        },
+        {
+          "at": [
+            800,
+            180
+          ],
+          "id": "C0",
+          "index": 7
+        },
+        {
+          "at": [
+            1920,
+            20
+          ],
+          "id": "S0",
+          "index": 8
+        },
+        {
+          "at": [
+            200,
+            320
+          ],
+          "id": "A1",
+          "index": 9
+        },
+        {
+          "at": [
+            200,
+            360
+          ],
+          "id": "B1",
+          "index": 10
+        },
+        {
+          "at": [
+            280,
+            320
+          ],
+          "id": "X1",
+          "index": 11
+        },
+        {
+          "at": [
+            280,
+            480
+          ],
+          "id": "G1",
+          "index": 12
+        },
+        {
+          "at": [
+            960,
+            0
+          ],
+          "id": "SX1",
+          "index": 13
+        },
+        {
+          "at": [
+            960,
+            160
+          ],
+          "id": "P1",
+          "index": 14
+        },
+        {
+          "at": [
+            1120,
+            180
+          ],
+          "id": "C1",
+          "index": 15
+        },
+        {
+          "at": [
+            1920,
+            160
+          ],
+          "id": "S1",
+          "index": 16
+        },
+        {
+          "at": [
+            200,
+            640
+          ],
+          "id": "A2",
+          "index": 17
+        },
+        {
+          "at": [
+            200,
+            680
+          ],
+          "id": "B2",
+          "index": 18
+        },
+        {
+          "at": [
+            280,
+            640
+          ],
+          "id": "X2",
+          "index": 19
+        },
+        {
+          "at": [
+            280,
+            800
+          ],
+          "id": "G2",
+          "index": 20
+        },
+        {
+          "at": [
+            1280,
+            0
+          ],
+          "id": "SX2",
+          "index": 21
+        },
+        {
+          "at": [
+            1280,
+            160
+          ],
+          "id": "P2",
+          "index": 22
+        },
+        {
+          "at": [
+            1440,
+            180
+          ],
+          "id": "C2",
+          "index": 23
+        },
+        {
+          "at": [
+            1920,
+            320
+          ],
+          "id": "S2",
+          "index": 24
+        },
+        {
+          "at": [
+            200,
+            960
+          ],
+          "id": "A3",
+          "index": 25
+        },
+        {
+          "at": [
+            200,
+            1000
+          ],
+          "id": "B3",
+          "index": 26
+        },
+        {
+          "at": [
+            280,
+            960
+          ],
+          "id": "X3",
+          "index": 27
+        },
+        {
+          "at": [
+            280,
+            1120
+          ],
+          "id": "G3",
+          "index": 28
+        },
+        {
+          "at": [
+            1600,
+            0
+          ],
+          "id": "SX3",
+          "index": 29
+        },
+        {
+          "at": [
+            1600,
+            160
+          ],
+          "id": "P3",
+          "index": 30
+        },
+        {
+          "at": [
+            1760,
+            180
+          ],
+          "id": "C3",
+          "index": 31
+        },
+        {
+          "at": [
+            1920,
+            480
+          ],
+          "id": "S3",
+          "index": 32
+        },
+        {
+          "at": [
+            1920,
+            200
+          ],
+          "id": "COUT",
+          "index": 33
+        }
+      ],
+      "revision": "73132556ac694a0f",
+      "safe_to_apply": true
+    },
+    "truth_rows": 512,
+    "span": 1920,
+    "electrical_issues": 0,
+    "layout_findings": 0,
+    "calls": {
+      "author": 4,
+      "truth_table": 1,
+      "list_issues": 1,
+      "save_circuit": 1,
+      "set_view": 1,
+      "screenshot": 1
+    },
+    "wire_bytes_without_screenshot": {
+      "request": 15421,
+      "reply": 60224
+    },
+    "preview_wire_bytes": {
+      "request": 3709,
+      "reply": 3271
+    }
+  }
+}
