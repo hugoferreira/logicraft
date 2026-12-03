@@ -4,10 +4,9 @@ use super::bounds::{
     bank_cell_x, button_face, keypad_key, local_bounds, matrix_screen_size, node_rect,
     port_display_capacity, terminal_rect,
 };
-use super::icons::{Icon, icon};
 use super::{
-    BG, BLUE, BORDER, DIM, MINT, MINT_BG, MUTED, ORANGE, SURFACE, TEXT, TOP, View, component_color,
-    label, mono, one_line, schematic_segment, signal_color,
+    BG, BLUE, BORDER, DIM, Icon, MINT, MINT_BG, MUTED, ORANGE, SURFACE, TEXT, TOP, View, component_color,
+    icon, label, mono, one_line, schematic_segment, signal_color,
 };
 use crate::circuit::{ButtonMode, GRID, Kind, Node, NumberFormat, Pin, Point, Signal};
 use crate::displays::BusSide;

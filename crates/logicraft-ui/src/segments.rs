@@ -1,10 +1,9 @@
 //! Shared segmented choices and switch rendering.
 use super::{CONTROL_HEIGHT, CONTROL_PADDING, CONTROL_RADIUS, control_frame_shape};
-use crate::render::paint::{BORDER, MINT, MINT_BG, MUTED, TEXT, one_line};
-use eframe::egui::emath::GuiRounding;
-use eframe::egui::{
-    self, Align2, Color32, FontId, Id, Painter, Rect, Response, Sense, Stroke, StrokeKind, Ui,
-    pos2, vec2,
+use crate::theme::{BORDER, MINT, MINT_BG, MUTED, TEXT, one_line};
+use egui::emath::GuiRounding;
+use egui::{
+    Align2, Color32, FontId, Id, Painter, Rect, Response, Sense, Stroke, StrokeKind, Ui, pos2, vec2,
 };
 
 /// Space between the control frame and a segment drawn inside it.
@@ -94,7 +93,7 @@ fn paint_segment(
 /// Each option is `(value, title, hover text)`. Returns whether the value
 /// changed.
 /// Per draw: O(n + L) time and auxiliary space for n options and L label characters.
-pub(crate) fn segments<T: Copy + PartialEq>(
+pub fn segments<T: Copy + PartialEq>(
     ui: &mut Ui,
     value: &mut T,
     options: &[(T, &str, &str)],
@@ -142,7 +141,7 @@ pub(crate) fn segments<T: Copy + PartialEq>(
 
 /// Stack long choices in one frame, with full-width hit areas and leading labels.
 /// Per draw: O(n + L) time and auxiliary space for n options and L label characters.
-pub(crate) fn vertical_segments<T: Copy + PartialEq>(
+pub fn vertical_segments<T: Copy + PartialEq>(
     ui: &mut Ui,
     value: &mut T,
     options: &[(T, &str, &str)],

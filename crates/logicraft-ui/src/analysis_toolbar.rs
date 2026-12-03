@@ -1,16 +1,16 @@
 //! Shared layout and actions for the analysis panels.
 use super::{icon_button, menus::Menu};
-use crate::render::paint::Icon;
-use eframe::egui::{Align, Color32, Layout, Response, RichText, Ui};
+use crate::icons::Icon;
+use egui::{Align, Color32, Layout, Response, RichText, Ui};
 
-pub(crate) enum Section {
+pub enum Section {
     Controls,
     Actions,
 }
 
 /// Lays out a panel title and its controls on the left, with actions on the right.
 /// At narrow widths the actions wrap as a group onto their own row.
-pub(crate) fn show(
+pub fn show(
     ui: &mut Ui,
     title: &str,
     status: Option<(&str, Color32)>,
@@ -45,7 +45,7 @@ pub(crate) fn show(
     }
 }
 
-pub(crate) fn end_buttons(
+pub fn end_buttons(
     ui: &mut Ui,
     close_hint: Option<&str>,
     more_hint: &str,
@@ -57,4 +57,4 @@ pub(crate) fn end_buttons(
     (close, more)
 }
 
-pub(crate) const OVERFLOW_MENU: Menu = Menu::compact(205.0);
+pub const OVERFLOW_MENU: Menu = Menu::compact(205.0);
