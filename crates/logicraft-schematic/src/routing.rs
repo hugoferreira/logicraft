@@ -1,12 +1,13 @@
 //! Orthogonal routing with pin approaches shared by schematic edits.
-use super::{Circuit, GRID, Point, lint};
-use crate::circuit::Wire;
+use crate::lint;
+use logicraft_circuit::MAX_COORDINATE;
+use logicraft_circuit::circuit::{Circuit, GRID, Point, Wire};
 use std::collections::{BTreeSet, HashMap};
 
 const CELL: i32 = 8 * GRID;
 const MAX_INDEX_CELLS: i64 = 128;
 
-pub(super) fn contacts(circuit: &Circuit) -> BTreeSet<Point> {
+pub fn contacts(circuit: &Circuit) -> BTreeSet<Point> {
     circuit
         .nodes
         .iter()
@@ -15,11 +16,11 @@ pub(super) fn contacts(circuit: &Circuit) -> BTreeSet<Point> {
         .collect()
 }
 
-pub(super) fn on_circuit_grid(point: Point) -> bool {
-    i64::from(point.0).abs().max(i64::from(point.1).abs()) <= crate::format::MAX_COORDINATE
+pub fn on_circuit_grid(point: Point) -> bool {
+    i64::from(point.0).abs().max(i64::from(point.1).abs()) <= MAX_COORDINATE
 }
 
-pub(super) fn manhattan(a: Point, b: Point) -> i32 {
+pub fn manhattan(a: Point, b: Point) -> i32 {
     (a.0 - b.0).abs() + (a.1 - b.1).abs()
 }
 
@@ -60,7 +61,7 @@ fn overlapping(a: Wire, b: Wire) -> bool {
 }
 
 /// The grid points strictly between the ends of an axis-aligned wire.
-pub(super) fn interior(wire: Wire) -> Vec<Point> {
+pub fn interior(wire: Wire) -> Vec<Point> {
     let Point(dx, dy) = wire.1 - wire.0;
     let mut points = Vec::new();
     if (dx == 0) != (dy == 0) && dx % GRID == 0 && dy % GRID == 0 {
@@ -170,7 +171,7 @@ impl<T: Copy> Cells<T> {
 }
 
 #[derive(Clone, Copy)]
-pub(super) enum RoutePriority {
+pub enum RoutePriority {
     Balanced,
     FewestCrossings,
 }
@@ -190,7 +191,7 @@ enum Contact {
     Stub(Point),
 }
 
-pub(super) struct Router {
+pub struct Router {
     exits: HashMap<Point, Point>,
     contacts: Cells<Contact>,
     bodies: Vec<lint::Bounds>,
@@ -203,7 +204,7 @@ pub(super) struct Router {
 impl Router {
     /// Indexes P pin contacts, N bodies and W wires in expected O(P + N + W)
     /// time and space. The per-object number of indexed cells is bounded.
-    pub(super) fn new(circuit: &Circuit) -> Self {
+    pub fn new(circuit: &Circuit) -> Self {
         let mut router = Self {
             exits: lint::pin_exits(circuit),
             contacts: Cells::default(),
@@ -328,18 +329,14 @@ impl Router {
         Some(priority.score(crossings, base_cost))
     }
 
-    pub(super) fn best_path(
-        &mut self,
-        circuit: &Circuit,
-        pairs: &[(Point, Point)],
-    ) -> Option<Vec<Point>> {
+    pub fn best_path(&mut self, circuit: &Circuit, pairs: &[(Point, Point)]) -> Option<Vec<Point>> {
         self.best_path_with_priority(circuit, pairs, RoutePriority::Balanced)
     }
 
     /// Try a fixed number of tracks for each pair, preferring head-on routes.
     /// For K pairs and V visits to index cells and entries across all tracks,
     /// uses expected O(K + V) time and O(1) additional scratch.
-    pub(super) fn best_path_with_priority(
+    pub fn best_path_with_priority(
         &mut self,
         circuit: &Circuit,
         pairs: &[(Point, Point)],
@@ -393,7 +390,7 @@ impl Router {
 
     /// O(E + L) expected time for E entries at the endpoints and L new legs.
     /// Index entries added per leg are bounded, using O(L) additional space.
-    pub(super) fn add_path(&mut self, circuit: &mut Circuit, path: &[Point]) {
+    pub fn add_path(&mut self, circuit: &mut Circuit, path: &[Point]) {
         for &at in [path[0], path[path.len() - 1]].iter() {
             let split = self
                 .wires
@@ -423,7 +420,7 @@ impl Router {
 }
 
 #[derive(Clone, Copy)]
-pub(super) enum ConnectionChange {
+pub enum ConnectionChange {
     Lost,
     Merged,
     Split,
@@ -431,12 +428,12 @@ pub(super) enum ConnectionChange {
 
 /// Compare the partition of corresponding contacts. Net numbers are local to
 /// each circuit. For P contact pairs this takes expected O(P) time and space.
-pub(super) fn connection_changes(
-    before: &crate::circuit::topology::Connectivity,
-    after: &crate::circuit::topology::Connectivity,
+pub fn connection_changes(
+    before: &logicraft_circuit::circuit::topology::Connectivity,
+    after: &logicraft_circuit::circuit::topology::Connectivity,
     contacts: impl IntoIterator<Item = (Point, Point)>,
 ) -> impl Iterator<Item = (Point, ConnectionChange)> {
-    use crate::circuit::topology::ROOT_SCOPE;
+    use logicraft_circuit::circuit::topology::ROOT_SCOPE;
     use std::collections::HashMap;
 
     let mut old_by_new = HashMap::new();

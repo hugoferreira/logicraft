@@ -116,3 +116,13 @@ cases, including long routes over more than 128 index cells. A connected
 `arrange` edit moving 256 of 1,024 components took 161.95 ms before and
 147.41 ms after, with identical documents, physical terminal partitions,
 layout findings, and outputs for four stimulus vectors.
+
+To replay the connected-move check with two development-build binaries:
+
+```sh
+python3 evals/experiments/author-routing/measure-move.py BASELINE CANDIDATE
+```
+
+The script compares three runs per revision. It verifies all 896 terminal
+partitions and four stimulus rows before and after each move, then compares
+the preview and saved design across revisions.

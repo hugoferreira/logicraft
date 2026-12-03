@@ -41,6 +41,8 @@ use std::rc::Rc;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
+use logicraft_schematic::{lint, routing};
+
 mod analysis;
 mod arrange;
 mod app;
@@ -65,14 +67,12 @@ mod inspector;
 use inspector::{clock_controls, fast_clock, toggling_label};
 
 mod library;
-mod lint;
 
 mod keycapture;
 pub mod mcp;
 mod memory;
 mod model_inspector;
 use canvas::region::{self, Region, Transform};
-mod routing;
 mod screenshot;
 use screenshot::Snapshot;
 mod shortcuts;

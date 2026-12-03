@@ -1,0 +1,15 @@
+[package]
+name = "logicraft-schematic"
+version = "0.1.0"
+edition = "2024"
+license = "MIT AND GPL-2.0-or-later"
+description = "Geometry, layout checks, and routing for Logicraft schematics"
+
+[dependencies]
+logicraft-circuit = { path = "../logicraft-circuit" }
+
+[dev-dependencies]
+logicraft-digital = { path = "../logicraft-digital" }
+
+[lints]
+workspace = true

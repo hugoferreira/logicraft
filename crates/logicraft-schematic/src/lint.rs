@@ -1,13 +1,11 @@
-//! Readability checks over a digital schematic. [Rules](../../docs/diagram-lint.md)
-use super::{Circuit, GRID, Kind, Node, Point};
-use crate::circuit::Wire;
-use crate::circuit::Pin;
-use crate::render::paint::local_bounds;
+//! Readability checks over a digital schematic. [Rules](../../../docs/diagram-lint.md)
+use crate::geometry::digital_local_bounds;
+use logicraft_circuit::circuit::{Circuit, GRID, Kind, Node, Pin, Point, Wire};
 use std::collections::{HashMap, HashSet};
 
 /// A rule of the schematic lint, named by its identifier in the rule list.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
-pub(super) enum Rule {
+pub enum Rule {
     /// G1: two component bodies intersect.
     BodyOverlap,
     /// G2: a wire runs through a component body or a tunnel label.
@@ -39,7 +37,7 @@ pub(super) enum Rule {
 }
 
 impl Rule {
-    pub(super) fn id(self) -> &'static str {
+    pub fn id(self) -> &'static str {
         match self {
             Self::BodyOverlap => "G1",
             Self::WireThroughBody => "G2",
@@ -60,7 +58,7 @@ impl Rule {
 
     /// Whether the defect makes part of the schematic unreadable or
     /// ambiguous. The other rules report what makes it harder to read.
-    pub(super) fn is_error(self) -> bool {
+    pub fn is_error(self) -> bool {
         matches!(
             self,
             Self::BodyOverlap | Self::WireThroughBody | Self::DanglingWire | Self::PinOnWire
@@ -69,21 +67,21 @@ impl Rule {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub(super) struct Finding {
-    pub(super) rule: Rule,
+pub struct Finding {
+    pub rule: Rule,
     /// A point of the schematic that shows the problem.
-    pub(super) at: Point,
-    pub(super) components: Vec<usize>,
-    pub(super) wire: Option<usize>,
-    pub(super) message: String,
+    pub at: Point,
+    pub components: Vec<usize>,
+    pub wire: Option<usize>,
+    pub message: String,
 }
 
 /// An axis-aligned box in circuit units, with `min` at or below `max` on
 /// both axes.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) struct Bounds {
-    pub(super) min: Point,
-    pub(super) max: Point,
+pub struct Bounds {
+    pub min: Point,
+    pub max: Point,
 }
 
 /// A wire may overlap a body by this much where it meets a pin.
@@ -110,13 +108,13 @@ impl Bounds {
         }
     }
 
-    pub(super) fn grow(self, by: i32) -> Self {
+    pub fn grow(self, by: i32) -> Self {
         self.shrink(-by)
     }
 
     /// Whether a wire from `from` to `to` would run through the box, beyond
     /// the reach of a pin on its edge.
-    pub(super) fn blocks(self, from: Point, to: Point) -> bool {
+    pub fn blocks(self, from: Point, to: Point) -> bool {
         self.shrink(2).covered(from, to) > PIN_REACH
     }
 
@@ -126,7 +124,7 @@ impl Bounds {
         self.within_clearance(from, to) && !self.blocks(from, to)
     }
 
-    pub(super) fn blocks_or_crowds(self, from: Point, to: Point) -> bool {
+    pub(crate) fn blocks_or_crowds(self, from: Point, to: Point) -> bool {
         self.blocks(from, to) || self.within_clearance(from, to)
     }
 
@@ -145,7 +143,7 @@ impl Bounds {
         }
     }
 
-    pub(super) fn intersects(self, other: Self) -> bool {
+    pub fn intersects(self, other: Self) -> bool {
         self.min.0 < other.max.0
             && other.min.0 < self.max.0
             && self.min.1 < other.max.1
@@ -154,7 +152,7 @@ impl Bounds {
 
     /// Length of the part of an axis-aligned segment inside the box. Zero for
     /// a diagonal segment.
-    pub(super) fn covered(self, from: Point, to: Point) -> i32 {
+    fn covered(self, from: Point, to: Point) -> i32 {
         let span = |a: i32, b: i32, low: i32, high: i32| a.max(b).min(high) - a.min(b).max(low);
         if from.1 == to.1 && self.min.1 < from.1 && from.1 < self.max.1 {
             span(from.0, to.0, self.min.0, self.max.0).max(0)
@@ -204,7 +202,7 @@ fn orthogonal_cells(wire: Wire, margin: i32) -> impl Iterator<Item = (i32, i32)>
 }
 
 /// Whether two axis-aligned segments cross at a point inside both.
-pub(super) fn crossing(a: Wire, b: Wire) -> bool {
+pub fn crossing(a: Wire, b: Wire) -> bool {
     crossing_at(a, b).is_some()
 }
 
@@ -224,11 +222,11 @@ fn crossing_at(a: Wire, b: Wire) -> Option<Point> {
 
 /// The box a component is drawn in, with a tunnel's label. `None` for
 /// annotations, which may frame or sit under other parts.
-pub(super) fn body(node: &Node) -> Option<Bounds> {
-    if matches!(node.kind, Kind::Note | Kind::Rectangle) {
+pub fn body(node: &Node) -> Option<Bounds> {
+    if matches!(node.kind, Kind::Note | Kind::Rectangle | Kind::Analog(_)) {
         return None;
     }
-    let (first, second) = local_bounds(node);
+    let (first, second) = digital_local_bounds(node);
     Some(Bounds::of(node.transform(first), node.transform(second)))
 }
 
@@ -250,7 +248,7 @@ fn pin_exit(node: &Node, bounds: Bounds, pin: &Pin, at: Point) -> Point {
 /// Pins of annotations, and a point where pins disagree, are left out.
 ///
 /// Time and space O(P) for P pins.
-pub(super) fn pin_exits(circuit: &Circuit) -> HashMap<Point, Point> {
+pub fn pin_exits(circuit: &Circuit) -> HashMap<Point, Point> {
     let mut exits = HashMap::new();
     let mut contested = HashSet::new();
     for node in &circuit.nodes {
@@ -332,7 +330,13 @@ impl SymmetricInputs<'_> {
                 let other = if a == at { b } else { a };
                 let Point(x, y) = other - at;
                 if Point(x.signum(), y.signum()) == exit {
-                    inputs.push(InputLead { pin: pin_index, at, exit, wire: index, other });
+                    inputs.push(InputLead {
+                        pin: pin_index,
+                        at,
+                        exit,
+                        wire: index,
+                        other,
+                    });
                 }
             }
             let mut reported = HashSet::new();
@@ -439,7 +443,7 @@ impl SymmetricInputs<'_> {
 /// single pin off their axis, each checked against every body. G counts the
 /// group pins visited across all supply checks. R8 adds Q input-pair checks
 /// and V local visits for plausible swaps. Runs on request.
-pub(super) fn lint(circuit: &Circuit) -> Vec<Finding> {
+pub fn lint(circuit: &Circuit) -> Vec<Finding> {
     let mut findings = Vec::new();
     if circuit.analog.is_some() {
         return findings;
@@ -730,9 +734,11 @@ pub(super) fn lint(circuit: &Circuit) -> Vec<Finding> {
         let (Some(pin), None) = (own.next(), own.next()) else {
             continue;
         };
-        let (&[first, second], Some(&exit), Some(&[_])) =
-            (group_pins(pin), exits.get(&pin), ends.get(&pin).map(Vec::as_slice))
-        else {
+        let (&[first, second], Some(&exit), Some(&[_])) = (
+            group_pins(pin),
+            exits.get(&pin),
+            ends.get(&pin).map(Vec::as_slice),
+        ) else {
             continue;
         };
         let peer = if first == pin { second } else { first };
@@ -757,10 +763,7 @@ pub(super) fn lint(circuit: &Circuit) -> Vec<Finding> {
                 at: pin,
                 components: vec![index],
                 wire: None,
-                message: format!(
-                    "{} could be level with the pin it joins",
-                    describe(node)
-                ),
+                message: format!("{} could be level with the pin it joins", describe(node)),
             });
         }
     }
@@ -791,19 +794,17 @@ pub(super) fn lint(circuit: &Circuit) -> Vec<Finding> {
                     at: two.pos,
                     components: vec![first, second],
                     wire: None,
-                    message: format!(
-                        "{} and {} are almost aligned",
-                        describe(one),
-                        describe(two)
-                    ),
+                    message: format!("{} and {} are almost aligned", describe(one), describe(two)),
                 });
             }
         }
     }
 
     for (index, node) in circuit.nodes.iter().enumerate() {
-        let (Some(body), true) = (bodies[index], matches!(node.kind, Kind::Ground | Kind::Power))
-        else {
+        let (Some(body), true) = (
+            bodies[index],
+            matches!(node.kind, Kind::Ground | Kind::Power),
+        ) else {
             continue;
         };
         let Some((_, pin)) = node.positioned_pins().next() else {
@@ -851,13 +852,13 @@ pub(super) fn lint(circuit: &Circuit) -> Vec<Finding> {
 
 /// Totals that let two layouts of one circuit be compared.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub(super) struct Metrics {
+pub struct Metrics {
     /// Corners where two wires meet at a right angle away from any pin.
-    pub(super) bends: usize,
+    pub bends: usize,
     /// Points where two wires cross without joining.
-    pub(super) crossings: usize,
+    pub crossings: usize,
     /// Total wire length in circuit units.
-    pub(super) wire_length: i64,
+    pub wire_length: i64,
 }
 
 /// Bends, crossings and wire length of a digital schematic.
@@ -865,7 +866,7 @@ pub(super) struct Metrics {
 /// Expected O(P + W + C + K) time and O(P + W + C + J) space for P pins,
 /// W wires, C wire-to-cell entries, K candidate pair visits and J distinct
 /// crossing pairs. Runs on request.
-pub(super) fn metrics(circuit: &Circuit) -> Metrics {
+pub fn metrics(circuit: &Circuit) -> Metrics {
     let mut metrics = Metrics::default();
     let pins: HashSet<Point> = circuit
         .nodes
@@ -908,6 +909,23 @@ pub(super) fn metrics(circuit: &Circuit) -> Metrics {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn rotated_mirrored_body_uses_the_same_local_extent() {
+        let mut gate = Node::new(Kind::And, Point(100, 60), "");
+        assert_eq!(digital_local_bounds(&gate), (Point(8, -10), Point(52, 50)));
+        assert_eq!(
+            body(&gate).map(|bounds| (bounds.min, bounds.max)),
+            Some((Point(108, 50), Point(152, 110)))
+        );
+
+        gate.rotation = 1;
+        gate.mirrored = true;
+        assert_eq!(
+            body(&gate).map(|bounds| (bounds.min, bounds.max)),
+            Some((Point(50, 8), Point(110, 52)))
+        );
+    }
 
     fn crossed_inputs(kind: Kind) -> (Circuit, [Point; 3]) {
         let gate = Node::new(kind, Point(360, 0), "Carry");
@@ -965,7 +983,7 @@ mod tests {
             assert_eq!(found[0].wire, Some(1));
             assert!(!found[0].rule.is_error());
             assert!(found[0].message.contains("input pins 0 and 1 on Carry"));
-            let table = crate::sim::TruthTable::analyze(&circuit).unwrap();
+            let table = logicraft_digital::sim::TruthTable::analyze(&circuit).unwrap();
             assert_eq!(metrics(&circuit).crossings, 1);
 
             let before = Point(start.0 - GRID, lower.1);
@@ -985,7 +1003,9 @@ mod tests {
                 finding.rule != Rule::CrossedSymmetricInputs && !finding.rule.is_error()
             }));
             assert_eq!(
-                crate::sim::TruthTable::analyze(&circuit).unwrap().rows,
+                logicraft_digital::sim::TruthTable::analyze(&circuit)
+                    .unwrap()
+                    .rows,
                 table.rows
             );
         }
@@ -1072,7 +1092,10 @@ mod tests {
         };
         let findings = lint(&circuit);
         assert!(findings.iter().all(|finding| !finding.rule.is_error()));
-        let found: Vec<_> = findings.iter().map(|finding| (finding.rule, finding.at)).collect();
+        let found: Vec<_> = findings
+            .iter()
+            .map(|finding| (finding.rule, finding.at))
+            .collect();
         assert_eq!(
             found,
             [
@@ -1110,7 +1133,10 @@ mod tests {
     }
 
     fn rules(circuit: &Circuit) -> Vec<Rule> {
-        lint(circuit).into_iter().map(|finding| finding.rule).collect()
+        lint(circuit)
+            .into_iter()
+            .map(|finding| finding.rule)
+            .collect()
     }
 
     #[test]
@@ -1134,11 +1160,15 @@ mod tests {
         assert_eq!(lint(&tidy), []);
 
         let mut overlapping = tidy.clone();
-        overlapping.nodes.push(Node::new(Kind::And, Point(GRID, 0), "H"));
+        overlapping
+            .nodes
+            .push(Node::new(Kind::And, Point(GRID, 0), "H"));
         assert!(rules(&overlapping).contains(&Rule::BodyOverlap));
 
         let mut crossing = tidy.clone();
-        crossing.wires.push(Wire(Point(-200, GRID), Point(200, GRID)));
+        crossing
+            .wires
+            .push(Wire(Point(-200, GRID), Point(200, GRID)));
         assert!(rules(&crossing).contains(&Rule::WireThroughBody));
 
         let mut dangling = tidy.clone();
@@ -1149,10 +1179,16 @@ mod tests {
 
         let mut passing = tidy.clone();
         passing.wires[0] = Wire(Point(-200, pins[0].1), Point(-100, pins[0].1));
-        passing.wires.push(Wire(Point(-100, pins[0].1), Point(-100, 300)));
+        passing
+            .wires
+            .push(Wire(Point(-100, pins[0].1), Point(-100, 300)));
         passing.wires.push(Wire(Point(-100, 300), Point(-100, 400)));
-        passing.nodes.push(Node::new(Kind::Output, Point(-100, 400), "Tap"));
-        passing.nodes.push(Node::new(Kind::Input, Point(-100, 200), "Stray"));
+        passing
+            .nodes
+            .push(Node::new(Kind::Output, Point(-100, 400), "Tap"));
+        passing
+            .nodes
+            .push(Node::new(Kind::Input, Point(-100, 200), "Stray"));
         assert!(rules(&passing).contains(&Rule::PinOnWire));
     }
 
@@ -1174,7 +1210,7 @@ mod tests {
 
     #[test]
     fn a_head_on_wire_can_reach_an_inset_select_pin() {
-        use crate::examples::Example;
+        use logicraft_circuit::examples::Example;
 
         for example in [Example::Router, Example::Decoder] {
             let circuit = example.circuit();
@@ -1203,7 +1239,11 @@ mod tests {
         };
         let findings = lint(&circuit);
         assert_eq!(findings.len(), size * (size - 1) / 2);
-        assert!(findings.iter().all(|finding| finding.rule == Rule::BodyOverlap));
+        assert!(
+            findings
+                .iter()
+                .all(|finding| finding.rule == Rule::BodyOverlap)
+        );
         assert_eq!(findings, lint(&circuit));
     }
 
@@ -1233,7 +1273,7 @@ mod tests {
     /// behave on circuits drawn by hand. Run with `--nocapture` to print them.
     #[test]
     fn built_in_examples_are_linted_without_panicking() {
-        for (group, examples) in crate::examples::Example::GROUPS {
+        for (group, examples) in logicraft_circuit::examples::Example::GROUPS {
             for example in *examples {
                 let circuit = example.circuit();
                 let mut counts = std::collections::BTreeMap::new();

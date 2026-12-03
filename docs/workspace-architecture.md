@@ -14,7 +14,8 @@ responsibility and can be built and tested with `cargo test -p <package>`. The t
 | `logicraft-analog` | Device equations, analog topology and stamping, matrix kernels, integration, and numerical samples. | Circuit |
 | `logicraft-trace` | Packed digital rows and history, UART/I²C/SPI decoding, timestamped measurements, and VCD export. | Circuit |
 | `logicraft-runtime` | Real-time scheduling, commands and frames, trigger retention, audio output, and live peripheral I/O. | Circuit, Digital, Analog, Trace |
-| `logic-workbench` | Desktop startup, editing, rendering, inspectors, scope controls, example browsing, screenshots, and the MCP tools. | Circuit, Formats, Digital, Analog, Trace, Runtime, MCP server |
+| `logicraft-schematic` | Digital schematic geometry, layout checks, and orthogonal routing. | Circuit |
+| `logic-workbench` | Desktop startup, editing, rendering, inspectors, scope controls, example browsing, screenshots, and the MCP tools. | Circuit, Formats, Digital, Analog, Trace, Runtime, Schematic, MCP server |
 | `solidcraft-mcp-server` | Vendored from SolidCraft. JSON-RPC, the MCP lifecycle, argument checks, and the loopback HTTP transport. | None |
 | `logicraft-test-support` | Shared synthetic circuit fixtures and temporary test file trees. | Circuit |
 
