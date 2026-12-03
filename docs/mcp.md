@@ -228,8 +228,12 @@ at the reported revision.
 
 Give `author` components with unique IDs and native component properties.
 Declare each net by ID and two or more `{component,pin}` terminals. Components
-can use an inferred position, a row and column, or an exact position. Use
-`column_gap` and `row_gap` in grid steps to allow more routing room.
+can use an inferred position, a row and column, or an exact position.
+Free terminal connectors align with their connected pins wherever there is
+room. Shared output columns leave space for shorter signal paths.
+Column spacing uses the drawn widths of the neighbouring columns. Use
+`column_gap` and `row_gap` in grid steps to allow more routing room. An
+inferred placement can fall back to a roomier layout if compact routing fails.
 
 ```json
 {"components":[{"id":"A","kind":"input"},{"id":"Y","kind":"output"}],"nets":[{"id":"signal","pins":[{"component":"A"},{"component":"Y"}]}]}

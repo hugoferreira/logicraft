@@ -4,7 +4,7 @@ use crate::circuit::topology::{Connectivity, ExpandedCircuit, ROOT_SCOPE};
 use crate::circuit::{Circuit, GRID, Kind, Node, Point, Wire};
 use crate::workbench::{Workbench, lint, routing};
 use serde_json::{Value, json};
-use std::collections::{BTreeSet, HashMap, VecDeque};
+use std::collections::{BTreeMap, BTreeSet, HashMap, VecDeque};
 
 struct LayoutPart {
     exact: Option<Point>,
@@ -108,27 +108,26 @@ impl Workbench {
                 terminals,
             });
         }
-        let column_gap = spacing(args, "column_gap", 10)?;
+        let column_gap = spacing(args, "column_gap", 5)?;
         let row_gap = spacing(args, "row_gap", 5)?;
-        place(&mut draft, &layout, &nets, column_gap, row_gap)?;
+        let mut blocked = place_and_route(&mut draft, &layout, &nets, column_gap, row_gap, true)?;
+        if blocked.is_some() && layout.iter().any(|part| part.exact.is_none()) {
+            // Use the roomier uniform layout when compact placement leaves a
+            // congested channel. Explicit positions stay fixed in both passes.
+            let fallback_gap = if args.get("column_gap").is_some() {
+                column_gap
+            } else {
+                10 * GRID
+            };
+            blocked = place_and_route(&mut draft, &layout, &nets, fallback_gap, row_gap, false)?;
+        }
         let positions: Vec<_> = entries.iter().zip(&draft.nodes).enumerate().map(|(index, (entry,node))| {
             json!({"id":entry["id"],"index":index,"at":[node.pos.0,node.pos.1]})
         }).collect();
-        if let Some(finding) = lint::lint(&draft)
-            .into_iter()
-            .find(|finding| finding.rule.is_error())
-        {
+        if let Some(diagnostic) = blocked {
             return Ok(
                 json!({"applied":false,"safe_to_apply":false,"revision":revision,
-                "positions":positions,"diagnostics":[{"code":finding.rule.id(),"message":finding.message,
-                    "components":finding.components,"at":[finding.at.0,finding.at.1]}]}),
-            );
-        }
-        if let Err(net) = route_nets(&mut draft, &nets) {
-            return Ok(
-                json!({"applied":false,"safe_to_apply":false,"revision":revision,
-                "positions":positions,"diagnostics":[{"code":"blockedRoute","net":net.id,
-                    "message":"Increase spacing or give the terminals more room through row and column constraints."}]}),
+                "positions":positions,"diagnostics":[diagnostic]}),
             );
         }
         let mut diagnostics = Vec::new();
@@ -155,6 +154,31 @@ impl Workbench {
             "diagnostics":diagnostics}),
         )
     }
+}
+
+fn place_and_route(
+    circuit: &mut Circuit,
+    layout: &[LayoutPart],
+    nets: &[Net],
+    column_gap: i32,
+    row_gap: i32,
+    compact: bool,
+) -> Result<Option<Value>, String> {
+    circuit.wires.clear();
+    place(circuit, layout, nets, column_gap, row_gap, compact)?;
+    if let Some(finding) = lint::lint(circuit)
+        .into_iter()
+        .find(|finding| finding.rule.is_error())
+    {
+        return Ok(Some(
+            json!({"code":finding.rule.id(),"message":finding.message,
+            "components":finding.components,"at":[finding.at.0,finding.at.1]}),
+        ));
+    }
+    Ok(route_nets(circuit, nets).err().map(|net| {
+        json!({"code":"blockedRoute","net":net.id,
+            "message":"Increase spacing or give the terminals more room through row and column constraints."})
+    }))
 }
 
 fn layout_index(value: Option<Value>) -> Result<Option<usize>, String> {
@@ -188,15 +212,15 @@ fn output(node: &Node, pin: usize) -> bool {
 /// Layer the acyclic part of the graph by signal flow. Cycles retain their
 /// last assigned layer and can be separated by explicit constraints. Runtime
 /// is O((N + E) log N + T × P), for N components, T terminals, at most
-/// P pins per component and E driver-to-load edges. Aligning Q output
-/// terminals adds O(Q × (N + P)) collision checks.
-/// Space holds the graph and one occupied-row entry per component.
+/// P pins per component and E driver-to-load edges, in addition to terminal
+/// alignment. Space holds the graph and one occupied-row entry per component.
 fn place(
     circuit: &mut Circuit,
     layout: &[LayoutPart],
     nets: &[Net],
     column_gap: i32,
     row_gap: i32,
+    compact: bool,
 ) -> Result<(), String> {
     let count = circuit.nodes.len();
     let mut outgoing = vec![BTreeSet::new(); count];
@@ -245,31 +269,77 @@ fn place(
             columns[id] = next.saturating_sub(1);
         }
     }
-    let padded = |extent: i32| (extent + GRID - 1).div_euclid(GRID) * GRID;
-    let mut body_width = 0;
-    let mut body_height = 0;
-    for node in &circuit.nodes {
-        if let Some(bounds) = lint::body(node) {
-            body_width = body_width.max(
-                2 * (bounds.max.0 - node.pos.0)
-                    .abs()
-                    .max((bounds.min.0 - node.pos.0).abs()),
-            );
-            body_height = body_height.max(
-                2 * (bounds.max.1 - node.pos.1)
-                    .abs()
-                    .max((bounds.min.1 - node.pos.1).abs()),
-            );
+    if compact {
+        // Put free output connectors in the same right-hand column. A
+        // shorter logical path then has room to stay level with its driver.
+        let last = circuit
+            .nodes
+            .iter()
+            .enumerate()
+            .filter(|(id, node)| node.kind == Kind::Output && layout[*id].exact.is_none())
+            .map(|(id, _)| layout[id].column.unwrap_or(columns[id]))
+            .max()
+            .unwrap_or(0);
+        for (id, node) in circuit.nodes.iter().enumerate() {
+            if node.kind == Kind::Output
+                && layout[id].column.is_none()
+                && layout[id].exact.is_none()
+            {
+                columns[id] = last;
+            }
         }
     }
-    let pitch = (
-        padded(body_width) + column_gap,
-        padded(body_height) + row_gap,
-    );
+    let column = |i: usize| layout[i].column.unwrap_or(columns[i]);
+    let padded = |extent: i32| (extent + GRID - 1).div_euclid(GRID) * GRID;
+    let mut extents = BTreeMap::<usize, (i32, i32)>::new();
+    let mut body_width = 0;
+    let mut body_height = 0;
+    for (id, node) in circuit.nodes.iter().enumerate() {
+        let Some(bounds) = lint::body(node) else {
+            continue;
+        };
+        let extent = (node.pos.0 - bounds.min.0, bounds.max.0 - node.pos.0);
+        body_width = body_width.max(2 * extent.0.max(extent.1));
+        body_height = body_height.max(
+            2 * (bounds.max.1 - node.pos.1)
+                .abs()
+                .max((bounds.min.1 - node.pos.1).abs()),
+        );
+        if layout[id].exact.is_none() {
+            let (left, right) = extents.entry(column(id)).or_default();
+            *left = (*left).max(extent.0);
+            *right = (*right).max(extent.1);
+            for (_, at) in node.positioned_pins() {
+                *left = (*left).max(node.pos.0 - at.0);
+                *right = (*right).max(at.0 - node.pos.0);
+            }
+        }
+    }
+    let mut x = 0_i64;
+    let mut cursor = 0;
+    let mut previous_right = 0;
+    let mut column_x = BTreeMap::new();
+    for (&id, &(left, right)) in &extents {
+        if id != cursor {
+            x += (id - cursor) as i64 * i64::from(column_gap)
+                + i64::from(previous_right + padded(left));
+        } else if column_x.is_empty() {
+            x = 0;
+        }
+        let at = if compact {
+            x
+        } else {
+            id as i64 * i64::from(padded(body_width) + column_gap)
+        };
+        column_x.insert(id, at);
+        cursor = id;
+        previous_right = padded(right);
+    }
+    let row_pitch = padded(body_height) + row_gap;
     let mut occupied = BTreeSet::new();
     for (id, item) in layout.iter().enumerate() {
         if let Some(row) = item.row {
-            let column = item.column.unwrap_or(columns[id]);
+            let column = column(id);
             if !occupied.insert((column, row)) {
                 return Err(format!(
                     "Components share explicit row {row} and column {column}."
@@ -279,23 +349,27 @@ fn place(
     }
     let mut cursors = HashMap::new();
     for (id, item) in layout.iter().enumerate() {
-        let at = if let Some(at) = item.exact {
-            at
-        } else {
-            let column = item.column.unwrap_or(columns[id]);
-            let row = item.row.unwrap_or_else(|| {
-                let cursor = cursors.entry(column).or_insert(0);
-                while !occupied.insert((column, *cursor)) {
-                    *cursor += 1;
-                }
-                *cursor
-            });
-            let x = i32::try_from(column as i64 * i64::from(pitch.0))
-                .map_err(|_| "Column is outside the canvas.")?;
-            let y = i32::try_from(row as i64 * i64::from(pitch.1))
-                .map_err(|_| "Row is outside the canvas.")?;
-            Point(x, y)
-        };
+        let at =
+            if let Some(at) = item.exact {
+                at
+            } else {
+                let column = column(id);
+                let row = item.row.unwrap_or_else(|| {
+                    let cursor = cursors.entry(column).or_insert(0);
+                    while !occupied.insert((column, *cursor)) {
+                        *cursor += 1;
+                    }
+                    *cursor
+                });
+                let x =
+                    i32::try_from(column_x.get(&column).copied().unwrap_or_else(|| {
+                        column as i64 * i64::from(padded(body_width) + column_gap)
+                    }))
+                    .map_err(|_| "Column is outside the canvas.")?;
+                let y = i32::try_from(row as i64 * i64::from(row_pitch))
+                    .map_err(|_| "Row is outside the canvas.")?;
+                Point(x, y)
+            };
         if !routing::on_circuit_grid(at) {
             return Err(format!(
                 "Component {id} would be outside the circuit limits."
@@ -303,38 +377,81 @@ fn place(
         }
         circuit.nodes[id].pos = at;
     }
-    let mut bodies = circuit.nodes.iter().map(lint::body).collect::<Vec<_>>();
+    level_terminals(circuit, layout, nets, compact);
+    Ok(())
+}
+
+/// Try to keep free terminal pin approaches straight. For T net terminals,
+/// N bodies and C alignment candidates, this takes O(T log T + C × N)
+/// time plus pin lookups and O(T + N) scratch.
+fn level_terminals(circuit: &mut Circuit, layout: &[LayoutPart], nets: &[Net], compact: bool) {
+    let exits = compact.then(|| lint::pin_exits(circuit));
+    let mut targets = vec![Vec::new(); circuit.nodes.len()];
     for net in nets {
-        let [a, b] = net.terminals.as_slice() else {
+        let mut drivers = net
+            .terminals
+            .iter()
+            .filter(|&&(id, pin)| output(&circuit.nodes[id], pin));
+        let (Some(&driver), None) = (drivers.next(), drivers.next()) else {
             continue;
         };
-        for (&(id, index), &driver) in [(a, b), (b, a)] {
-            if circuit.nodes[id].kind != Kind::Output
-                || layout[id].row.is_some()
-                || layout[id].exact.is_some()
-                || !output(&circuit.nodes[driver.0], driver.1)
+        let from = terminal(circuit, driver);
+        for &load in net.terminals.iter().filter(|&&pin| pin != driver) {
+            let to = terminal(circuit, load);
+            let is_output = circuit.nodes[load.0].kind == Kind::Output;
+            if !compact {
+                if is_output && net.terminals.len() == 2 {
+                    targets[load.0].push((0, from.1 - to.1));
+                }
+                continue;
+            }
+            let exits = exits.as_ref().unwrap();
+            if from.0 >= to.0
+                || exits.get(&from) != Some(&Point(1, 0))
+                || exits.get(&to) != Some(&Point(-1, 0))
             {
                 continue;
             }
-            let delta = terminal(circuit, driver).1 - terminal(circuit, (id, index)).1;
-            let node = &mut circuit.nodes[id];
-            let original = node.pos;
-            node.pos.1 += delta;
-            let body = lint::body(node);
-            if !routing::on_circuit_grid(node.pos)
-                || body.is_some_and(|bounds| {
-                    bodies.iter().enumerate().any(|(other, body)| {
-                        other != id && body.is_some_and(|b| b.intersects(bounds))
-                    })
-                })
-            {
-                node.pos = original;
-            } else {
-                bodies[id] = body;
+            if is_output {
+                targets[load.0].push((to.0 - from.0, from.1 - to.1));
+            } else if matches!(circuit.nodes[driver.0].kind, Kind::Input | Kind::Clock) {
+                targets[driver.0].push((to.0 - from.0, to.1 - from.1));
             }
         }
     }
-    Ok(())
+    let mut bodies: Vec<_> = circuit.nodes.iter().map(lint::body).collect();
+    for choices in &mut targets {
+        choices.sort_by_key(|&(run, delta)| (run, delta.abs(), delta));
+    }
+    // A neighbour may vacate a row when it moves to its own connected pin.
+    // Give a blocked connector a second chance after that neighbour moves.
+    let mut moved = vec![false; circuit.nodes.len()];
+    for _ in 0..if compact { 2 } else { 1 } {
+        for (id, choices) in targets.iter().enumerate() {
+            if moved[id] || layout[id].exact.is_some() || layout[id].row.is_some() {
+                continue;
+            }
+            for &(_, delta) in choices {
+                let node = &mut circuit.nodes[id];
+                let original = node.pos;
+                node.pos.1 += delta;
+                let body = lint::body(node);
+                if !routing::on_circuit_grid(node.pos)
+                    || body.is_some_and(|bounds| {
+                        bodies.iter().enumerate().any(|(other, body)| {
+                            other != id && body.is_some_and(|b| b.intersects(bounds))
+                        })
+                    })
+                {
+                    node.pos = original;
+                } else {
+                    bodies[id] = body;
+                    moved[id] = true;
+                    break;
+                }
+            }
+        }
+    }
 }
 
 fn terminal(circuit: &Circuit, (id, pin): (usize, usize)) -> Point {
@@ -388,6 +505,18 @@ fn route_nets<'a>(circuit: &mut Circuit, nets: &'a [Net]) -> Result<(), &'a Net>
                 );
                 if middle != a && middle != b {
                     pairs.push((middle, to));
+                }
+                // Leave room to branch near a terminal. With only the
+                // projection and midpoint, a clear junction just past the
+                // pin can be missed when the middle of the trunk is crowded.
+                let step = Point((b.0 - a.0).signum() * GRID, (b.1 - a.1).signum() * GRID);
+                for distance in 1..=3 {
+                    let offset = Point(step.0 * distance, step.1 * distance);
+                    for tap in [a + offset, b - offset] {
+                        if tap != a && tap != b && Wire(a, b).contains(tap) {
+                            pairs.push((tap, to));
+                        }
+                    }
                 }
             }
             pairs.sort_by_key(|&(from, to)| (routing::manhattan(from, to), from, to));

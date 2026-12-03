@@ -166,3 +166,37 @@ fn grouping_preserves_internal_offsets_and_arrange_rejects_a_stale_revision() {
     assert_eq!(s.call("arrange", request.clone())["applied"], true);
     assert!(s.error("arrange", request).contains("revision"));
 }
+
+#[test]
+fn author_compacts_columns_and_levels_terminal_pins() {
+    let mut s = Session::new();
+    s.call("new_circuit", json!({}));
+    let preview = s.call(
+        "author",
+        json!({
+            "components": [
+                {"id":"A","kind":"input"}, {"id":"B","kind":"input"},
+                {"id":"Fast","kind":"buffer","row":2},
+                {"id":"Slow first","kind":"buffer","row":3},
+                {"id":"Slow last","kind":"buffer","row":3},
+                {"id":"SUM","kind":"output"}, {"id":"COUT","kind":"output"}
+            ],
+            "nets": [
+                {"id":"a","pins":[{"component":"A"},{"component":"Fast","pin":0}]},
+                {"id":"b","pins":[{"component":"B"},{"component":"Slow first","pin":0}]},
+                {"id":"forward","pins":[{"component":"Slow first","pin":1},{"component":"Slow last","pin":0}]},
+                {"id":"sum","pins":[{"component":"Fast","pin":1},{"component":"SUM"}]},
+                {"id":"carry","pins":[{"component":"Slow last","pin":1},{"component":"COUT"}]}
+            ]
+        }),
+    );
+    assert_eq!(preview["safe_to_apply"], true, "{preview}");
+    assert_eq!(preview["diagnostics"], json!([]), "{preview}");
+    let at = |index: usize| &preview["positions"][index]["at"];
+    assert_eq!(at(0)[1], at(2)[1], "{preview}");
+    assert_eq!(at(1)[1], at(3)[1], "{preview}");
+    assert_eq!(at(5)[0], at(6)[0], "{preview}");
+    assert_eq!(preview["metrics"]["crossings"], 0, "{preview}");
+    assert_eq!(preview["metrics"]["bends"], 0, "{preview}");
+    assert!(at(6)[0].as_i64().unwrap() <= 600, "{preview}");
+}
