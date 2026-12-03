@@ -136,6 +136,14 @@ pub enum Kind {
 }
 
 impl Kind {
+    /// The logic function is invariant under a permutation of its input pins.
+    pub fn has_interchangeable_inputs(self) -> bool {
+        matches!(
+            self,
+            Self::And | Self::Nand | Self::Or | Self::Nor | Self::Xor | Self::Xnor
+        )
+    }
+
     pub const IO: &[Self] = &[
         Self::Input,
         Self::Button,

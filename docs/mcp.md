@@ -229,11 +229,20 @@ at the reported revision.
 Give `author` components with unique IDs and native component properties.
 Declare each net by ID and two or more `{component,pin}` terminals. Components
 can use an inferred position, a row and column, or an exact position.
+Use `"pin":"auto"` on AND, NAND, OR, NOR, XOR, and XNOR inputs to let
+`author` assign the unreserved inputs. Name outputs and order-sensitive inputs
+by pin name or index. Explicit pins keep their assignments.
 Free terminal connectors align with their connected pins wherever there is
 room. Shared output columns leave space for shorter signal paths.
 Column spacing uses the drawn widths of the neighbouring columns. Use
 `column_gap` and `row_gap` in grid steps to allow more routing room. An
 inferred placement can fall back to a roomier layout if compact routing fails.
+For small schematics with crossings or lint findings, `author` tries a bounded
+set of routing and placement alternatives. It limits extra width and preserves
+the warning count of a viable compact draft or improves it. Within those
+limits, it favors fewer crossings, fewer lint findings, a smaller horizontal
+span, fewer bends, and shorter wires, in that order. The resulting connections
+are checked against the declared nets.
 
 ```json
 {"components":[{"id":"A","kind":"input"},{"id":"Y","kind":"output"}],"nets":[{"id":"signal","pins":[{"component":"A"},{"component":"Y"}]}]}

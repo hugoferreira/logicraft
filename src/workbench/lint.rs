@@ -307,10 +307,7 @@ impl SymmetricInputs<'_> {
         findings: &mut Vec<Finding>,
     ) {
         for (component, node) in self.circuit.nodes.iter().enumerate() {
-            if !matches!(
-                node.kind,
-                Kind::And | Kind::Nand | Kind::Or | Kind::Nor | Kind::Xor | Kind::Xnor
-            ) {
+            if !node.kind.has_interchangeable_inputs() {
                 continue;
             }
             let mut inputs = Vec::new();

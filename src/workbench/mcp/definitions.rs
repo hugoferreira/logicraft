@@ -329,14 +329,14 @@ fn build_catalog() -> Vec<Value> {
         tool(
             "author",
             "Author a digital schematic from named components and nets",
-            "Preview a schematic from native component kinds and named terminals. Components each have an id, kind, and optional row, column, or at placement. Nets each have an id and a list of component-and-pin references. Apply with the returned expected_revision after any needed spacing changes.",
+            "Preview a schematic from native component kinds and named terminals. Components each have an id, kind, and optional row, column, or at placement. Nets each have an id and a list of component-and-pin references. Use pin auto on interchangeable gate inputs to let the router choose their order. Apply with the returned expected_revision after reviewing the draft.",
             object(json!({
                 "components":list("Parts with an id, kind, optional placement and native properties", json!({"type":"object"})),
                 "nets":list("Named nets connecting component IDs and pins", object(json!({
                     "id":string("Unique net ID"),
                     "pins":list("Terminals on this net", object(json!({
                         "component":string("Declared component ID"),
-                        "pin":{"description":"Pin name or index. Omit for a one-pin component."},
+                        "pin":{"description":"Pin name or index. Omit for a one-pin component. Use the string auto to delegate an AND, NAND, OR, NOR, XOR or XNOR input; name the output explicitly."},
                     }), &["component"])),
                 }), &["id","pins"])),
                 "column_gap":integer("Minimum gap between columns in grid steps, default 5"),

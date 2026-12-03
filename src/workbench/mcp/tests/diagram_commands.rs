@@ -200,3 +200,93 @@ fn author_compacts_columns_and_levels_terminal_pins() {
     assert_eq!(preview["metrics"]["bends"], 0, "{preview}");
     assert!(at(6)[0].as_i64().unwrap() <= 600, "{preview}");
 }
+
+#[test]
+fn author_delegates_gate_pins_and_routes_a_crossing_free_full_adder() {
+    use crate::circuit::Wire;
+
+    let mut s = Session::new();
+    let mut intent: serde_json::Value = serde_json::from_str(include_str!(
+        "../../../../evals/experiments/author-routing/full-adder-request.json"
+    ))
+    .unwrap();
+    for net in intent["nets"].as_array_mut().unwrap() {
+        for pin in net["pins"].as_array_mut().unwrap() {
+            if matches!(pin["pin"].as_u64(), Some(0 | 1)) {
+                pin["pin"] = json!("auto");
+            }
+        }
+    }
+    let preview = s.call("author", intent.clone());
+    assert_eq!(preview["safe_to_apply"], true, "{preview}");
+    assert_eq!(preview["diagnostics"], json!([]), "{preview}");
+    assert_eq!(preview["metrics"]["crossings"], 0, "{preview}");
+    intent["expected_revision"] = preview["revision"].clone();
+    let applied = s.call("author", intent);
+    assert_eq!(applied["applied"], true, "{applied}");
+    assert_eq!(applied["positions"], preview["positions"]);
+    assert_eq!(applied["metrics"], preview["metrics"]);
+
+    let circuit = &s.editor.circuit;
+    let pin = |node: usize, index| circuit.nodes[node].positioned_pins().nth(index).unwrap().1;
+    let (sum_from, sum_to) = (pin(5, 2), pin(8, 0));
+    assert_eq!(sum_from.1, sum_to.1);
+    assert!(circuit.wires.contains(&Wire(sum_from, sum_to)));
+    assert!(pin(9, 0).1 > sum_to.1);
+    assert!(sum_to.0 - pin(0, 0).0 <= 960);
+    assert!([pin(3, 0).1, pin(3, 1).1].contains(&pin(1, 0).1));
+    assert!([pin(5, 0).1, pin(5, 1).1].contains(&pin(2, 0).1));
+
+    let table = s.call("truth_table", json!({}));
+    let rows = table["rows"].as_array().unwrap();
+    assert_eq!(rows.len(), 8);
+    for row in rows {
+        let sum = row[0]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|&value| value == "1")
+            .count();
+        assert_eq!(
+            row[1],
+            json!([(sum % 2).to_string(), (sum / 2).to_string()])
+        );
+    }
+    assert_eq!(s.call("list_issues", json!({}))["count"], 0);
+}
+
+#[test]
+fn author_reserves_explicit_pins_before_assigning_automatic_inputs() {
+    use crate::circuit::topology::{Connectivity, ExpandedCircuit, ROOT_SCOPE};
+
+    let mut s = Session::new();
+    let mut intent = json!({
+        "components":[{"id":"A","kind":"input"},{"id":"B","kind":"input"},
+                      {"id":"Gate","kind":"xor"},{"id":"Y","kind":"output"}],
+        "nets":[{"id":"a","pins":[{"component":"A"},{"component":"Gate","pin":"auto"}]},
+                {"id":"b","pins":[{"component":"B"},{"component":"Gate","pin":0}]},
+                {"id":"y","pins":[{"component":"Gate","pin":2},{"component":"Y"}]}]
+    });
+    let mut overbooked = intent.clone();
+    overbooked["nets"][0]["pins"]
+        .as_array_mut()
+        .unwrap()
+        .push(json!({"component":"Gate","pin":"auto"}));
+    assert!(
+        s.error("author", overbooked)
+            .contains("too few free interchangeable inputs")
+    );
+
+    let preview = s.call("author", intent.clone());
+    intent["expected_revision"] = preview["revision"].clone();
+    assert_eq!(s.call("author", intent)["applied"], true);
+    let circuit = &s.editor.circuit;
+    let connectivity = Connectivity::new(&ExpandedCircuit::new(circuit));
+    let net = |node: usize, index| {
+        let at = circuit.nodes[node].positioned_pins().nth(index).unwrap().1;
+        connectivity.points[&(ROOT_SCOPE, at)]
+    };
+    assert_eq!(net(0, 0), net(2, 1));
+    assert_eq!(net(1, 0), net(2, 0));
+    assert_ne!(net(0, 0), net(1, 0));
+}

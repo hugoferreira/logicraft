@@ -201,7 +201,7 @@ impl Router {
 
     /// For a fixed number of orthogonal legs, inspection is expected O(C)
     /// time and space for C visited index entries, including wide objects.
-    fn path_cost(&self, circuit: &Circuit, path: &[Point]) -> Option<i32> {
+    fn path_cost(&self, circuit: &Circuit, path: &[Point]) -> Option<(i32, i32)> {
         let from = path[0];
         let to = *path.last()?;
         let legs: Vec<_> = path.windows(2).map(|leg| Wire(leg[0], leg[1])).collect();
@@ -216,6 +216,7 @@ impl Router {
             return None;
         }
         let mut cost = 0;
+        let mut crossings = 0;
         let start_stub = self.stub(from);
         let end_stub = self.stub(to);
         for (i, &leg @ Wire(a, b)) in legs.iter().enumerate() {
@@ -246,11 +247,11 @@ impl Router {
                     return None;
                 }
                 if lint::crossing(leg, candidate) {
-                    cost += 4 * GRID;
+                    crossings += 1;
                 }
             }
         }
-        Some(cost + 2 * GRID * (path.len() as i32 - 2))
+        Some((crossings, cost + 2 * GRID * (path.len() as i32 - 2)))
     }
 
     /// Try a fixed number of tracks per pair, preferring head-on approaches.
@@ -261,8 +262,17 @@ impl Router {
         circuit: &Circuit,
         pairs: &[(Point, Point)],
     ) -> Option<Vec<Point>> {
+        self.best_path_with_priority(circuit, pairs, false)
+    }
+
+    pub(super) fn best_path_with_priority(
+        &self,
+        circuit: &Circuit,
+        pairs: &[(Point, Point)],
+        prefer_fewer_crossings: bool,
+    ) -> Option<Vec<Point>> {
         for head_on in [true, false] {
-            let mut best: Option<(i32, Vec<Point>)> = None;
+            let mut best = None::<((i32, i32), Vec<Point>)>;
             for &(from, to) in pairs {
                 let (start, end) = if head_on {
                     (self.stub(from).unwrap_or(from), self.stub(to).unwrap_or(to))
@@ -279,13 +289,21 @@ impl Router {
                         .map(|leg| manhattan(leg[0], leg[1]))
                         .sum::<i32>()
                         + 2 * GRID * (path.len() as i32 - 2);
-                    if best.as_ref().is_some_and(|(least, _)| *least <= minimum) {
+                    if best
+                        .as_ref()
+                        .is_some_and(|(least, _)| *least <= (0, minimum))
+                    {
                         continue;
                     }
-                    if let Some(cost) = self.path_cost(circuit, &path)
-                        && best.as_ref().is_none_or(|(least, _)| cost < *least)
-                    {
-                        best = Some((cost, path));
+                    if let Some((crossings, cost)) = self.path_cost(circuit, &path) {
+                        let score = if prefer_fewer_crossings {
+                            (crossings, cost)
+                        } else {
+                            (0, cost + crossings * 4 * GRID)
+                        };
+                        if best.as_ref().is_none_or(|(least, _)| score < *least) {
+                            best = Some((score, path));
+                        }
                     }
                 }
             }

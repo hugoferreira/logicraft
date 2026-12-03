@@ -12,9 +12,23 @@ struct LayoutPart {
     row: Option<usize>,
 }
 
+#[derive(Clone)]
 struct Net {
     id: String,
     terminals: Vec<(usize, usize)>,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Placement {
+    Compact,
+    Staggered,
+    Uniform,
+}
+
+#[derive(Clone, Copy)]
+struct Gaps {
+    column: i32,
+    row: i32,
 }
 
 impl Workbench {
@@ -70,6 +84,7 @@ impl Workbench {
         let mut names = BTreeSet::new();
         let mut assignments = HashMap::new();
         let mut nets = Vec::with_capacity(declared.len());
+        let mut automatic = vec![Vec::new(); draft.nodes.len()];
         for (index, entry) in declared.iter().enumerate() {
             let id = entry
                 .get("id")
@@ -86,7 +101,8 @@ impl Workbench {
                 .ok_or_else(|| format!("Net `{id}` needs at least two terminals."))?;
             let terminals = pins
                 .iter()
-                .map(|pin| {
+                .enumerate()
+                .map(|(terminal_index, pin)| {
                     let name = pin
                         .get("component")
                         .and_then(Value::as_str)
@@ -94,6 +110,12 @@ impl Workbench {
                     let &component = ids
                         .get(name)
                         .ok_or_else(|| format!("No declared component `{name}`."))?;
+                    if pin.get("pin").and_then(Value::as_str) == Some("auto")
+                        && draft.nodes[component].kind.has_interchangeable_inputs()
+                    {
+                        automatic[component].push((index, terminal_index));
+                        return Ok((component, usize::MAX));
+                    }
                     let pin = super::netlist::pin_number(&draft, component, pin.get("pin"))?;
                     if assignments.insert((component, pin), index).is_some() {
                         return Err(format!(
@@ -108,18 +130,70 @@ impl Workbench {
                 terminals,
             });
         }
-        let column_gap = spacing(args, "column_gap", 5)?;
-        let row_gap = spacing(args, "row_gap", 5)?;
-        let mut blocked = place_and_route(&mut draft, &layout, &nets, column_gap, row_gap, true)?;
+        for (component, requested) in automatic.iter().enumerate() {
+            if requested.is_empty() {
+                continue;
+            }
+            let available: Vec<_> = draft.nodes[component]
+                .positioned_pins()
+                .enumerate()
+                .filter(|&(index, (pin, _))| {
+                    !pin.output && !assignments.contains_key(&(component, index))
+                })
+                .map(|(index, _)| index)
+                .collect();
+            if requested.len() > available.len() {
+                let name = &entries[component]["id"];
+                return Err(format!(
+                    "Component {name} has too few free interchangeable inputs."
+                ));
+            }
+            for (&(net, terminal), pin) in requested.iter().zip(available) {
+                nets[net].terminals[terminal].1 = pin;
+                assignments.insert((component, pin), net);
+            }
+        }
+        let gaps = Gaps {
+            column: spacing(args, "column_gap", 5)?,
+            row: spacing(args, "row_gap", 5)?,
+        };
+        let mut blocked = place_and_route(&mut draft, &layout, &nets, gaps, Placement::Compact)?;
+        let compact_span = horizontal_span(&draft);
         if blocked.is_some() && layout.iter().any(|part| part.exact.is_none()) {
             // Use the roomier uniform layout when compact placement leaves a
             // congested channel. Explicit positions stay fixed in both passes.
             let fallback_gap = if args.get("column_gap").is_some() {
-                column_gap
+                gaps.column
             } else {
                 10 * GRID
             };
-            blocked = place_and_route(&mut draft, &layout, &nets, fallback_gap, row_gap, false)?;
+            blocked = place_and_route(
+                &mut draft,
+                &layout,
+                &nets,
+                Gaps {
+                    column: fallback_gap,
+                    ..gaps
+                },
+                Placement::Uniform,
+            )?;
+        }
+        let terminal_count: usize = nets.iter().map(|net| net.terminals.len()).sum();
+        if draft.nodes.len() <= 64
+            && terminal_count <= 128
+            && let Some((better, optimized_assignments)) = optimize_layout(
+                &draft,
+                blocked.is_none() && verify_nets(&draft, &assignments).is_ok(),
+                &layout,
+                &nets,
+                &automatic,
+                gaps,
+                compact_span,
+            )
+        {
+            draft = better;
+            assignments = optimized_assignments;
+            blocked = None;
         }
         let positions: Vec<_> = entries.iter().zip(&draft.nodes).enumerate().map(|(index, (entry,node))| {
             json!({"id":entry["id"],"index":index,"at":[node.pos.0,node.pos.1]})
@@ -160,12 +234,11 @@ fn place_and_route(
     circuit: &mut Circuit,
     layout: &[LayoutPart],
     nets: &[Net],
-    column_gap: i32,
-    row_gap: i32,
-    compact: bool,
+    gaps: Gaps,
+    placement: Placement,
 ) -> Result<Option<Value>, String> {
     circuit.wires.clear();
-    place(circuit, layout, nets, column_gap, row_gap, compact)?;
+    place(circuit, layout, nets, gaps, placement)?;
     if let Some(finding) = lint::lint(circuit)
         .into_iter()
         .find(|finding| finding.rule.is_error())
@@ -175,10 +248,179 @@ fn place_and_route(
             "components":finding.components,"at":[finding.at.0,finding.at.1]}),
         ));
     }
-    Ok(route_nets(circuit, nets).err().map(|net| {
+    Ok(route_nets(circuit, nets.iter(), false).err().map(|net| {
         json!({"code":"blockedRoute","net":net.id,
             "message":"Increase spacing or give the terminals more room through row and column constraints."})
     }))
+}
+
+type Assignments = HashMap<(usize, usize), usize>;
+
+fn horizontal_span(circuit: &Circuit) -> i32 {
+    let left = circuit
+        .nodes
+        .iter()
+        .map(|node| node.pos.0)
+        .min()
+        .unwrap_or(0);
+    let right = circuit
+        .nodes
+        .iter()
+        .map(|node| node.pos.0)
+        .max()
+        .unwrap_or(0);
+    right - left
+}
+
+fn layout_score(
+    circuit: &Circuit,
+    findings: &[lint::Finding],
+) -> Option<(usize, usize, i32, usize, i64)> {
+    if findings.iter().any(|finding| finding.rule.is_error()) {
+        return None;
+    }
+    let metrics = lint::metrics(circuit);
+    Some((
+        metrics.crossings,
+        findings.len(),
+        horizontal_span(circuit),
+        metrics.bends,
+        metrics.wire_length,
+    ))
+}
+
+/// Try a bounded number of placement and pin variants on small circuits. For
+/// T terminals the ordering and pin setup take O(T log T) time per trial and
+/// O(T) space. A trial also performs one placement, route and layout check.
+fn optimize_layout(
+    baseline: &Circuit,
+    routed: bool,
+    layout: &[LayoutPart],
+    nets: &[Net],
+    automatic: &[Vec<(usize, usize)>],
+    gaps: Gaps,
+    compact_span: i32,
+) -> Option<(Circuit, Assignments)> {
+    let findings = routed.then(|| lint::lint(baseline)).unwrap_or_default();
+    // Leave room for an extra connector while limiting growth from retries.
+    let max_span = compact_span + (compact_span / 3).max(4 * GRID);
+    let mut score = routed
+        .then(|| layout_score(baseline, &findings))
+        .flatten()
+        .filter(|&(_, _, width, _, _)| width <= max_span);
+    let warning_limit = score.map(|(_, warnings, ..)| warnings);
+    if matches!(score, Some((0, 0, ..))) {
+        return None;
+    }
+    let mut best = None;
+    let swaps: Vec<_> = automatic
+        .iter()
+        .enumerate()
+        .filter(|(_, group)| group.len() >= 2)
+        .collect();
+    let suggested = swaps
+        .iter()
+        .enumerate()
+        .filter(|(_, (id, _))| {
+            findings.iter().any(|finding| {
+                finding.rule == lint::Rule::CrossedSymmetricInputs
+                    && finding.components.contains(id)
+            })
+        })
+        .fold(0_u64, |mask, (bit, _)| mask | (1 << bit));
+    let variants: Vec<_> = if swaps.len() <= 5 {
+        std::iter::once(suggested)
+            .chain((0..1 << swaps.len()).filter(|&variant| variant != suggested))
+            .collect()
+    } else {
+        let all = u64::MAX >> (64 - swaps.len());
+        // Try both directions in neighbouring groups without a combinatorial search.
+        let alternating = all & 0x5555_5555_5555_5555;
+        let mut variants = vec![0, suggested, all, alternating, all ^ alternating];
+        variants.sort_unstable();
+        variants.dedup();
+        variants
+    };
+    let mut staged = baseline.clone();
+    for placement in [Placement::Staggered, Placement::Compact] {
+        for &variant in &variants {
+            let mut nets = nets.to_vec();
+            for (bit, (_, group)) in swaps.iter().enumerate() {
+                if variant & (1 << bit) != 0 {
+                    for (&(a, left), &(b, right)) in
+                        group.iter().zip(group.iter().rev()).take(group.len() / 2)
+                    {
+                        let first = nets[a].terminals[left].1;
+                        nets[a].terminals[left].1 = nets[b].terminals[right].1;
+                        nets[b].terminals[right].1 = first;
+                    }
+                }
+            }
+            staged.wires.clear();
+            if place(&mut staged, layout, &nets, gaps, placement).is_err() {
+                continue;
+            }
+            if horizontal_span(&staged) > max_span {
+                continue;
+            }
+            let declared_order: Vec<_> = nets.iter().collect();
+            let mut order = declared_order.clone();
+            order.sort_by_cached_key(|net| {
+                let driver = net
+                    .terminals
+                    .iter()
+                    .copied()
+                    .find(|&(id, pin)| output(&staged.nodes[id], pin))
+                    .unwrap_or(net.terminals[0]);
+                let from = terminal(&staged, driver);
+                net.terminals
+                    .iter()
+                    .copied()
+                    .filter(|&pin| pin != driver)
+                    .map(|pin| terminal(&staged, pin))
+                    .map(|to| (to.0, routing::manhattan(from, to)))
+                    .min()
+                    .unwrap_or((from.0, 0))
+            });
+            let attempts = if baseline.nodes.len() <= 16 { 1 } else { 3 };
+            for (order, prefer_fewer_crossings) in [
+                (order.as_slice(), true),
+                (order.as_slice(), false),
+                (declared_order.as_slice(), false),
+            ]
+            .into_iter()
+            .take(attempts)
+            {
+                staged.wires.clear();
+                if route_nets(&mut staged, order.iter().copied(), prefer_fewer_crossings).is_err() {
+                    continue;
+                }
+                let Some(candidate) = layout_score(&staged, &lint::lint(&staged))
+                    .filter(|&(_, warnings, ..)| {
+                        warning_limit.is_none_or(|limit| warnings <= limit)
+                    })
+                    .filter(|candidate| score.is_none_or(|best| *candidate < best))
+                else {
+                    continue;
+                };
+                let assignments = nets
+                    .iter()
+                    .enumerate()
+                    .flat_map(|(net, item)| {
+                        item.terminals.iter().copied().map(move |pin| (pin, net))
+                    })
+                    .collect();
+                if verify_nets(&staged, &assignments).is_ok() {
+                    score = Some(candidate);
+                    if matches!(candidate, (0, 0, ..)) {
+                        return Some((staged, assignments));
+                    }
+                    best = Some((staged.clone(), assignments));
+                }
+            }
+        }
+    }
+    best
 }
 
 fn layout_index(value: Option<Value>) -> Result<Option<usize>, String> {
@@ -213,15 +455,17 @@ fn output(node: &Node, pin: usize) -> bool {
 /// last assigned layer and can be separated by explicit constraints. Runtime
 /// is O((N + E) log N + T × P), for N components, T terminals, at most
 /// P pins per component and E driver-to-load edges, in addition to terminal
-/// alignment. Space holds the graph and one occupied-row entry per component.
+/// alignment. Staggered placement also checks terminal-sized routing channels
+/// and levels single gates in their columns. Space is O(N + E + T).
 fn place(
     circuit: &mut Circuit,
     layout: &[LayoutPart],
     nets: &[Net],
-    column_gap: i32,
-    row_gap: i32,
-    compact: bool,
+    gaps: Gaps,
+    placement: Placement,
 ) -> Result<(), String> {
+    let compact = placement != Placement::Uniform;
+    let staggered = placement == Placement::Staggered;
     let count = circuit.nodes.len();
     let mut outgoing = vec![BTreeSet::new(); count];
     let mut incoming = vec![0; count];
@@ -292,6 +536,8 @@ fn place(
     let column = |i: usize| layout[i].column.unwrap_or(columns[i]);
     let padded = |extent: i32| (extent + GRID - 1).div_euclid(GRID) * GRID;
     let mut extents = BTreeMap::<usize, (i32, i32)>::new();
+    let mut gate_columns = HashMap::<usize, usize>::new();
+    let mut source_widths = HashMap::<usize, i32>::new();
     let mut body_width = 0;
     let mut body_height = 0;
     for (id, node) in circuit.nodes.iter().enumerate() {
@@ -299,12 +545,27 @@ fn place(
             continue;
         };
         let extent = (node.pos.0 - bounds.min.0, bounds.max.0 - node.pos.0);
+        let source = matches!(node.kind, Kind::Input | Kind::Clock);
+        if source
+            && layout[id].exact.is_none()
+            && layout[id].column.is_none()
+            && layout[id].row.is_none()
+        {
+            let width = source_widths.entry(column(id)).or_default();
+            *width = (*width).max(padded(extent.0 + extent.1));
+        }
+        if !source && node.kind != Kind::Output {
+            *gate_columns.entry(column(id)).or_default() += 1;
+        }
         body_width = body_width.max(2 * extent.0.max(extent.1));
-        body_height = body_height.max(
+        let height = if staggered {
+            bounds.max.1 - bounds.min.1
+        } else {
             2 * (bounds.max.1 - node.pos.1)
                 .abs()
-                .max((bounds.min.1 - node.pos.1).abs()),
-        );
+                .max((bounds.min.1 - node.pos.1).abs())
+        };
+        body_height = body_height.max(height);
         if layout[id].exact.is_none() {
             let (left, right) = extents.entry(column(id)).or_default();
             *left = (*left).max(extent.0);
@@ -321,21 +582,30 @@ fn place(
     let mut column_x = BTreeMap::new();
     for (&id, &(left, right)) in &extents {
         if id != cursor {
-            x += (id - cursor) as i64 * i64::from(column_gap)
+            x += (id - cursor) as i64 * i64::from(gaps.column)
                 + i64::from(previous_right + padded(left));
+            if staggered {
+                if gate_columns.contains_key(&cursor)
+                    && let Some(&width) = source_widths.get(&cursor)
+                {
+                    x += i64::from(width + 4 * GRID);
+                } else if column_x.len() == 1 {
+                    x += i64::from(2 * GRID);
+                }
+            }
         } else if column_x.is_empty() {
             x = 0;
         }
         let at = if compact {
             x
         } else {
-            id as i64 * i64::from(padded(body_width) + column_gap)
+            id as i64 * i64::from(padded(body_width) + gaps.column)
         };
         column_x.insert(id, at);
         cursor = id;
         previous_right = padded(right);
     }
-    let row_pitch = padded(body_height) + row_gap;
+    let row_pitch = padded(body_height) + gaps.row;
     let mut occupied = BTreeSet::new();
     for (id, item) in layout.iter().enumerate() {
         if let Some(row) = item.row {
@@ -348,28 +618,37 @@ fn place(
         }
     }
     let mut cursors = HashMap::new();
-    for (id, item) in layout.iter().enumerate() {
-        let at =
-            if let Some(at) = item.exact {
-                at
-            } else {
-                let column = column(id);
-                let row = item.row.unwrap_or_else(|| {
-                    let cursor = cursors.entry(column).or_insert(0);
-                    while !occupied.insert((column, *cursor)) {
-                        *cursor += 1;
-                    }
-                    *cursor
-                });
-                let x =
-                    i32::try_from(column_x.get(&column).copied().unwrap_or_else(|| {
-                        column as i64 * i64::from(padded(body_width) + column_gap)
-                    }))
-                    .map_err(|_| "Column is outside the canvas.")?;
-                let y = i32::try_from(row as i64 * i64::from(row_pitch))
-                    .map_err(|_| "Row is outside the canvas.")?;
-                Point(x, y)
-            };
+    let mut order: Vec<_> = (0..count).collect();
+    if staggered {
+        order.sort_by_key(|&id| {
+            matches!(
+                circuit.nodes[id].kind,
+                Kind::Input | Kind::Clock | Kind::Output
+            )
+        });
+    }
+    for id in order {
+        let item = &layout[id];
+        let at = if let Some(at) = item.exact {
+            at
+        } else {
+            let column = column(id);
+            let row = item.row.unwrap_or_else(|| {
+                let cursor = cursors.entry(column).or_insert(0);
+                while !occupied.insert((column, *cursor)) {
+                    *cursor += 1;
+                }
+                *cursor
+            });
+            let x =
+                i32::try_from(column_x.get(&column).copied().unwrap_or_else(|| {
+                    column as i64 * i64::from(padded(body_width) + gaps.column)
+                }))
+                .map_err(|_| "Column is outside the canvas.")?;
+            let y = i32::try_from(row as i64 * i64::from(row_pitch))
+                .map_err(|_| "Row is outside the canvas.")?;
+            Point(x, y)
+        };
         if !routing::on_circuit_grid(at) {
             return Err(format!(
                 "Component {id} would be outside the circuit limits."
@@ -377,14 +656,96 @@ fn place(
         }
         circuit.nodes[id].pos = at;
     }
-    level_terminals(circuit, layout, nets, compact);
+    let mut shift_inputs = vec![false; count];
+    if staggered {
+        level_single_gates(circuit, layout, nets, |id| {
+            gate_columns.get(&column(id)) == Some(&1)
+        });
+        let mut first_sources = BTreeSet::new();
+        for (id, node) in circuit.nodes.iter().enumerate() {
+            if matches!(node.kind, Kind::Input | Kind::Clock)
+                && layout[id].exact.is_none()
+                && layout[id].column.is_none()
+                && layout[id].row.is_none()
+            {
+                shift_inputs[id] =
+                    gate_columns.contains_key(&column(id)) || !first_sources.insert(column(id));
+            }
+        }
+    }
+    level_terminals(circuit, layout, nets, compact, &shift_inputs);
     Ok(())
+}
+
+/// Level a free gate when it is alone in its column and has a nearby driver.
+/// O(T + N²) time and O(N) scratch for T terminals and N bodies,
+/// excluding pin lookups.
+fn level_single_gates(
+    circuit: &mut Circuit,
+    layout: &[LayoutPart],
+    nets: &[Net],
+    alone: impl Fn(usize) -> bool,
+) {
+    let mut best = vec![None; circuit.nodes.len()];
+    for net in nets {
+        let Some(&driver) = net
+            .terminals
+            .iter()
+            .find(|&&(id, pin)| output(&circuit.nodes[id], pin))
+        else {
+            continue;
+        };
+        if matches!(circuit.nodes[driver.0].kind, Kind::Input | Kind::Clock) {
+            continue;
+        }
+        let from = terminal(circuit, driver);
+        for &load in &net.terminals {
+            if load == driver
+                || !alone(load.0)
+                || !circuit.nodes[load.0].kind.has_interchangeable_inputs()
+                || layout[load.0].exact.is_some()
+                || layout[load.0].row.is_some()
+            {
+                continue;
+            }
+            let to = terminal(circuit, load);
+            if to.0 > from.0 {
+                let candidate = (to.0 - from.0, load, driver);
+                if best[load.0].is_none_or(|current| candidate < current) {
+                    best[load.0] = Some(candidate);
+                }
+            }
+        }
+    }
+    let mut gates: Vec<_> = best.into_iter().flatten().collect();
+    gates.sort_by_key(|&(_, (id, _), _)| (circuit.nodes[id].pos.0, id));
+    for (_, load, driver) in gates {
+        let Point(_, delta) = terminal(circuit, driver) - terminal(circuit, load);
+        let id = load.0;
+        let original = circuit.nodes[id].pos;
+        circuit.nodes[id].pos.1 += delta;
+        if !routing::on_circuit_grid(circuit.nodes[id].pos)
+            || lint::body(&circuit.nodes[id]).is_some_and(|bounds| {
+                circuit.nodes.iter().enumerate().any(|(other, node)| {
+                    other != id && lint::body(node).is_some_and(|body| body.intersects(bounds))
+                })
+            })
+        {
+            circuit.nodes[id].pos = original;
+        }
+    }
 }
 
 /// Try to keep free terminal pin approaches straight. For T net terminals,
 /// N bodies and C alignment candidates, this takes O(T log T + C × N)
 /// time plus pin lookups and O(T + N) scratch.
-fn level_terminals(circuit: &mut Circuit, layout: &[LayoutPart], nets: &[Net], compact: bool) {
+fn level_terminals(
+    circuit: &mut Circuit,
+    layout: &[LayoutPart],
+    nets: &[Net],
+    compact: bool,
+    shift_inputs: &[bool],
+) {
     let exits = compact.then(|| lint::pin_exits(circuit));
     let mut targets = vec![Vec::new(); circuit.nodes.len()];
     for net in nets {
@@ -420,8 +781,11 @@ fn level_terminals(circuit: &mut Circuit, layout: &[LayoutPart], nets: &[Net], c
         }
     }
     let mut bodies: Vec<_> = circuit.nodes.iter().map(lint::body).collect();
-    for choices in &mut targets {
-        choices.sort_by_key(|&(run, delta)| (run, delta.abs(), delta));
+    for (id, choices) in targets.iter_mut().enumerate() {
+        choices.sort_by_key(|&(run, delta)| {
+            let approach = if shift_inputs[id] { delta } else { delta.abs() };
+            (run, approach, delta)
+        });
     }
     // A neighbour may vacate a row when it moves to its own connected pin.
     // Give a blocked connector a second chance after that neighbour moves.
@@ -431,22 +795,31 @@ fn level_terminals(circuit: &mut Circuit, layout: &[LayoutPart], nets: &[Net], c
             if moved[id] || layout[id].exact.is_some() || layout[id].row.is_some() {
                 continue;
             }
-            for &(_, delta) in choices {
+            for &(run, delta) in choices {
                 let node = &mut circuit.nodes[id];
                 let original = node.pos;
-                node.pos.1 += delta;
-                let body = lint::body(node);
-                if !routing::on_circuit_grid(node.pos)
-                    || body.is_some_and(|bounds| {
-                        bodies.iter().enumerate().any(|(other, body)| {
-                            other != id && body.is_some_and(|b| b.intersects(bounds))
-                        })
-                    })
-                {
-                    node.pos = original;
+                let shift = if shift_inputs[id] {
+                    (run - 4 * GRID).max(0)
                 } else {
-                    bodies[id] = body;
-                    moved[id] = true;
+                    0
+                };
+                for dx in [shift, 0].into_iter().take(if shift == 0 { 1 } else { 2 }) {
+                    node.pos = original + Point(dx, delta);
+                    let body = lint::body(node);
+                    if routing::on_circuit_grid(node.pos)
+                        && !body.is_some_and(|bounds| {
+                            bodies.iter().enumerate().any(|(other, body)| {
+                                other != id && body.is_some_and(|b| b.intersects(bounds))
+                            })
+                        })
+                    {
+                        bodies[id] = body;
+                        moved[id] = true;
+                        break;
+                    }
+                    node.pos = original;
+                }
+                if moved[id] {
                     break;
                 }
             }
@@ -461,7 +834,11 @@ fn terminal(circuit: &Circuit, (id, pin): (usize, usize)) -> Point {
 /// Attach each terminal to a nearby point of the growing tree. At most 16
 /// candidates are passed to the router each time. For T terminals in a net
 /// the tree candidate scan costs O(T² log T) time and O(T) scratch space.
-fn route_nets<'a>(circuit: &mut Circuit, nets: &'a [Net]) -> Result<(), &'a Net> {
+fn route_nets<'a>(
+    circuit: &mut Circuit,
+    nets: impl Iterator<Item = &'a Net>,
+    prefer_fewer_crossings: bool,
+) -> Result<(), &'a Net> {
     let mut router = routing::Router::new(circuit);
     for net in nets {
         let first = net
@@ -522,7 +899,9 @@ fn route_nets<'a>(circuit: &mut Circuit, nets: &'a [Net]) -> Result<(), &'a Net>
             pairs.sort_by_key(|&(from, to)| (routing::manhattan(from, to), from, to));
             pairs.dedup();
             pairs.truncate(16);
-            let path = router.best_path(circuit, &pairs).ok_or(net)?;
+            let path = router
+                .best_path_with_priority(circuit, &pairs, prefer_fewer_crossings)
+                .ok_or(net)?;
             router.add_path(circuit, &path);
             contacts.extend(path.iter().copied());
             tree.extend(path.windows(2).map(|leg| Wire(leg[0], leg[1])));
