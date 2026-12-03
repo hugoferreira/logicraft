@@ -783,8 +783,8 @@ fn build_catalog() -> Vec<Value> {
              unsupported parts, analog solver errors and floating nodes. `layout` lists readability findings of a \
              digital schematic by rule: overlapping bodies (G1), a wire through a body or a tunnel label (G2), a \
              wire end without a connection (C1), a pin left open without a no-connect marker (C2), a pin under a wire (P5), a wire that meets a pin from the side \
-             (R5), several wires ending on one pin (R6), a net that crosses its own wire (R7), a wire closer than a \
-             grid step to a body (S7), a terminal off the axis of its pin (A1), terminals almost aligned (A2) and a \
+             (R5), several wires ending on one pin (R6), a net that crosses its own wire (R7), a crossing avoidable by swapping equivalent gate inputs (R8), \
+             a wire closer than a grid step to a body (S7), a terminal off the axis of its pin (A1), terminals almost aligned (A2) and a \
              supply symbol that is turned or far from its pin (O1, O2). Each has a level of error or warning. \
              `layout_metrics` counts bends, crossings and wire length.",
             object(json!({}), &[]),

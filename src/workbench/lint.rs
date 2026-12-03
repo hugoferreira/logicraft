@@ -24,6 +24,8 @@ pub(super) enum Rule {
     JunctionOnPin,
     /// R7: two wires of one net cross without joining.
     NetCrossesItself,
+    /// R8: two equivalent gate inputs can be exchanged to remove a crossing.
+    CrossedSymmetricInputs,
     /// S7: a wire runs beside a body, closer than one grid step.
     WireCrowdsBody,
     /// A1: a terminal is off the axis of the only pin it joins.
@@ -47,6 +49,7 @@ impl Rule {
             Self::PinEnteredSideways => "R5",
             Self::JunctionOnPin => "R6",
             Self::NetCrossesItself => "R7",
+            Self::CrossedSymmetricInputs => "R8",
             Self::WireCrowdsBody => "S7",
             Self::TerminalOffAxis => "A1",
             Self::NearMissAlignment => "A2",
@@ -194,16 +197,21 @@ fn orthogonal_cells(wire: Wire, margin: i32) -> impl Iterator<Item = (i32, i32)>
 
 /// Whether two axis-aligned segments cross at a point inside both.
 pub(super) fn crossing(a: Wire, b: Wire) -> bool {
+    crossing_at(a, b).is_some()
+}
+
+fn crossing_at(a: Wire, b: Wire) -> Option<Point> {
     let inside = |value: i32, from: i32, to: i32| from.min(to) < value && value < from.max(to);
     let (horizontal, vertical) = if a.0.1 == a.1.1 && b.0.0 == b.1.0 {
         (a, b)
     } else if b.0.1 == b.1.1 && a.0.0 == a.1.0 {
         (b, a)
     } else {
-        return false;
+        return None;
     };
-    inside(vertical.0.0, horizontal.0.0, horizontal.1.0)
-        && inside(horizontal.0.1, vertical.0.1, vertical.1.1)
+    let at = Point(vertical.0.0, horizontal.0.1);
+    (inside(at.0, horizontal.0.0, horizontal.1.0) && inside(at.1, vertical.0.1, vertical.1.1))
+        .then_some(at)
 }
 
 /// The box a component is drawn in, with a tunnel's label. `None` for
@@ -270,17 +278,163 @@ fn describe(node: &Node) -> String {
     }
 }
 
+struct InputLead {
+    pin: usize,
+    at: Point,
+    exit: Point,
+    wire: usize,
+    other: Point,
+}
+
+struct SymmetricInputs<'a> {
+    circuit: &'a Circuit,
+    ends: &'a HashMap<Point, Vec<usize>>,
+    sharing: &'a HashMap<Point, usize>,
+    bodies: &'a [Option<Bounds>],
+    body_cells: &'a HashMap<(i32, i32), Vec<usize>>,
+    wire_cells: &'a HashMap<(i32, i32), Vec<usize>>,
+}
+
+impl SymmetricInputs<'_> {
+    /// Checks crossing pairs of head-on inputs with the same facing direction.
+    /// For N components, P input pins and Q candidate pairs, uses expected
+    /// O(N + P + Q + V) time and O(P + Q) space, with V the local pin, body
+    /// and wire visits needed to check that detours have room.
+    fn check(
+        &self,
+        exits: &HashMap<Point, Point>,
+        mut same_net: impl FnMut(Point, Point) -> bool,
+        findings: &mut Vec<Finding>,
+    ) {
+        for (component, node) in self.circuit.nodes.iter().enumerate() {
+            if !matches!(
+                node.kind,
+                Kind::And | Kind::Nand | Kind::Or | Kind::Nor | Kind::Xor | Kind::Xnor
+            ) {
+                continue;
+            }
+            let mut inputs = Vec::new();
+            for (pin_index, (pin, at)) in node.positioned_pins().enumerate() {
+                if pin.output || self.sharing[&at] != 1 {
+                    continue;
+                }
+                let (Some(&exit), Some(&[index])) =
+                    (exits.get(&at), self.ends.get(&at).map(Vec::as_slice))
+                else {
+                    continue;
+                };
+                let Wire(a, b) = self.circuit.wires[index];
+                let other = if a == at { b } else { a };
+                let Point(x, y) = other - at;
+                if Point(x.signum(), y.signum()) == exit {
+                    inputs.push(InputLead { pin: pin_index, at, exit, wire: index, other });
+                }
+            }
+            let mut reported = HashSet::new();
+            for lead in &inputs {
+                let bend = lead.other;
+                let Some(&[a, b]) = self.ends.get(&bend).map(Vec::as_slice) else {
+                    continue;
+                };
+                if self.sharing.contains_key(&bend) {
+                    continue;
+                }
+                let leg = if a == lead.wire { b } else { a };
+                for peer in &inputs {
+                    let pair = (lead.pin.min(peer.pin), lead.pin.max(peer.pin));
+                    if lead.pin == peer.pin || lead.exit != peer.exit || reported.contains(&pair) {
+                        continue;
+                    }
+                    let Some(crossing) =
+                        crossing_at(self.circuit.wires[leg], self.circuit.wires[peer.wire])
+                    else {
+                        continue;
+                    };
+                    if same_net(lead.at, peer.at) || self.sharing.contains_key(&crossing) {
+                        continue;
+                    }
+                    // Terminate the bent feed at the crossing and follow the
+                    // other lead to its pin. Turn the other feed one grid step
+                    // earlier so it can reach the first pin on a separate track.
+                    let offset = Point(lead.exit.0 * GRID, lead.exit.1 * GRID);
+                    let before = crossing + offset;
+                    let aligned = bend + offset;
+                    if crossing.0 % GRID != 0
+                        || crossing.1 % GRID != 0
+                        || !Wire(peer.other, crossing).contains(before)
+                        || before == peer.other
+                    {
+                        continue;
+                    }
+                    let replaced = [lead.wire, leg, peer.wire];
+                    if !self.clear(Wire(crossing, crossing), replaced)
+                        || !self.clear(Wire(before, aligned), replaced)
+                        || !self.clear(Wire(aligned, bend), replaced)
+                    {
+                        continue;
+                    }
+                    reported.insert(pair);
+                    findings.push(Finding {
+                        rule: Rule::CrossedSymmetricInputs,
+                        at: crossing,
+                        components: vec![component],
+                        wire: Some(leg),
+                        message: format!(
+                            "swapping input pins {} and {} on {} can remove this crossing",
+                            pair.0,
+                            pair.1,
+                            node.display_label()
+                        ),
+                    });
+                }
+            }
+        }
+    }
+
+    fn clear(&self, wire: Wire, replaced: [usize; 3]) -> bool {
+        for cell in orthogonal_cells(wire, GRID) {
+            for &component in self.body_cells.get(&cell).into_iter().flatten() {
+                let body = self.bodies[component].unwrap();
+                if body.blocks(wire.0, wire.1)
+                    || body.crowds(wire.0, wire.1)
+                    || self.circuit.nodes[component]
+                        .positioned_pins()
+                        .any(|(_, at)| wire.contains(at))
+                {
+                    return false;
+                }
+            }
+        }
+        for cell in orthogonal_cells(wire, 0) {
+            for &index in self.wire_cells.get(&cell).into_iter().flatten() {
+                if replaced.contains(&index) {
+                    continue;
+                }
+                let fixed = self.circuit.wires[index];
+                if crossing(wire, fixed)
+                    || [wire.0, wire.1].into_iter().any(|at| fixed.contains(at))
+                    || [fixed.0, fixed.1].into_iter().any(|at| wire.contains(at))
+                {
+                    return false;
+                }
+            }
+        }
+        true
+    }
+}
+
 /// The findings of every implemented rule, ordered by rule and position.
 ///
 /// For N components, P pins, W wires, C cell visits, K candidate-pair
 /// visits, S wire grid steps, U union-find path steps, F findings and B
 /// formatted message bytes, expected time is
-/// O(N + P + W + C + K + S + U + F log(F + 1) + B + T log(T + 1) + A + NL + G).
+/// O(N + P + W + C + K + S + U + F log(F + 1) + B + T log(T + 1) + A + NL + G + Q + V).
 /// Space is O(N + P + W + C + F + B). Repeated visits count separately in C
 /// and K. T is the number of terminals, A the pairs of terminals within the
 /// alignment reach of each other along x, and L the terminals that face a
 /// single pin off their axis, each checked against every body. G counts the
-/// group pins visited across all supply checks. Runs on request.
+/// group pins visited across all supply checks. R8 adds Q input-pair checks
+/// and V local visits for plausible swaps. Runs on request.
 pub(super) fn lint(circuit: &Circuit) -> Vec<Finding> {
     let mut findings = Vec::new();
     if circuit.analog.is_some() {
@@ -327,10 +481,10 @@ pub(super) fn lint(circuit: &Circuit) -> Vec<Finding> {
             }
         }
     }
-    let mut ends = HashMap::<Point, u32>::new();
-    for wire in &circuit.wires {
+    let mut ends = HashMap::<Point, Vec<usize>>::new();
+    for (index, wire) in circuit.wires.iter().enumerate() {
         for end in [wire.0, wire.1] {
-            *ends.entry(end).or_default() += 1;
+            ends.entry(end).or_default().push(index);
         }
     }
     for (index, wire) in circuit.wires.iter().enumerate() {
@@ -391,7 +545,7 @@ pub(super) fn lint(circuit: &Circuit) -> Vec<Finding> {
             }
         }
         for end in [wire.0, wire.1] {
-            if ends[&end] == 1 && !pins.contains(&end) {
+            if ends[&end].len() == 1 && !pins.contains(&end) {
                 findings.push(Finding {
                     rule: Rule::DanglingWire,
                     at: end,
@@ -493,6 +647,19 @@ pub(super) fn lint(circuit: &Circuit) -> Vec<Finding> {
     }
 
     let exits = pin_exits(circuit);
+    SymmetricInputs {
+        circuit,
+        ends: &ends,
+        sharing: &sharing,
+        bodies: &bodies,
+        body_cells: &buckets,
+        wire_cells: &wire_cells,
+    }
+    .check(
+        &exits,
+        |a, b| root(&mut parent, group[&a]) == root(&mut parent, group[&b]),
+        &mut findings,
+    );
     // A pull resistor has one pin, which sits on the wire it pulls.
     let on_wire: HashSet<Point> = circuit
         .nodes
@@ -518,7 +685,8 @@ pub(super) fn lint(circuit: &Circuit) -> Vec<Finding> {
             }
         }
     }
-    for (&at, &count) in &ends {
+    for (&at, wires) in &ends {
+        let count = wires.len();
         if count > 1 && pins.contains(&at) && !on_wire.contains(&at) {
             findings.push(Finding {
                 rule: Rule::JunctionOnPin,
@@ -558,8 +726,8 @@ pub(super) fn lint(circuit: &Circuit) -> Vec<Finding> {
         let (Some(pin), None) = (own.next(), own.next()) else {
             continue;
         };
-        let (&[first, second], Some(&exit), Some(&1)) =
-            (group_pins(pin), exits.get(&pin), ends.get(&pin))
+        let (&[first, second], Some(&exit), Some(&[_])) =
+            (group_pins(pin), exits.get(&pin), ends.get(&pin).map(Vec::as_slice))
         else {
             continue;
         };
@@ -736,6 +904,135 @@ pub(super) fn metrics(circuit: &Circuit) -> Metrics {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn crossed_inputs(kind: Kind) -> (Circuit, [Point; 3]) {
+        let gate = Node::new(kind, Point(360, 0), "Carry");
+        let pins: Vec<_> = gate.positioned_pins().collect();
+        // A mux also has a selector pin before its data inputs.
+        let first = usize::from(kind == Kind::Mux);
+        let upper = pins[first].1;
+        let lower = pins[first + 1].1;
+        let output = pins.iter().find(|(pin, _)| pin.output).unwrap().1;
+        let a = Point(0, lower.1 + 160);
+        let b = Point(0, lower.1);
+        let start = Point(upper.0 - 80, a.1);
+        let bend = Point(start.0, upper.1);
+        let y = Point(640, output.1);
+        (
+            Circuit {
+                nodes: vec![
+                    Node::new(Kind::Input, a, "A"),
+                    Node::new(Kind::Input, b, "B"),
+                    gate,
+                    Node::new(Kind::Output, y, "Y"),
+                ],
+                wires: vec![
+                    Wire(a, start),
+                    Wire(start, bend),
+                    Wire(bend, upper),
+                    Wire(b, lower),
+                    Wire(output, y),
+                ],
+                ..Default::default()
+            },
+            [start, upper, lower],
+        )
+    }
+
+    #[test]
+    fn symmetric_input_swap_removes_a_crossing_and_preserves_the_truth_table() {
+        for kind in [
+            Kind::And,
+            Kind::Nand,
+            Kind::Or,
+            Kind::Nor,
+            Kind::Xor,
+            Kind::Xnor,
+        ] {
+            let (mut circuit, [start, upper, lower]) = crossed_inputs(kind);
+            let crossing = Point(start.0, lower.1);
+            let found: Vec<_> = lint(&circuit)
+                .into_iter()
+                .filter(|finding| finding.rule == Rule::CrossedSymmetricInputs)
+                .collect();
+            assert_eq!(found.len(), 1, "{kind:?}");
+            assert_eq!(found[0].at, crossing);
+            assert_eq!(found[0].components, [2]);
+            assert_eq!(found[0].wire, Some(1));
+            assert!(!found[0].rule.is_error());
+            assert!(found[0].message.contains("input pins 0 and 1 on Carry"));
+            let table = crate::sim::TruthTable::analyze(&circuit).unwrap();
+            assert_eq!(metrics(&circuit).crossings, 1);
+
+            let before = Point(start.0 - GRID, lower.1);
+            let aligned = Point(before.0, upper.1);
+            circuit.wires.splice(
+                1..4,
+                [
+                    Wire(start, crossing),
+                    Wire(crossing, lower),
+                    Wire(circuit.nodes[1].pos, before),
+                    Wire(before, aligned),
+                    Wire(aligned, upper),
+                ],
+            );
+            assert_eq!(metrics(&circuit).crossings, 0);
+            assert!(lint(&circuit).iter().all(|finding| {
+                finding.rule != Rule::CrossedSymmetricInputs && !finding.rule.is_error()
+            }));
+            assert_eq!(
+                crate::sim::TruthTable::analyze(&circuit).unwrap().rows,
+                table.rows
+            );
+        }
+    }
+
+    #[test]
+    fn symmetric_input_swap_follows_the_rotated_pin_approach() {
+        let (mut circuit, [start, _, lower]) = crossed_inputs(Kind::Or);
+        let rotate = |Point(x, y)| Point(y, -x);
+        for entry in &mut circuit.nodes {
+            entry.rotation = 1;
+            entry.pos = rotate(entry.pos);
+        }
+        for Wire(a, b) in &mut circuit.wires {
+            *a = rotate(*a);
+            *b = rotate(*b);
+        }
+        assert!(lint(&circuit).iter().any(|finding| {
+            finding.rule == Rule::CrossedSymmetricInputs
+                && finding.at == rotate(Point(start.0, lower.1))
+        }));
+    }
+
+    #[test]
+    fn no_symmetric_input_swap_is_reported_for_muxes_blocked_routes_or_one_net() {
+        let (mux, _) = crossed_inputs(Kind::Mux);
+        assert_eq!(metrics(&mux).crossings, 1);
+
+        let (mut blocked, [start, upper, _]) = crossed_inputs(Kind::Or);
+        let corner = Point(start.0 - GRID, upper.1);
+        blocked
+            .wires
+            .push(Wire(corner, corner + Point(0, -2 * GRID)));
+
+        let (mut same_net, _) = crossed_inputs(Kind::Or);
+        same_net
+            .wires
+            .push(Wire(same_net.nodes[0].pos, same_net.nodes[1].pos));
+        assert!(
+            lint(&same_net)
+                .iter()
+                .any(|finding| finding.rule == Rule::NetCrossesItself)
+        );
+        for circuit in [mux, blocked, same_net] {
+            assert!(
+                lint(&circuit)
+                    .iter()
+                    .all(|finding| finding.rule != Rule::CrossedSymmetricInputs)
+            );
+        }
+    }
 
     #[test]
     fn a_wire_along_a_pin_column_and_a_branch_at_a_pin_are_reported() {
