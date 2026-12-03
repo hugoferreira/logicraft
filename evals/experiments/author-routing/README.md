@@ -19,3 +19,70 @@ have the same eight truth-table rows and zero electrical findings.
 
 Span is the distance between the leftmost and rightmost terminal pins.
 Span and wire length are in circuit units.
+
+## Automatic layout comparison
+
+The same explicit-pin requests were sent to `2fd2c2c` and `2962422`.
+The delegated runs changed the interchangeable inputs to `"pin":"auto"` and
+sent the same components and net connections with inferred positions.
+The median preview took three requests in each development build. Preview
+bytes are the request plus reply for one call over MCP stdio with the default
+reply format. Screenshot transfer is excluded.
+
+| Circuit and request | Crossings | Layout warnings | Bends | Span | Wire length | Preview ms | Preview bytes |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Full adder, baseline | 5 | 3 | 15 | 720 | 3540 | 8.48 | 3426 |
+| Full adder, same explicit inputs | 4 | 2 | 10 | 960 | 2960 | 71.14 | 3122 |
+| Full adder, delegated inputs | 0 | 0 | 10 | 960 | 2920 | 403.37 | 2560 |
+| Four-bit ripple, baseline | 35 | 2 | 56 | 1680 | 24660 | 45.01 | 7344 |
+| Four-bit ripple, same explicit inputs | 35 | 2 | 56 | 1680 | 24660 | 45.31 | 7344 |
+| Four-bit ripple, delegated inputs | 20 | 0 | 46 | 1920 | 19400 | 1459.00 | 6980 |
+
+Each of the six cases passed the full truth table, with 8 rows for the full
+adder and 512 for the ripple. Electrical findings were zero. The
+[automatic full adder](full-adder-automatic.logicraft) has a straight upper SUM
+wire, B and CIN aligned with the XOR pins they feed, and no crossings.
+The [automatic ripple](ripple-automatic.logicraft) trades 240 circuit units
+of width for 15 fewer crossings and 5260 fewer units of wire.
+[Full-adder screenshot](full-adder-automatic.png) ·
+[Ripple screenshot](ripple-automatic.png) ·
+[Measurements](measurements.json)
+
+Replay the comparison with two already-built workbench binaries.
+
+```sh
+python3 evals/experiments/author-routing/measure.py BASELINE_BINARY CANDIDATE_BINARY OUTPUT_DIR --screenshots
+```
+
+## Haiku carry repair
+
+In the [seeded fixture](../../fixtures/faulty-ripple-carry.logicraft), the
+second input of the bit-2 propagate AND `P2` is fed by `A2` instead of
+`C1`. For A = 3, B = 7, and CIN = 0 the faulty sum is 2 and the intended
+sum is 10. The seed has zero electrical findings and four R8 layout warnings.
+
+One trial used the baseline server and one used the development routing
+candidate before the final search cap. Both diagnosed the right connection and
+produced byte-identical [repaired circuits](ripple-repaired.logicraft).
+All 512 rows passed the independent grader. The labels, kinds, and positions
+of all 34 components matched the seed. Both repairs kept 23 crossings and four
+R8 warnings, and had zero electrical findings.
+
+| Haiku trial | Tool calls | Tool errors | Request bytes | Reply bytes | Duration |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Baseline | 11 | 1 | 2829 | 65464 | 52 s |
+| Candidate | 13 | 1 | 3149 | 64590 | 45 s |
+
+Bytes count tool calls and replies on MCP stdio. Both runs called
+`open_circuit`, `set_inputs`, `netlist`, `remove_items`, `add_wires`,
+`list_issues`, and `save_circuit` once and `read_signals` twice.
+The baseline used one `get_circuit` and one `truth_table`. The candidate used
+two of each. The trial is a pair of observations of the agent workflow.
+
+Both runs tried to name `P2`'s input in `netlist`. The names `In` and
+`In1` returned errors because both inputs have the same display name, `In`.
+Both agents then traced and modified wire segments by coordinate. An
+independent query using `{"anchor":{"component":"P2","pin":1}}` returned the
+named driver `A2` in the seed and `C1` after repair, without requesting wire
+geometry. The task records the remaining need for clear pin references and a
+way to reassign a load to a different net by its endpoints.
