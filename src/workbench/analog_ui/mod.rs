@@ -1,3 +1,4 @@
+use crate::widgets::QuantityProperty as _;
 use super::{
     Align2, AnalogPart, Analysis, Arc, BG, BLUE, BORDER, Circuit, Color32, Command, Context, DIM,
     HashMap, Icon, Kind, MINT, MUTED, Node, ORANGE, Painter, Point, Pos2, Rect, Response, RichText,
@@ -1121,33 +1122,16 @@ fn draw_scope_band<'a>(
         let offset = scope.anchor - sweep.anchor;
         for &slot in slots {
             let stroke = Stroke::new(width, CHANNEL_COLORS[slot].gamma_multiply(opacity));
-            let mut line = Vec::new();
-            for row in sweep.sample.trace.range(sweep.range.clone()) {
-                if let Some(value) = row.values[slot] {
-                    line.push(pos2(x(row.time + offset), y(value)));
-                } else if !line.is_empty() {
-                    paint_scope_line(&painter, std::mem::take(&mut line), stroke);
-                }
-            }
-            paint_scope_line(&painter, line, stroke);
+            let samples = sweep.sample.trace.range(sweep.range.clone()).map(|row| {
+                row.values[slot].map(|value| pos2(x(row.time + offset), y(value)))
+            });
+            logicraft_ui::waveform::paint_samples(&painter, samples, stroke);
         }
     };
     for (sweep, opacity) in past {
         paint_rows(&sweep, opacity, 2.4);
     }
     paint_rows(scope, 1.0, 1.6);
-}
-
-fn paint_scope_line(painter: &Painter, line: Vec<Pos2>, stroke: Stroke) {
-    match line.as_slice() {
-        [] => {}
-        [point] => {
-            painter.circle_filled(*point, 2.0, stroke.color);
-        }
-        _ => {
-            painter.add(egui::Shape::line(line, stroke));
-        }
-    }
 }
 
 fn scope_csv(

@@ -1,17 +1,16 @@
 //! Buttons shared by the toolbar, panels, and reference.
 use super::{CONTROL_RADIUS, focus_outline, focus_outline_with_color};
-use crate::render::paint::{DIM, Icon, MINT, MINT_BG, MUTED, ORANGE, SURFACE, TEXT, icon, label};
-use eframe::egui::{
-    self, Align2, Color32, Response, RichText, Sense, Stroke, StrokeKind, Ui, Vec2, pos2, vec2,
-};
+use crate::icons::{Icon, icon};
+use crate::theme::{DIM, MINT, MINT_BG, MUTED, ORANGE, SURFACE, TEXT, label};
+use egui::{Align2, Color32, Response, RichText, Sense, Stroke, StrokeKind, Ui, Vec2, pos2, vec2};
 
-pub(crate) const TOOLBAR_BUTTON_HEIGHT: f32 = if cfg!(target_os = "macos") {
+pub const TOOLBAR_BUTTON_HEIGHT: f32 = if cfg!(target_os = "macos") {
     28.0
 } else {
     33.0
 };
 
-pub(crate) fn bar_button(
+pub fn bar_button(
     ui: &mut Ui,
     symbol: Icon,
     title: &str,
@@ -23,7 +22,7 @@ pub(crate) fn bar_button(
     bar_button_sized(ui, symbol, title, vec2(width, 33.0), selected, enabled, tip)
 }
 
-pub(crate) fn bar_button_sized(
+pub fn bar_button_sized(
     ui: &mut Ui,
     symbol: Icon,
     title: &str,
@@ -41,14 +40,14 @@ pub(crate) fn bar_button_sized(
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
-pub(crate) enum BarButtonStyle {
+pub enum BarButtonStyle {
     Plain,
     Selected,
     Warning,
 }
 
 // O(L) time and space for laying out a title of L characters.
-pub(crate) fn styled_bar_button(
+pub fn styled_bar_button(
     ui: &mut Ui,
     symbol: Icon,
     title: &str,
@@ -137,7 +136,7 @@ pub(crate) fn styled_bar_button(
     }
 }
 
-pub(crate) fn icon_button(
+pub fn icon_button(
     ui: &mut Ui,
     symbol: Icon,
     selected: bool,
@@ -147,7 +146,7 @@ pub(crate) fn icon_button(
     bar_button_sized(ui, symbol, "", vec2(25.0, 24.0), selected, enabled, tooltip)
 }
 
-pub(crate) fn toolbar_button(
+pub fn toolbar_button(
     ui: &mut Ui,
     symbol: Icon,
     title: &str,
@@ -167,7 +166,7 @@ pub(crate) fn toolbar_button(
     )
 }
 
-pub(crate) fn run_button(ui: &mut Ui, running: bool) -> Response {
+pub fn run_button(ui: &mut Ui, running: bool) -> Response {
     let (rect, response) =
         ui.allocate_exact_size(vec2(88.0, TOOLBAR_BUTTON_HEIGHT), Sense::click());
     let (tint, icon_kind, title, action) = if running {
@@ -208,7 +207,7 @@ pub(crate) fn run_button(ui: &mut Ui, running: bool) -> Response {
 }
 
 /// A button for the action that completes a dialog or an edit.
-pub(crate) fn primary_button(ui: &mut Ui, enabled: bool, title: &str) -> egui::Response {
+pub fn primary_button(ui: &mut Ui, enabled: bool, title: &str) -> egui::Response {
     ui.add_enabled(
         enabled,
         egui::Button::new(RichText::new(title).color(MINT)).fill(MINT_BG),
