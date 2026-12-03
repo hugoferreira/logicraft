@@ -6,6 +6,7 @@ pub mod icons;
 pub mod menus;
 pub mod tabs;
 pub mod theme;
+pub mod waveform;
 
 mod properties;
 mod segments;
