@@ -5,7 +5,10 @@ use crate::circuit::{
     topology::{Connectivity, ExpandedCircuit, ROOT_SCOPE},
 };
 use crate::subcircuit::{MAX_PUBLIC_PORTS, Module, ModuleSetting, component};
-use crate::workbench::{Region, lint};
+use crate::workbench::{
+    Region, lint,
+    routing::{add_path, best_path, contacts, interior, manhattan, on_circuit_grid},
+};
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -65,15 +68,6 @@ const BLOCK_WIDTH_LIMIT: u16 = 12;
 const ROUTE_ATTEMPTS: usize = 64;
 /// Grid steps searched in each direction for a free block position.
 const BLOCK_SEARCH: i32 = 16;
-
-fn contacts(circuit: &Circuit) -> BTreeSet<Point> {
-    circuit
-        .nodes
-        .iter()
-        .flat_map(|node| node.positioned_pins().map(|(_, at)| at))
-        .chain(circuit.wires.iter().flat_map(|wire| [wire.0, wire.1]))
-        .collect()
-}
 
 // A selection may cut several branches of a net. Keep the contacts of every
 // surviving fragment on each side, including connections through tunnels.
@@ -174,153 +168,8 @@ fn net_names(circuit: &Circuit, original: &Connectivity) -> BTreeMap<usize, Stri
     names
 }
 
-fn on_circuit_grid(point: Point) -> bool {
-    i64::from(point.0).abs().max(i64::from(point.1).abs()) <= crate::format::MAX_COORDINATE
-}
-
 fn snap(value: i32) -> i32 {
     (value as f32 / GRID as f32).round() as i32 * GRID
-}
-
-fn manhattan(a: Point, b: Point) -> i32 {
-    (a.0 - b.0).abs() + (a.1 - b.1).abs()
-}
-
-/// Paths from `from` to `to` with one bend, then with two bends through a
-/// track up to twelve grid steps to either side, nearest tracks first.
-fn routes(from: Point, to: Point) -> Vec<Vec<Point>> {
-    let mut paths = vec![
-        vec![from, Point(from.0, to.1), to],
-        vec![from, Point(to.0, from.1), to],
-    ];
-    for step in 1..=12 {
-        for offset in [step * GRID, -step * GRID] {
-            for x in [from.0 + offset, to.0 + offset] {
-                paths.push(vec![from, Point(x, from.1), Point(x, to.1), to]);
-            }
-            for y in [from.1 + offset, to.1 + offset] {
-                paths.push(vec![from, Point(from.0, y), Point(to.0, y), to]);
-            }
-        }
-    }
-    for path in &mut paths {
-        path.dedup();
-    }
-    paths
-}
-
-/// Whether two axis-aligned segments lie on one line and share more than a
-/// point.
-fn overlapping(a: Wire, b: Wire) -> bool {
-    let shared = |a0: i32, a1: i32, b0: i32, b1: i32| {
-        a0.max(a1).min(b0.max(b1)) > a0.min(a1).max(b0.min(b1))
-    };
-    (a.0.1 == a.1.1 && b.0.1 == b.1.1 && a.0.1 == b.0.1 && shared(a.0.0, a.1.0, b.0.0, b.1.0))
-        || (a.0.0 == a.1.0
-            && b.0.0 == b.1.0
-            && a.0.0 == b.0.0
-            && shared(a.0.1, a.1.1, b.0.1, b.1.1))
-}
-
-/// Whether new wires along `path` touch nothing but its two ends: no other
-/// contact, no wire they would join or run along, and no component body.
-fn clear(
-    circuit: &Circuit,
-    occupied: &BTreeSet<Point>,
-    bodies: &[lint::Bounds],
-    path: &[Point],
-) -> bool {
-    let (from, to) = (path[0], path[path.len() - 1]);
-    let legs: Vec<_> = path.windows(2).map(|leg| Wire(leg[0], leg[1])).collect();
-    // The route does not fold back over itself or over its own ends.
-    let folded = legs.iter().enumerate().any(|(index, &leg)| {
-        (index > 0 && leg.contains(from))
-            || (index + 1 < legs.len() && leg.contains(to))
-            || legs[index + 1..]
-                .iter()
-                .any(|&later| overlapping(leg, later))
-    });
-    !folded
-        && path[1..path.len() - 1]
-            .iter()
-            .all(|&bend| !circuit.wires.iter().any(|wire| wire.contains(bend)))
-        && on_circuit_grid_path(path)
-        && !occupied
-            .iter()
-            .any(|&at| at != from && at != to && legs.iter().any(|leg| leg.contains(at)))
-        && !legs.iter().any(|&leg| {
-            circuit.wires.iter().any(|&wire| overlapping(leg, wire))
-                || bodies
-                    .iter()
-                    .any(|body| body.blocks(leg.0, leg.1) || body.crowds(leg.0, leg.1))
-        })
-}
-
-fn on_circuit_grid_path(path: &[Point]) -> bool {
-    path.iter().all(|&point| on_circuit_grid(point))
-}
-
-/// What a route costs to read: its length, two grid steps for each bend, and
-/// four for each wire it crosses.
-fn route_cost(circuit: &Circuit, path: &[Point]) -> i32 {
-    let legs = path.windows(2).map(|leg| Wire(leg[0], leg[1]));
-    let length: i32 = legs.clone().map(|leg| manhattan(leg.0, leg.1)).sum();
-    let crossings = legs
-        .flat_map(|leg| {
-            circuit
-                .wires
-                .iter()
-                .filter(move |&&wire| lint::crossing(leg, wire))
-        })
-        .count() as i32;
-    length + 2 * GRID * (path.len() as i32 - 2) + 4 * GRID * crossings
-}
-
-/// Divide the wire that has `at` in its interior, so another can end there.
-fn split_at(circuit: &mut Circuit, at: Point) {
-    if let Some(index) = circuit
-        .wires
-        .iter()
-        .position(|wire| wire.contains(at) && wire.0 != at && wire.1 != at)
-    {
-        let Wire(start, end) = circuit.wires[index];
-        circuit.wires[index] = Wire(start, at);
-        circuit.wires.push(Wire(at, end));
-    }
-}
-
-/// The grid points strictly between the ends of an axis-aligned wire.
-fn interior(wire: Wire) -> Vec<Point> {
-    let Point(dx, dy) = wire.1 - wire.0;
-    let mut points = Vec::new();
-    if (dx == 0) != (dy == 0) && dx % GRID == 0 && dy % GRID == 0 {
-        let step = Point(dx.signum() * GRID, dy.signum() * GRID);
-        let mut at = wire.0 + step;
-        while at != wire.1 {
-            points.push(at);
-            at = at + step;
-        }
-    }
-    points
-}
-
-/// Drop a point that lies on the straight line between its neighbours.
-fn straighten(path: &mut Vec<Point>) {
-    path.dedup();
-    let mut index = 1;
-    while index + 1 < path.len() {
-        let (a, b, c) = (path[index - 1], path[index], path[index + 1]);
-        // Only a point between its neighbours: a route that doubles back
-        // keeps its corner and is rejected as folded.
-        let between = |a: i32, b: i32, c: i32| a.min(c) < b && b < a.max(c);
-        if (a.0 == b.0 && b.0 == c.0 && between(a.1, b.1, c.1))
-            || (a.1 == b.1 && b.1 == c.1 && between(a.0, b.0, c.0))
-        {
-            path.remove(index);
-        } else {
-            index += 1;
-        }
-    }
 }
 
 /// Join a net fragment, given by its contacts in `candidates`, to the net of
@@ -337,7 +186,6 @@ fn attach(circuit: &mut Circuit, candidates: &[Point], targets: &mut Vec<Point>,
     if candidates.is_empty() || candidates.iter().any(|point| targets.contains(point)) {
         return;
     }
-    let exits = lint::pin_exits(circuit);
     let pins: HashSet<Point> = circuit
         .nodes
         .iter()
@@ -369,62 +217,17 @@ fn attach(circuit: &mut Circuit, candidates: &[Point], targets: &mut Vec<Point>,
         .collect();
     pairs.sort_by_key(|&(from, to)| (manhattan(from, to), to != pin, from, to));
     pairs.truncate(ROUTE_ATTEMPTS);
-    let occupied = contacts(circuit);
-    let bodies: Vec<_> = circuit.nodes.iter().filter_map(lint::body).collect();
-    let stub = |point: Point| {
-        exits
-            .get(&point)
-            .map(|exit| point + Point(exit.0 * GRID, exit.1 * GRID))
-    };
-    // The point in front of every pin is kept free for that pin's own stub.
-    let fronts: BTreeSet<Point> = exits.keys().filter_map(|&at| stub(at)).collect();
-    for head_on in [true, false] {
-        // The cheapest clear route over every pair, not the first one found:
-        // the nearest pair may only be joined by a detour.
-        let mut best: Option<(i32, Vec<Point>)> = None;
-        for &(from, to) in &pairs {
-            let (start, end) = if head_on {
-                (stub(from), stub(to))
-            } else {
-                (None, None)
-            };
-            let mut occupied = occupied.clone();
-            occupied.extend(
-                fronts
-                    .iter()
-                    .filter(|&&front| Some(front) != stub(from) && Some(front) != stub(to)),
-            );
-            for middle in routes(start.unwrap_or(from), end.unwrap_or(to)) {
-                let mut path = vec![from];
-                path.extend(middle);
-                path.push(to);
-                straighten(&mut path);
-                if path.len() < 2 {
-                    continue;
-                }
-                let cost = route_cost(circuit, &path);
-                if best.as_ref().is_none_or(|(least, _)| cost < *least)
-                    && clear(circuit, &occupied, &bodies, &path)
-                {
-                    best = Some((cost, path));
-                }
-            }
+    if let Some(path) = best_path(circuit, &pairs) {
+        add_path(circuit, &path);
+        for leg in path.windows(2) {
+            let wire = Wire(leg[0], leg[1]);
+            // Later fragments may join anywhere along this route.
+            targets.push(leg[0]);
+            targets.extend(interior(wire));
         }
-        if let Some((_, path)) = best {
-            let (from, to) = (path[0], path[path.len() - 1]);
-            // Wires join only at their ends.
-            split_at(circuit, from);
-            split_at(circuit, to);
-            for leg in path.windows(2) {
-                let wire = Wire(leg[0], leg[1]);
-                circuit.wires.push(wire);
-                // Later fragments may join anywhere along this route.
-                targets.push(leg[0]);
-                targets.extend(interior(wire));
-            }
-            return;
-        }
+        return;
     }
+    let bodies: Vec<_> = circuit.nodes.iter().filter_map(lint::body).collect();
     let mut nearest = candidates.to_vec();
     nearest.sort_by_key(|&point| (manhattan(point, pin), point));
     for at in [nearest[0], pin] {

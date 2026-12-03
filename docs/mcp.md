@@ -53,7 +53,7 @@ Use `read_display` with a zero-based row to read one row of an LED matrix or CRT
 | Example libraries | `set_example_folder` |
 | Read | `get_circuit`, `list_components`, `describe_component`, `list_issues` |
 | Speaker audio | `set_audio_capture`, `export_audio` |
-| Edit | `add_components`, `update_component`, `move_items`, `remove_items`, `duplicate_items`, `clipboard`, `connect`, `reroute`, `add_wires`, `replace_circuit`, `set_chip_layout`, `subcircuit`, `undo`, `redo` |
+| Edit | `add_components`, `update_component`, `move_items`, `arrange`, `remove_items`, `duplicate_items`, `clipboard`, `connect`, `reroute`, `add_wires`, `replace_circuit`, `set_chip_layout`, `subcircuit`, `undo`, `redo` |
 | Simulate | `set_simulation`, `step`, `wait`, `set_inputs`, `press`, `type_text`, `press_key`, `read_signals`, `read_display` |
 | Analyse | `truth_table`, `export_truth_table`, `scope_configure`, `scope_control`, `scope_view`, `scope_read`, `memory_read`, `export_memory`, `memory_write`, `cpu_trace` |
 | View | `set_view`, `screenshot` |
@@ -182,6 +182,20 @@ The tone produces PWM while the simulation runs. Changing tabs with a canvas key
 Call `subcircuit {}` to list definitions with their `instances` count and `removable` flag. The count includes nested instances. A definition may have zero instances and still be kept by another unplaced definition.
 
 Call `subcircuit {"action":"remove_definition","definition":"Half adder"}` from an editable tab to remove the named definition as one undoable edit. The name must be unique in the open circuit. Save and reopen to disambiguate definitions with the same name. Save the document after removal to keep the change on disk.
+
+### Align, distribute and move components
+
+Call `arrange` with component indices and an action. An align operation makes
+a horizontal row or vertical column through the selected anchor component. It
+uses the lowest selected index when `anchor` is omitted. A distribute
+operation evens out the anchor positions along the specified axis, rounded to
+grid steps between the two outermost components. A move operation takes a
+direction and a number of grid steps, defaulting to one.
+
+An arrangement reroutes attached wire runs and applies as one undoable edit
+in a digital circuit. The edit is rejected if the routing would change
+terminal connectivity, if it cannot find a route, or if it introduces a layout
+error. Use `list_issues` to check layout warnings after a move.
 
 ### Check new wiring and replace routes
 
