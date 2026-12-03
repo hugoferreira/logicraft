@@ -15,10 +15,12 @@ use crate::render::paint;
 use crate::workbench::canvas::region::{Region, Transform};
 use crate::workbench::{
     Tool, Workbench,
+    arrange::{Arrangement, Axis},
+    routing::{self, ConnectionChange},
     subcircuits::{Extraction, PortDirection},
 };
 use serde_json::{Value, json};
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::{BTreeMap, HashSet};
 use std::hash::{DefaultHasher, Hash, Hasher};
 use std::path::Path;
 use std::sync::Arc;
@@ -528,6 +530,77 @@ impl Workbench {
             "wire_count": self.circuit.wires.len(),
             "note": "Attached wires were stretched; wire indices may have changed.",
         }))
+    }
+
+    pub(super) fn tool_arrange(&mut self, a: &Args) -> Reply {
+        self.root_editable()?;
+        let components = indices(a, "components", self.circuit.nodes.len())?
+            .filter(|components| !components.is_empty())
+            .ok_or("Name at least one component to arrange.")?;
+        let action = required_text(a, "action")?;
+        let axis = || match required_text(a, "axis")? {
+            "horizontal" => Ok(Axis::Horizontal),
+            "vertical" => Ok(Axis::Vertical),
+            _ => Err("Axis must be horizontal or vertical.".to_owned()),
+        };
+        let allowed: &[&str] = match action {
+            "align" => &["axis", "anchor"],
+            "distribute" => &["axis"],
+            "move" => &["direction", "steps"],
+            _ => return Err("Action must be align, distribute or move.".into()),
+        };
+        if let Some((key, _)) = a.iter().find(|(key, val)| {
+            !val.is_null()
+                && !["components", "action"].contains(&key.as_str())
+                && !allowed.contains(&key.as_str())
+        }) {
+            return Err(format!("`{key}` does not apply to `{action}`."));
+        }
+        let arrangement = match action {
+            "align" => {
+                if components.len() < 2 {
+                    return Err("Align needs at least two components.".into());
+                }
+                let anchor = index_or(a, "anchor", components[0])?;
+                if components.binary_search(&anchor).is_err() {
+                    return Err(
+                        "The alignment anchor must be one of the selected components.".into(),
+                    );
+                }
+                Arrangement::Align {
+                    axis: axis()?,
+                    anchor,
+                }
+            }
+            "distribute" => {
+                if components.len() < 3 {
+                    return Err("Distribute needs at least three components.".into());
+                }
+                Arrangement::Distribute(axis()?)
+            }
+            _ => {
+                let steps = a
+                    .get("steps")
+                    .map_or(Ok(1), |value| integer(value, "grid steps"))?;
+                if !(1..=crate::format::MAX_COORDINATE / i64::from(crate::circuit::GRID))
+                    .contains(&steps)
+                {
+                    return Err("Steps must be positive and fit within the circuit limits.".into());
+                }
+                let distance = steps as i32 * crate::circuit::GRID;
+                let delta = match required_text(a, "direction")? {
+                    "left" => Point(-distance, 0),
+                    "right" => Point(distance, 0),
+                    "up" => Point(0, -distance),
+                    "down" => Point(0, distance),
+                    _ => return Err("Direction must be left, right, up or down.".into()),
+                };
+                Arrangement::Move(delta)
+            }
+        };
+        let changed = self.arrange_components(&components, arrangement)?;
+        self.settle();
+        Ok(json!({"changed": changed, "wire_count": self.circuit.wires.len()}))
     }
 
     pub(super) fn tool_remove_items(&mut self, a: &Args) -> Reply {
@@ -1285,34 +1358,34 @@ fn route_connectivity(
     points: impl IntoIterator<Item = Point>,
     pins: &BTreeMap<Point, Vec<Value>>,
 ) -> Vec<Value> {
-    let mut previous = HashMap::new();
-    let mut next = HashMap::new();
-    let mut problems = BTreeMap::new();
-    for at in points {
-        let key = (ROOT_SCOPE, at);
-        let Some(&old) = before.points.get(&key) else { continue };
-        let issue = match after.points.get(&key).copied() {
-            None => Some(("lostEndpoint", "The route would remove a preserved endpoint.")),
-            Some(new) => {
-                let merged = previous.insert(new, old).is_some_and(|known| known != old);
-                let split = next.insert(old, new).is_some_and(|known| known != new);
-                if merged {
-                    Some(("joinedNets", "The route would join previously separate nets."))
-                } else if split {
-                    Some(("splitNet", "The route would disconnect an existing branch."))
-                } else {
-                    None
+    let points = points.into_iter().map(|at| (at, at));
+    let problems: BTreeMap<_, _> = routing::connection_changes(before, after, points)
+        .map(|(at, change)| {
+            let (code, message) = match change {
+                ConnectionChange::Lost => (
+                    "lostEndpoint",
+                    "The route would remove a preserved endpoint.",
+                ),
+                ConnectionChange::Merged => (
+                    "joinedNets",
+                    "The route would join previously separate nets.",
+                ),
+                ConnectionChange::Split => {
+                    ("splitNet", "The route would disconnect an existing branch.")
                 }
-            }
-        };
-        if let Some((code, message)) = issue {
-            problems.insert((at, code), message);
-        }
-    }
-    problems.into_iter().map(|((Point(x, y), code), message)| json!({
-        "at": [x, y], "code": code, "category": "connectivity", "severity": "error",
-        "message": message, "pins": pins.get(&Point(x, y)),
-    })).collect()
+            };
+            ((at, code), message)
+        })
+        .collect();
+    problems
+        .into_iter()
+        .map(|((Point(x, y), code), message)| {
+            json!({
+                "at": [x, y], "code": code, "category": "connectivity", "severity": "error",
+                "message": message, "pins": pins.get(&Point(x, y)),
+            })
+        })
+        .collect()
 }
 
 struct ElectricalRouteIssue {

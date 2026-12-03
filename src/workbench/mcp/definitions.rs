@@ -348,6 +348,26 @@ fn build_catalog() -> Vec<Value> {
             Effect::Edits,
         ),
         tool(
+            "arrange",
+            "Align, distribute or move components",
+            "Arrange digital components without coordinates. Align anchors in a horizontal row (same y) or vertical column (same x). \
+             Distribute anchors along the given axis between the two outermost components, on the grid. \
+             Move the group in a direction by grid steps. Reroutes attached wires, rejects connectivity changes or new layout errors, \
+             and applies the whole operation as one undoable edit.",
+            object(
+                json!({
+                    "components": indices("Components to arrange"),
+                    "action": choice("Diagram command", &["align", "distribute", "move"]),
+                    "axis": choice("Axis for align or distribute", &["horizontal", "vertical"]),
+                    "anchor": integer("For align: component that stays put, default lowest selected index"),
+                    "direction": choice("Direction for move", &["left", "right", "up", "down"]),
+                    "steps": integer("For move: number of grid steps, default 1"),
+                }),
+                &["action", "components"],
+            ),
+            Effect::Edits,
+        ),
+        tool(
             "remove_items",
             "Delete components and wires",
             "Delete components and wires as one undoable edit. Wires attached to a deleted component stay.",

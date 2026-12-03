@@ -42,6 +42,7 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 mod analysis;
+mod arrange;
 mod app;
 use analysis::{Analysis, csv_writer};
 
@@ -71,6 +72,7 @@ pub mod mcp;
 mod memory;
 mod model_inspector;
 use canvas::region::{self, Region, Transform};
+mod routing;
 mod screenshot;
 use screenshot::Snapshot;
 mod shortcuts;
