@@ -122,8 +122,16 @@ impl Bounds {
 
     /// Whether a wire from `from` to `to` runs beside the box for more than a
     /// grid step, closer than one step and without entering it.
-    pub(super) fn crowds(self, from: Point, to: Point) -> bool {
-        !self.blocks(from, to) && self.grow(GRID - 1).covered(from, to) > GRID + PIN_REACH
+    fn crowds(self, from: Point, to: Point) -> bool {
+        self.within_clearance(from, to) && !self.blocks(from, to)
+    }
+
+    pub(super) fn blocks_or_crowds(self, from: Point, to: Point) -> bool {
+        self.blocks(from, to) || self.within_clearance(from, to)
+    }
+
+    fn within_clearance(self, from: Point, to: Point) -> bool {
+        self.grow(GRID - 1).covered(from, to) > GRID + PIN_REACH
     }
 
     fn centre(self) -> Point {
@@ -392,8 +400,7 @@ impl SymmetricInputs<'_> {
         for cell in orthogonal_cells(wire, GRID) {
             for &component in self.body_cells.get(&cell).into_iter().flatten() {
                 let body = self.bodies[component].unwrap();
-                if body.blocks(wire.0, wire.1)
-                    || body.crowds(wire.0, wire.1)
+                if body.blocks_or_crowds(wire.0, wire.1)
                     || self.circuit.nodes[component]
                         .positioned_pins()
                         .any(|(_, at)| wire.contains(at))

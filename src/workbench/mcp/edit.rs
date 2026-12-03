@@ -629,9 +629,10 @@ impl Workbench {
             reply["diagnostics"] = json!(diagnostics);
         }
         if preview {
-            reply["positions"] = json!(draft.circuit.nodes.iter().enumerate().filter_map(|(i, node)| {
-                (self.circuit.nodes[i].pos != node.pos).then(|| json!({"component": i, "at": [node.pos.0,node.pos.1]}))
-            }).collect::<Vec<_>>());
+            reply["positions"] = json!(draft.circuit.nodes.iter().enumerate()
+                .filter(|(i, node)| self.circuit.nodes[*i].pos != node.pos)
+                .map(|(i, node)| json!({"component": i, "at": [node.pos.0,node.pos.1]}))
+                .collect::<Vec<_>>());
         }
         let applied = safe && !preview && changed != 0;
         if applied {

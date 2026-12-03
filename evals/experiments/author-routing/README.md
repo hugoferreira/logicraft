@@ -86,3 +86,33 @@ independent query using `{"anchor":{"component":"P2","pin":1}}` returned the
 named driver `A2` in the seed and `C1` after repair, without requesting wire
 geometry. The task records the remaining need for clear pin references and a
 way to reassign a load to a different net by its endpoints.
+
+## Routing refactor and timing
+
+The router now evaluates fixed-size paths and reuses wire visit marks across
+candidate checks. A single index tracks pin contacts and their approach
+points. Distance and crossing bounds prune candidates that cannot improve the
+current route. Authoring reuses its connectivity and lint review for the
+reply, and applies each pin permutation to the previous trial's assignments.
+
+These are medians of three local development-build MCP previews. Each pair
+uses identical parameters on the baseline commit `9ad43ca` and the
+refactored build. The preview replies matched across all four pairs, and the saved documents
+were byte-identical. The same truth-table, lint, and electrical checks
+passed.
+
+| Preview | Before | After |
+| --- | ---: | ---: |
+| Full adder, explicit pins | 73.38 ms | 19.62 ms |
+| Full adder, delegated inputs | 412.49 ms | 115.93 ms |
+| Ripple adder, explicit pins | 46.66 ms | 16.20 ms |
+| Ripple adder, delegated inputs | 1487.03 ms | 394.77 ms |
+
+Pass `--baseline-delegated` to the comparison command when both binaries accept
+`"pin":"auto"`.
+
+The shared router also produced identical results in 64 generated `connect`
+cases, including long routes over more than 128 index cells. A connected
+`arrange` edit moving 256 of 1,024 components took 161.95 ms before and
+147.41 ms after, with identical documents, physical terminal partitions,
+layout findings, and outputs for four stimulus vectors.
