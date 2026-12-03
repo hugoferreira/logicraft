@@ -4,6 +4,10 @@ use solidcraft_mcp_server::object;
 
 type Schema = fn() -> Value;
 const CONTRACTS: &[(&str, Schema)] = &[
+    ("arrange", arrange),
+    ("author", author),
+    ("netlist", netlist),
+    ("stimulus", stimulus),
     ("describe_component", descriptions),
     ("read_signals", readings),
     ("reroute", reroute),
@@ -35,6 +39,82 @@ fn optional_value(schema: Value) -> Value {
 
 fn coordinate() -> Value {
     json!({"type": "array", "minItems": 2, "maxItems": 2, "items": {"type": "integer"}})
+}
+
+fn arrange() -> Value {
+    open(
+        json!({
+            "revision": {"type":"string"}, "applied": {"type":"boolean"}, "safe_to_apply": {"type":"boolean"},
+            "changed": {"type":"integer"}, "wire_count": {"type":"integer"},
+            "positions": array(open(json!({"component":{"type":"integer"},"at":coordinate()}), &["component","at"])),
+            "before": {"type":"object"}, "after": {"type":"object"},
+            "diagnostics": array(open(json!({"code":{"type":"string"},"message":{"type":"string"}}), &["code"])),
+        }),
+        &["revision", "applied", "safe_to_apply"],
+    )
+}
+
+fn author() -> Value {
+    open(
+        json!({
+            "revision": {"type":"string"}, "applied": {"type":"boolean"}, "safe_to_apply": {"type":"boolean"},
+            "positions": array(open(json!({"id":{"type":"string"},"index":{"type":"integer"},"at":coordinate()}), &["id","index","at"])),
+            "metrics":{"type":"object"}, "diagnostics":array(open(json!({"code":{"type":"string"},"message":{"type":"string"}}), &["code","message"])),
+        }),
+        &[
+            "revision",
+            "applied",
+            "safe_to_apply",
+            "positions",
+            "diagnostics",
+        ],
+    )
+}
+
+fn netlist() -> Value {
+    let integers = array(json!({"type":"integer"}));
+    let terminal = open(
+        json!({
+            "component": {"type":"object"}, "pin":{"type":"integer"}, "name":{"type":"string"},
+            "kind":{"type":"string"}, "bits":optional_value(json!({"type":"integer"})),
+            "boundary":{"type":"boolean"}, "at":coordinate()
+        }),
+        &["component", "pin", "name", "kind", "boundary"],
+    );
+    let net = open(
+        json!({
+            "net":{"type":"integer"}, "aliases":array(json!({"type":"string"})),
+            "widths":integers.clone(),"drivers":integers.clone(),"loads":integers,
+            "terminals":array(terminal),
+        }),
+        &["net", "aliases", "widths", "drivers", "loads", "terminals"],
+    );
+    open(
+        json!({
+            "path":array(json!({"type":["integer","string"]})), "revision":{"type":"string"},
+            "offset":{"type":"integer"},"total":{"type":"integer"},"truncated":{"type":"boolean"},
+            "nets":array(net)
+        }),
+        &["path", "revision", "offset", "total", "truncated", "nets"],
+    )
+}
+
+fn stimulus() -> Value {
+    let clock = open(
+        json!({
+            "component":{"type":"integer"}, "value":{"type":"object"}, "edge":{"enum":["rising","falling"]}
+        }),
+        &["component", "value", "edge"],
+    );
+    open(
+        json!({
+            "complete":{"type":"boolean"},"completed":{"type":"integer"},"queued_step":{"type":"integer"},
+            "diagnostic":{"type":"string"},
+            "rows":array(open(json!({"step":{"type":"integer"},"clock":optional_value(clock),
+                "observation":optional_value(readings())}), &["step","clock","observation"]))
+        }),
+        &["complete", "completed", "rows"],
+    )
 }
 
 fn descriptions() -> Value {

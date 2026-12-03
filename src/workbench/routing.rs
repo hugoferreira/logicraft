@@ -1,7 +1,10 @@
 //! Orthogonal routing with pin approaches shared by schematic edits.
 use super::{Circuit, GRID, Point, lint};
 use crate::circuit::Wire;
-use std::collections::BTreeSet;
+use std::collections::{BTreeSet, HashMap, HashSet};
+
+const CELL: i32 = 8 * GRID;
+const MAX_INDEX_CELLS: i64 = 128;
 
 pub(super) fn contacts(circuit: &Circuit) -> BTreeSet<Point> {
     circuit
@@ -56,73 +59,6 @@ fn overlapping(a: Wire, b: Wire) -> bool {
             && shared(a.0.1, a.1.1, b.0.1, b.1.1))
 }
 
-/// Whether new wires along `path` touch nothing but its two ends: no other
-/// contact, no wire they would join or run along, and no component body.
-fn clear(
-    circuit: &Circuit,
-    occupied: &BTreeSet<Point>,
-    bodies: &[lint::Bounds],
-    path: &[Point],
-) -> bool {
-    let (from, to) = (path[0], path[path.len() - 1]);
-    let legs: Vec<_> = path.windows(2).map(|leg| Wire(leg[0], leg[1])).collect();
-    // The route does not fold back over itself or over its own ends.
-    let folded = legs.iter().enumerate().any(|(index, &leg)| {
-        (index > 0 && leg.contains(from))
-            || (index + 1 < legs.len() && leg.contains(to))
-            || legs[index + 1..]
-                .iter()
-                .any(|&later| overlapping(leg, later))
-    });
-    !folded
-        && path[1..path.len() - 1]
-            .iter()
-            .all(|&bend| !circuit.wires.iter().any(|wire| wire.contains(bend)))
-        && on_circuit_grid_path(path)
-        && !occupied
-            .iter()
-            .any(|&at| at != from && at != to && legs.iter().any(|leg| leg.contains(at)))
-        && !legs.iter().any(|&leg| {
-            circuit.wires.iter().any(|&wire| overlapping(leg, wire))
-                || bodies
-                    .iter()
-                    .any(|body| body.blocks(leg.0, leg.1) || body.crowds(leg.0, leg.1))
-        })
-}
-
-fn on_circuit_grid_path(path: &[Point]) -> bool {
-    path.iter().all(|&point| on_circuit_grid(point))
-}
-
-/// What a route costs to read: its length, two grid steps for each bend, and
-/// four for each wire it crosses.
-fn route_cost(circuit: &Circuit, path: &[Point]) -> i32 {
-    let legs = path.windows(2).map(|leg| Wire(leg[0], leg[1]));
-    let length: i32 = legs.clone().map(|leg| manhattan(leg.0, leg.1)).sum();
-    let crossings = legs
-        .flat_map(|leg| {
-            circuit
-                .wires
-                .iter()
-                .filter(move |&&wire| lint::crossing(leg, wire))
-        })
-        .count() as i32;
-    length + 2 * GRID * (path.len() as i32 - 2) + 4 * GRID * crossings
-}
-
-/// Divide the wire that has `at` in its interior, so another can end there.
-fn split_at(circuit: &mut Circuit, at: Point) {
-    if let Some(index) = circuit
-        .wires
-        .iter()
-        .position(|wire| wire.contains(at) && wire.0 != at && wire.1 != at)
-    {
-        let Wire(start, end) = circuit.wires[index];
-        circuit.wires[index] = Wire(start, at);
-        circuit.wires.push(Wire(at, end));
-    }
-}
-
 /// The grid points strictly between the ends of an axis-aligned wire.
 pub(super) fn interior(wire: Wire) -> Vec<Point> {
     let Point(dx, dy) = wire.1 - wire.0;
@@ -157,68 +93,236 @@ fn straighten(path: &mut Vec<Point>) {
     }
 }
 
-/// Try head-on pin approaches first, then allow side approaches. Rank clear
-/// paths by length, bend count and crossings within each group. Search a fixed
-/// number of tracks per pair. For K pairs, P pin/end contacts and W wires,
-/// overhead is O((K + 1) * ((P + W) log(P + W) + N)) time and O(P + W + N)
-/// scratch, excluding the shared pin-exit index, for N component bodies.
-pub(super) fn best_path(circuit: &Circuit, pairs: &[(Point, Point)]) -> Option<Vec<Point>> {
-    let exits = lint::pin_exits(circuit);
-    let occupied = contacts(circuit);
-    let bodies: Vec<_> = circuit.nodes.iter().filter_map(lint::body).collect();
-    let stub = |point: Point| {
-        exits
+// A short route sees only nearby objects. Very long wires use a separate
+// list, keeping index size bounded for large coordinate ranges.
+struct Cells<T> {
+    buckets: HashMap<(i32, i32), Vec<T>>,
+    wide: Vec<T>,
+}
+
+impl<T> Default for Cells<T> {
+    fn default() -> Self {
+        Self {
+            buckets: HashMap::new(),
+            wide: Vec::new(),
+        }
+    }
+}
+
+fn cells(a: Point, b: Point) -> Option<impl Iterator<Item = (i32, i32)>> {
+    let [x0, x1] = [a.0.min(b.0), a.0.max(b.0)].map(|x| x.div_euclid(CELL));
+    let [y0, y1] = [a.1.min(b.1), a.1.max(b.1)].map(|y| y.div_euclid(CELL));
+    (i64::from(x1 - x0 + 1) * i64::from(y1 - y0 + 1) <= MAX_INDEX_CELLS)
+        .then(|| (x0..=x1).flat_map(move |x| (y0..=y1).map(move |y| (x, y))))
+}
+
+impl<T: Copy + Eq + std::hash::Hash> Cells<T> {
+    fn insert(&mut self, a: Point, b: Point, value: T) {
+        if let Some(cells) = cells(a, b) {
+            for cell in cells {
+                self.buckets.entry(cell).or_default().push(value);
+            }
+        } else {
+            self.wide.push(value);
+        }
+    }
+
+    fn near(&self, a: Point, b: Point) -> impl Iterator<Item = T> + '_ {
+        let selected = cells(a, b);
+        let all = selected.is_none();
+        let mut seen = HashSet::new();
+        selected
+            .into_iter()
+            .flatten()
+            .filter_map(|cell| self.buckets.get(&cell))
+            .flat_map(|entries| entries.iter().copied())
+            .chain(
+                self.buckets
+                    .values()
+                    .take(if all { self.buckets.len() } else { 0 })
+                    .flat_map(|entries| entries.iter().copied()),
+            )
+            .chain(self.wide.iter().copied())
+            .filter(move |&value| seen.insert(value))
+    }
+}
+
+pub(super) struct Router {
+    exits: HashMap<Point, Point>,
+    fronts: Cells<Point>,
+    points: Cells<Point>,
+    bodies: Vec<lint::Bounds>,
+    body_cells: Cells<usize>,
+    wires: Cells<usize>,
+}
+
+impl Router {
+    /// Indexes P pin contacts, N bodies and W wires in expected O(P + N + W)
+    /// time and space. The per-object number of indexed cells is bounded.
+    pub(super) fn new(circuit: &Circuit) -> Self {
+        let mut router = Self {
+            exits: lint::pin_exits(circuit),
+            fronts: Cells::default(),
+            points: Cells::default(),
+            bodies: circuit.nodes.iter().filter_map(lint::body).collect(),
+            body_cells: Cells::default(),
+            wires: Cells::default(),
+        };
+        for node in &circuit.nodes {
+            for (_, point) in node.positioned_pins() {
+                router.points.insert(point, point, point);
+            }
+        }
+        for &point in router.exits.keys() {
+            let stub = router.stub(point).unwrap();
+            router.fronts.insert(stub, stub, stub);
+        }
+        for (id, bounds) in router.bodies.iter().enumerate() {
+            let area = bounds.grow(GRID);
+            router.body_cells.insert(area.min, area.max, id);
+        }
+        for (id, &wire) in circuit.wires.iter().enumerate() {
+            router.index_wire(id, wire);
+        }
+        router
+    }
+
+    fn stub(&self, point: Point) -> Option<Point> {
+        self.exits
             .get(&point)
             .map(|exit| point + Point(exit.0 * GRID, exit.1 * GRID))
-    };
-    // The point in front of every pin is kept free for that pin's own stub.
-    let fronts: BTreeSet<Point> = exits.keys().filter_map(|&at| stub(at)).collect();
-    for head_on in [true, false] {
-        // The cheapest clear route over every pair, not the first one found:
-        // the nearest pair may only be joined by a detour.
-        let mut best: Option<(i32, Vec<Point>)> = None;
-        for &(from, to) in pairs {
-            let (start, end) = if head_on {
-                (stub(from), stub(to))
-            } else {
-                (None, None)
-            };
-            let mut occupied = occupied.clone();
-            occupied.extend(
-                fronts
-                    .iter()
-                    .filter(|&&front| Some(front) != stub(from) && Some(front) != stub(to)),
-            );
-            for middle in routes(start.unwrap_or(from), end.unwrap_or(to)) {
-                let mut path = vec![from];
-                path.extend(middle);
-                path.push(to);
-                straighten(&mut path);
-                if path.len() < 2 {
-                    continue;
+    }
+
+    fn index_wire(&mut self, id: usize, Wire(a, b): Wire) {
+        self.wires.insert(a, b, id);
+        self.points.insert(a, a, a);
+        self.points.insert(b, b, b);
+    }
+
+    /// For a fixed number of orthogonal legs, inspection is expected O(C)
+    /// time and space for C visited index entries, including wide objects.
+    fn path_cost(&self, circuit: &Circuit, path: &[Point]) -> Option<i32> {
+        let from = path[0];
+        let to = *path.last()?;
+        let legs: Vec<_> = path.windows(2).map(|leg| Wire(leg[0], leg[1])).collect();
+        if legs.is_empty()
+            || path.iter().any(|&point| !on_circuit_grid(point))
+            || path[1..path.len() - 1].iter().any(|&bend| {
+                self.wires
+                    .near(bend, bend)
+                    .any(|i| circuit.wires[i].contains(bend))
+            })
+        {
+            return None;
+        }
+        let mut cost = 0;
+        let start_stub = self.stub(from);
+        let end_stub = self.stub(to);
+        for (i, &leg @ Wire(a, b)) in legs.iter().enumerate() {
+            if (i > 0 && leg.contains(from))
+                || (i + 1 < legs.len() && leg.contains(to))
+                || legs[i + 1..].iter().any(|&later| overlapping(leg, later))
+                || self
+                    .points
+                    .near(a, b)
+                    .any(|p| p != from && p != to && leg.contains(p))
+                || self.fronts.near(a, b).any(|p| {
+                    p != from
+                        && p != to
+                        && Some(p) != start_stub
+                        && Some(p) != end_stub
+                        && leg.contains(p)
+                })
+                || self.body_cells.near(a, b).any(|id| {
+                    let body = self.bodies[id];
+                    body.blocks(a, b) || body.crowds(a, b)
+                })
+            {
+                return None;
+            }
+            cost += manhattan(a, b);
+            for candidate in self.wires.near(a, b).map(|id| circuit.wires[id]) {
+                if overlapping(leg, candidate) {
+                    return None;
                 }
-                let cost = route_cost(circuit, &path);
-                if best.as_ref().is_none_or(|(least, _)| cost < *least)
-                    && clear(circuit, &occupied, &bodies, &path)
-                {
-                    best = Some((cost, path));
+                if lint::crossing(leg, candidate) {
+                    cost += 4 * GRID;
                 }
             }
         }
-        if let Some((_, path)) = best {
-            return Some(path);
+        Some(cost + 2 * GRID * (path.len() as i32 - 2))
+    }
+
+    /// Try a fixed number of tracks per pair, preferring head-on approaches.
+    /// Work is O(K + V) for K endpoint pairs and V visited index entries
+    /// across candidates. Scratch is bounded by the largest path inspection.
+    pub(super) fn best_path(
+        &self,
+        circuit: &Circuit,
+        pairs: &[(Point, Point)],
+    ) -> Option<Vec<Point>> {
+        for head_on in [true, false] {
+            let mut best: Option<(i32, Vec<Point>)> = None;
+            for &(from, to) in pairs {
+                let (start, end) = if head_on {
+                    (self.stub(from).unwrap_or(from), self.stub(to).unwrap_or(to))
+                } else {
+                    (from, to)
+                };
+                for middle in routes(start, end) {
+                    let mut path = vec![from];
+                    path.extend(middle);
+                    path.push(to);
+                    straighten(&mut path);
+                    let minimum = path
+                        .windows(2)
+                        .map(|leg| manhattan(leg[0], leg[1]))
+                        .sum::<i32>()
+                        + 2 * GRID * (path.len() as i32 - 2);
+                    if best.as_ref().is_some_and(|(least, _)| *least <= minimum) {
+                        continue;
+                    }
+                    if let Some(cost) = self.path_cost(circuit, &path)
+                        && best.as_ref().is_none_or(|(least, _)| cost < *least)
+                    {
+                        best = Some((cost, path));
+                    }
+                }
+            }
+            if let Some((_, path)) = best {
+                return Some(path);
+            }
+        }
+        None
+    }
+
+    pub(super) fn add_path(&mut self, circuit: &mut Circuit, path: &[Point]) {
+        for &at in [path[0], path[path.len() - 1]].iter() {
+            let split = self
+                .wires
+                .near(at, at)
+                .filter(|&id| {
+                    let wire = circuit.wires[id];
+                    wire.0 != at && wire.1 != at && wire.contains(at)
+                })
+                .min();
+            if let Some(id) = split {
+                let Wire(start, end) = circuit.wires[id];
+                // The shortened wire is a subset of its original cells.
+                // Its old index entries remain safe until this batch ends.
+                circuit.wires[id] = Wire(start, at);
+                self.push_wire(circuit, Wire(at, end));
+            }
+        }
+        for leg in path.windows(2) {
+            self.push_wire(circuit, Wire(leg[0], leg[1]));
         }
     }
-    None
-}
 
-pub(super) fn add_path(circuit: &mut Circuit, path: &[Point]) {
-    // Wires join only at their ends.
-    split_at(circuit, path[0]);
-    split_at(circuit, *path.last().unwrap());
-    circuit
-        .wires
-        .extend(path.windows(2).map(|leg| Wire(leg[0], leg[1])));
+    fn push_wire(&mut self, circuit: &mut Circuit, wire: Wire) {
+        self.index_wire(circuit.wires.len(), wire);
+        circuit.wires.push(wire);
+    }
 }
 
 #[derive(Clone, Copy)]

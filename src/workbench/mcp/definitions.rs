@@ -9,7 +9,7 @@ use std::sync::OnceLock;
 fn signal_probe_schema() -> Value {
     object(
         json!({
-            "components": indices("Component indices"),
+            "components": component_refs("Components in the active scope"),
             "points": list(&format!("Points to probe; each is {ENDPOINT}"), json!({})),
             "wire_currents": list("Analog wire-current probes. Choose a wire index from get_circuit and a point on that wire.",
                 object(json!({"wire": integer("Wire index"),
@@ -24,19 +24,21 @@ pub const INSTRUCTIONS: &str = "Logicraft is a schematic editor and simulator fo
 tools drive it: with its window open the person watches each change, otherwise a session without a window runs the same \
 editor. Every edit is one step in the editor's undo history.\n\n\
 Model: a circuit is digital or analog, never both. Components are addressed by index in `get_circuit`; indices above a \
-removed component shift down. Coordinates are integers on a 20-unit grid, x to the right and y down. A component's `at` is \
+removed component shift down. A unique component label is also a reference. Read digital connections with `netlist`. Coordinates are integers on a 20-unit grid, x to the right and y down. A component's `at` is \
 its anchor; each pin has its own position in `pins`. Wires are straight segments between two points and \
 connect only at their ends: to a pin at the same point, or to another wire that ends there. Two wires that cross stay \
 separate. The editor makes every contact a junction: when an edit puts a pin or a wire end on the middle of a wire, it \
 splits that wire there, so a new wire or a part that touches a wire is connected to it. `connect` and `add_wires` return \
 `warnings` when a route joins a net other than the ones it starts and ends on.\n\n\
-Build: `list_components` gives the kinds, `describe_component` the applicable properties and pins of one or more kinds. Place parts with \
+Build: `author` previews a digital schematic from named components and nets. `list_components` gives the kinds, `describe_component` the applicable properties and pins of one or more kinds. Place parts with \
 `add_components` (the reply gives each pin position), then join pins with `connect`, which accepts \
 {\"component\": index, \"pin\": name} endpoints, or with `add_wires` for an exact route. Component properties use the native file \
-format's names; `update_component` changes them. `move_items` moves or rotates parts and stretches their wires.\n\n\
+format's names; `update_component` changes them.\n\n\
+Layout: prefer `arrange` to move, align or distribute digital components. A move uses a direction and a step count. \
+Use `move_items` for exact offsets or rotation: dx and dy are circuit units, and one grid step is 20 units.\n\n\
 Verify: `list_issues` reports conflicts, width mismatches, unsupported parts and solver errors. For a digital circuit use \
 `set_inputs` and `read_signals`, or `truth_table` for combinational logic; clocked circuits advance with `step`, `press` on \
-a clock, or `wait` while running. For an analog circuit `read_signals` gives node voltages and part readings. \
+a clock, or `wait` while running. Use `stimulus` for ordered input changes, selected clock edges, and observations. For an analog circuit `read_signals` gives node voltages and part readings. \
 `scope_configure` selects signals, `scope_control` sets triggers and capture options, and `scope_read` reads waveforms \
 and measurements. `screenshot` shows the window.\n\n\
 Files: `open_circuit` reads Logicraft, Digital, Logisim-evolution and CircuitJS1 files, `save_circuit` writes the native \
@@ -66,6 +68,16 @@ fn indices(description: &str) -> Value {
     list(description, json!({"type": "integer"}))
 }
 
+fn component_ref(description: &str) -> Value {
+    json!({"description":description, "anyOf":[{"type":"integer"},{"type":"string"},{
+        "type":"object", "properties":{"path":{"type":"array"},"label":{"type":"string"},"index":{"type":"integer"}}
+    }]})
+}
+
+fn component_refs(description: &str) -> Value {
+    list(description, component_ref("Component index, unique label, or {path, label} reference"))
+}
+
 fn page(description: &str) -> Value {
     let mut schema = object(
         json!({
@@ -78,7 +90,7 @@ fn page(description: &str) -> Value {
     schema
 }
 
-const ENDPOINT: &str = "[x, y], or {\"component\": index, \"pin\": pin name or pin index}";
+const ENDPOINT: &str = "[x, y], or {\"component\": index, unique label, or scoped reference, \"pin\": pin name or pin index}";
 const DISCARD: &str = "Replace the open circuit even though it has unsaved edits";
 
 fn endpoint(description: &str) -> Value {
@@ -96,7 +108,7 @@ fn links_schema() -> Value {
             "properties": {
                 "from": endpoint("Start"),
                 "to": endpoint("End"),
-                "bend": choice("Which leg comes first (default horizontalFirst)", &["horizontalFirst", "verticalFirst"]),
+                "bend": choice("Route automatically or pick the first leg (default horizontalFirst)", &["horizontalFirst", "verticalFirst", "auto"]),
                 "via": list("Corner points to pass through instead of one bend", json!({"type": "array"})),
             },
             "required": ["from", "to"],
@@ -270,6 +282,19 @@ fn build_catalog() -> Vec<Value> {
             Effect::ReadOnly,
         ),
         tool(
+            "netlist",
+            "Inspect electrical connectivity by scope",
+            "List digital nets with terminal references, drivers, loads, bus widths, aliases, and hierarchy.              Driver and load entries index the terminals array. Use a named pin anchor for one net. Geometry is optional.",
+            object(json!({
+                "path": list("Subcircuit instance labels or indices from root, default active view", component_ref("Subcircuit instance")),
+                "anchor": endpoint("Named pin in the requested scope"),
+                "geometry": boolean("Include pin coordinates"),
+                "offset": integer("First returned net"),
+                "limit": integer("Maximum number of nets, default 128"),
+            }), &[]),
+            Effect::ReadOnly,
+        ),
+        tool(
             "list_components",
             "List the component library",
             "The kinds of component the library offers for a domain, by category, with what each does. A query also \
@@ -302,6 +327,26 @@ fn build_catalog() -> Vec<Value> {
             Effect::ReadOnly,
         ),
         tool(
+            "author",
+            "Author a digital schematic from named components and nets",
+            "Preview a schematic from native component kinds and named terminals. Components each have an id, kind, and optional row, column, or at placement. Nets each have an id and a list of component-and-pin references. Apply with the returned expected_revision after any needed spacing changes.",
+            object(json!({
+                "components":list("Parts with an id, kind, optional placement and native properties", json!({"type":"object"})),
+                "nets":list("Named nets connecting component IDs and pins", object(json!({
+                    "id":string("Unique net ID"),
+                    "pins":list("Terminals on this net", object(json!({
+                        "component":string("Declared component ID"),
+                        "pin":{"description":"Pin name or index. Omit for a one-pin component."},
+                    }), &["component"])),
+                }), &["id","pins"])),
+                "column_gap":integer("Gap between columns in grid steps, default 10"),
+                "row_gap":integer("Gap between rows in grid steps, default 5"),
+                "discard_changes":boolean(DISCARD),
+                "expected_revision":string("Apply the verified draft only if previewed at this revision"),
+            }), &["components","nets"]),
+            Effect::Edits,
+        ),
+        tool(
             "add_components",
             "Place components",
             "Place components as one undoable edit. Each is a native component object: `kind`, `at` [x, y], and any \
@@ -323,7 +368,7 @@ fn build_catalog() -> Vec<Value> {
              them.",
             object(
                 json!({
-                    "component": integer("Component index"),
+                    "component": component_ref("Component in the active view"),
                     "set": any_object("Properties to set, for example {\"label\": \"CLK\", \"frequency\": 4}"),
                 }),
                 &["component", "set"],
@@ -337,10 +382,10 @@ fn build_catalog() -> Vec<Value> {
              Wires attached to the moved items stretch to stay connected, as when dragging.",
             object(
                 json!({
-                    "components": indices("Component indices"),
+                    "components": component_refs("Components in the active view"),
                     "wires": indices("Wire indices"),
-                    "dx": integer("Offset to the right, in grid units of 20"),
-                    "dy": integer("Offset downward"),
+                    "dx": integer("Horizontal offset in circuit units (20 units per grid step)"),
+                    "dy": integer("Vertical offset in circuit units (positive down)"),
                     "rotate": choice("Quarter turn", &["clockwise", "counterclockwise"]),
                 }),
                 &[],
@@ -356,14 +401,25 @@ fn build_catalog() -> Vec<Value> {
              and applies the whole operation as one undoable edit.",
             object(
                 json!({
-                    "components": indices("Components to arrange"),
+                    "components": component_refs("Individual components to arrange"),
+                    "groups": list("Groups to move together while retaining internal offsets", component_refs("Components in one group")),
                     "action": choice("Diagram command", &["align", "distribute", "move"]),
                     "axis": choice("Axis for align or distribute", &["horizontal", "vertical"]),
-                    "anchor": integer("For align: component that stays put, default lowest selected index"),
+                    "anchor": component_ref("For align: component that stays put, default first selection"),
+                    "spacing": choice("For distribute: equal anchor spacing or equal visual gaps", &["anchors", "gaps"]),
                     "direction": choice("Direction for move", &["left", "right", "up", "down"]),
                     "steps": integer("For move: number of grid steps, default 1"),
+                    "include_tunnels": boolean("Include tunnels directly attached to each selected group"),
+                    "preview": boolean("Return a draft, layout metrics and revision without changing the document"),
+                    "expected_revision": string("Apply only at the revision returned by preview"),
+                    "quality": object(json!({
+                        "max_added_crossings": integer("Upper limit on added wire crossings"),
+                        "max_added_bends": integer("Upper limit on added wire bends"),
+                        "max_added_wire_length": integer("Upper limit on added wire length in circuit units"),
+                        "max_added_warnings": integer("Upper limit on added layout warnings"),
+                    }), &[]),
                 }),
-                &["action", "components"],
+                &["action"],
             ),
             Effect::Edits,
         ),
@@ -373,7 +429,7 @@ fn build_catalog() -> Vec<Value> {
             "Delete components and wires as one undoable edit. Wires attached to a deleted component stay.",
             object(
                 json!({
-                    "components": indices("Component indices"),
+                    "components": component_refs("Components in the active view"),
                     "wires": indices("Wire indices"),
                 }),
                 &[],
@@ -386,7 +442,7 @@ fn build_catalog() -> Vec<Value> {
             "Copy components and wires at an offset. Returns the indices of the copies.",
             object(
                 json!({
-                    "components": indices("Component indices"),
+                    "components": component_refs("Components in the active view"),
                     "wires": indices("Wire indices"),
                     "dx": integer("Offset to the right (default 20)"),
                     "dy": integer("Offset downward (default 20)"),
@@ -575,12 +631,31 @@ fn build_catalog() -> Vec<Value> {
             object(
                 json!({
                     "count": integer("Steps or matching clock edges to take (default 1)"),
-                    "clock": integer("One-bit digital clock index in the active view"),
+                    "clock": component_ref("One-bit digital clock index in the active view"),
                     "edge": choice("Edges to count on the selected clock (default either)", &["rising", "falling", "either"]),
                     "observe": signal_probe_schema()
                 }),
                 &[],
             ),
+            Effect::Edits,
+        ),
+        tool(
+            "stimulus",
+            "Run a digital stimulus and watch sequence",
+            "Validate then run up to 128 ordered rows of input changes and clock edges. Each row can override the default watch and returns its completed transition.",
+            object(json!({
+                "observe": signal_probe_schema(),
+                "steps": list("Rows with values, an optional clock and edge, and an optional watch override",
+                    object(json!({
+                        "values": list("Digital input values", object(json!({
+                            "component":component_ref("Input reference"),
+                            "value": {"description":"Digital value or Z"}
+                        }), &["component","value"])),
+                        "clock":component_ref("Clock in the active scope"),
+                        "edge":choice("Clock transition", &["either","rising","falling"]),
+                        "observe":signal_probe_schema(),
+                    }), &[])),
+            }), &["steps"]),
             Effect::Edits,
         ),
         tool(
@@ -606,7 +681,7 @@ fn build_catalog() -> Vec<Value> {
                         json!({
                             "type": "object",
                             "properties": {
-                                "component": {"type": "integer"},
+                                "component": component_ref("Input reference"),
                                 "value": {"description": "A number, a number as text such as \"0x1F\", or \"Z\" to disconnect"},
                             },
                             "required": ["component", "value"],
@@ -993,8 +1068,8 @@ fn build_catalog() -> Vec<Value> {
                         },
                     }),
                     "tab": integer("Tab to switch to"),
-                    "focus_component": integer("Select and centre this component in the active tab after any other view changes"),
-                    "open_subcircuit": integer("Component whose definition opens in a tab"),
+                    "focus_component": component_ref("Select and centre this component in the active tab after any other view changes"),
+                    "open_subcircuit": component_ref("Component whose definition opens in a tab"),
                     "close_tab": boolean("Close the active tab"),
                     "fit": boolean("Fit the circuit in the canvas"),
                     "show_symbol_labels": boolean("Show automatic names on digital gates, clocks and speakers"),

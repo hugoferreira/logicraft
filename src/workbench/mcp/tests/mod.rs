@@ -7,6 +7,7 @@ use serde_json::{Value, json};
 use solidcraft_mcp_server::check_arguments;
 
 mod atomic_move;
+mod diagram_commands;
 mod wiring;
 mod clipboard;
 mod scoped_keyboard;

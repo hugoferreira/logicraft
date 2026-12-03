@@ -200,6 +200,7 @@ fn plausible(tool: &str, key: &str, schema: &Value) -> BoxedStrategy<Value> {
                 .boxed();
         }
         ("memory_write", "component") => return Just(json!(0)).boxed(),
+        ("update_component", "component") => return (0u64..3).prop_map(Value::from).boxed(),
         ("press", "component") => return (0u64..2).prop_map(Value::from).boxed(),
         ("type_text" | "press_key", "component") => return (0u64..2).prop_map(Value::from).boxed(),
         ("press_key", "key") => return word(&["ArrowUp", "Enter", "F1", "C", "nope"]),
@@ -344,6 +345,19 @@ fn plausible(tool: &str, key: &str, schema: &Value) -> BoxedStrategy<Value> {
 fn hostile_call() -> impl Strategy<Value = (String, Value)> {
     prop::sample::select(definitions()).prop_flat_map(|tool| {
         let name = tool["name"].as_str().unwrap().to_owned();
+        if name == "stimulus" {
+            return prop_oneof![
+                4 => Just(json!({"steps":[{"observe":{"components":[]}}]})),
+                1 => hostile_value(),
+            ].prop_map(move |arguments| (name.clone(), arguments)).boxed();
+        }
+        if name == "author" {
+            return prop_oneof![
+                4 => Just(json!({"components":[{"id":"A","kind":"input"},{"id":"Y","kind":"output"}],
+                    "nets":[{"id":"wire","pins":[{"component":"A"},{"component":"Y"}]}]})),
+                1 => hostile_value(),
+            ].prop_map(move |arguments| (name.clone(), arguments)).boxed();
+        }
         if name == "arrange" {
             return prop_oneof![
                 4 => word(&["horizontal", "vertical"]).prop_map(|axis| json!({

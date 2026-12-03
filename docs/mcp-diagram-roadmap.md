@@ -51,3 +51,28 @@ Use the same saved boards and prompts for model comparisons. Track completed
 edits, calls and request and reply bytes, coordinates, timing, findings and
 terminal connectivity. Keep functional assertions independent of schematic
 lint. Retain before and after layouts in the local experiment archive.
+
+## Verification
+
+The 1,024-component benchmark moves 256 gates across 128 connected lanes.
+The prototype took 5.47 s and the indexed router took 165 ms, both medians
+of three debug-build MCP calls. The terminal partition, placement and
+findings matched, and all four stimulus vectors passed. Sampling the
+prototype showed whole-board scans inside route cost evaluation. The
+indexed search reuses contact and obstacle data across the edit and prunes
+paths whose minimum cost already exceeds the best candidate.
+
+The 6502 test recovered from a blocked memory move using the named
+`DATA` tunnel endpoints. Grouping the attached tunnels retained the
+102-instruction trace. The crossing guard rejected the dense adder
+alignment at a zero-growth limit. Both custom tally channels and their
+trigger survived restart, and its four watched rising and falling
+transitions produced the expected separate bank values.
+
+With named parts and nets alone, `author` generated a full adder whose
+eight truth rows passed with zero electrical and layout findings. The
+four Haiku layout reruns also passed independent placement, netlist,
+behavior, and lint checks. They used 40 calls and 89,278 wire bytes
+against the original 50 calls and 100,680 bytes. Two runs used `arrange`
+and the other two used the corrected raw offsets. The reruns are one
+sample per board.
