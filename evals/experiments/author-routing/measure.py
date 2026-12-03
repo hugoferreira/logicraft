@@ -136,17 +136,23 @@ def main():
     parser.add_argument("candidate", type=Path)
     parser.add_argument("output", type=Path)
     parser.add_argument("--screenshots", action="store_true")
+    parser.add_argument("--baseline-delegated", action="store_true",
+                        help="Also run delegated inputs on a baseline that supports pin auto")
     args = parser.parse_args()
     out = args.output.resolve()
     out.mkdir()
     full = json.loads((HERE / "full-adder-request.json").read_text())
     results = {}
     for name, request, bits in [("full", full, 1), ("ripple", ripple(), 4)]:
-        for version, binary, intent in [
+        delegated = flexible(request)
+        cases = [
             ("baseline", args.baseline, request),
             ("candidate", args.candidate, request),
-            ("delegated", args.candidate, flexible(request)),
-        ]:
+            ("delegated", args.candidate, delegated),
+        ]
+        if args.baseline_delegated:
+            cases.insert(2, ("baseline-delegated", args.baseline, delegated))
+        for version, binary, intent in cases:
             label = f"{name}-{version}"
             result = run(binary.resolve(), intent, out / label, bits, 3, args.screenshots)
             results[label] = result

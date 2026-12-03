@@ -11,7 +11,7 @@ use serde_json::{Value, json};
 use std::collections::BTreeSet;
 
 const GUIDE: &str = include_str!("../../../../docs/mcp.md");
-const TOOL_SOURCES: [&str; 10] = [
+const TOOL_SOURCES: [&str; 11] = [
     include_str!("../../../mcp/mod.rs"),
     include_str!("../mod.rs"),
     include_str!("../edit.rs"),
@@ -20,7 +20,8 @@ const TOOL_SOURCES: [&str; 10] = [
     include_str!("../scope_control.rs"),
     include_str!("../scope_view.rs"),
     include_str!("../view.rs"),
-    include_str!("../author.rs"),
+    include_str!("../author/mod.rs"),
+    include_str!("../author/wiring.rs"),
     include_str!("../netlist.rs"),
 ];
 

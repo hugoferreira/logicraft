@@ -124,13 +124,13 @@ impl Workbench {
                 let nodes = self.selection().nodes;
                 let anchor = nodes[0];
                 for (label, axis) in [("Horizontal", Axis::Horizontal), ("Vertical", Axis::Vertical)] {
-                    if menus::action(ui, &format!("Align {label}"), nodes.len() >= 2) {
+                    if menus::action(ui, format!("Align {label}"), nodes.len() >= 2) {
                         self.arrange_selection(Arrangement::Align { axis, anchor }, false);
                     }
-                    if menus::action(ui, &format!("Distribute {label}"), nodes.len() >= 3) {
+                    if menus::action(ui, format!("Distribute {label}"), nodes.len() >= 3) {
                         self.arrange_selection(Arrangement::Distribute(axis, false), false);
                     }
-                    if menus::action(ui, &format!("Equal {label} Gaps"), nodes.len() >= 3) {
+                    if menus::action(ui, format!("Equal {label} Gaps"), nodes.len() >= 3) {
                         self.arrange_selection(Arrangement::Distribute(axis, true), false);
                     }
                 }
