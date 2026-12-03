@@ -18,6 +18,7 @@ members = [
     "crates/logicraft-session",
     "crates/logicraft-test-support",
     "crates/logicraft-trace",
+    "crates/logicraft-ui",
     "crates/mcp-server",
     "evals/probe",
 ]
@@ -68,6 +69,7 @@ harness = false
 
 [dependencies]
 logicraft-trace = { path = "crates/logicraft-trace" }
+logicraft-ui = { path = "crates/logicraft-ui" }
 logicraft-runtime = { path = "crates/logicraft-runtime" }
 logicraft-analog = { path = "crates/logicraft-analog" }
 logicraft-digital = { path = "crates/logicraft-digital" }
