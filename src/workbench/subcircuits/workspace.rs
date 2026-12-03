@@ -170,7 +170,7 @@ impl WorkspaceGroups {
             let response = TabFace {
                 title: &caption,
                 active: group.active,
-                subcircuit,
+                accented: subcircuit,
                 symbol: Some(if subcircuit { Icon::Chip } else { Icon::Wire }),
             }
             .show(ui, rect, id, false)

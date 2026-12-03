@@ -1,4 +1,5 @@
 //! Interactive specimens of the primitives used by the editor.
+use crate::widgets::QuantityProperty as _;
 use super::{library::Library, simulation_settings::execution_kernel_selector};
 use crate::render::paint::{BG, BLUE, BORDER, Icon, MINT, MUTED, PALETTE, TEXT, TOP, signal_color};
 use crate::widgets::buttons::{

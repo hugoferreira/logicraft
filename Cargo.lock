@@ -1753,6 +1753,7 @@ dependencies = [
  "logicraft-runtime",
  "logicraft-test-support",
  "logicraft-trace",
+ "logicraft-ui",
  "pollster 0.4.0",
  "proptest",
  "rfd",
@@ -1849,6 +1850,13 @@ dependencies = [
  "logicraft-circuit",
  "proptest",
  "rstest",
+]
+
+[[package]]
+name = "logicraft-ui"
+version = "0.1.0"
+dependencies = [
+ "egui",
 ]
 
 [[package]]

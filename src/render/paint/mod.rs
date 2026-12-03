@@ -1,5 +1,5 @@
 use crate::circuit::{GRID, Kind, Node, Point, Signal};
-use eframe::egui::{self, Align2, Color32, FontId, Painter, Pos2, Rect, Stroke, Vec2, pos2, vec2};
+use eframe::egui::{Align2, Color32, FontId, Painter, Pos2, Rect, Stroke, Vec2, pos2, vec2};
 
 mod analog;
 mod bounds;
@@ -9,31 +9,13 @@ mod icons;
 pub(crate) use analog::{ELECTRON_SPACING, analog_node, captions_value, crt_screen, electron_dots};
 pub(crate) use bounds::{button_face, dip_bit_at, keypad_digit_at, local_bounds, node_rect};
 pub(crate) use digital::{NodeStyle, matrix_screen, node, register_badge, terminal_content};
-pub(crate) use icons::{Icon, component_icon, icon};
+pub(crate) use icons::component_icon;
+pub(crate) use logicraft_ui::icons::{Icon, icon};
 
-macro_rules! palette {
-    ($($token:ident, $name:literal, [$red:literal, $green:literal, $blue:literal];)+) => {
-        $(pub(crate) const $token: Color32 = Color32::from_rgb($red, $green, $blue);)+
-
-        pub(crate) const PALETTE: &[(&str, Color32)] = &[$(($name, $token)),+];
-    };
-}
-
-palette! {
-    BG, "Background", [13, 19, 29];
-    PANEL, "Panel", [20, 28, 41];
-    TOP, "Toolbar", [18, 25, 37];
-    SURFACE, "Surface", [24, 35, 50];
-    BORDER, "Border", [43, 57, 76];
-    TEXT, "Text", [234, 240, 250];
-    MUTED, "Muted", [155, 173, 198];
-    DIM, "Dim", [111, 132, 161];
-    MINT, "Mint", [93, 229, 190];
-    MINT_BG, "Selection fill", [24, 59, 56];
-    BLUE, "Blue", [107, 153, 221];
-    ORANGE, "Warning", [244, 186, 107];
-    RED, "Error", [243, 125, 140];
-}
+pub(crate) use logicraft_ui::theme::{
+    BG, BLUE, BORDER, DIM, MINT, MINT_BG, MUTED, ORANGE, PALETTE, PANEL, RED, SURFACE, TEXT, TOP,
+    label, one_line,
+};
 
 pub(crate) fn signal_color(signal: Signal) -> Color32 {
     match signal {
@@ -49,17 +31,18 @@ pub(crate) fn to_screen(origin: Pos2, zoom: f32, point: Point) -> Pos2 {
     origin + vec2(point.0 as f32, point.1 as f32) * zoom
 }
 
-pub(crate) fn label(p: &Painter, pos: Pos2, align: Align2, text: &str, size: f32, color: Color32) {
-    p.text(pos, align, text, FontId::proportional(size), color);
-}
-
 pub(crate) fn mono(p: &Painter, pos: Pos2, align: Align2, text: &str, size: f32, color: Color32) {
     p.text(pos, align, text, FontId::monospace(size), color);
 }
 
 /// Draws a segment in O(1) time and space. An open path keeps the supplied
 /// centerline, so adjoining strokes with different widths can't snap apart.
-pub(crate) fn schematic_segment(painter: &Painter, points: [Pos2; 2], stroke: Stroke, centered: bool) {
+pub(crate) fn schematic_segment(
+    painter: &Painter,
+    points: [Pos2; 2],
+    stroke: Stroke,
+    centered: bool,
+) {
     if centered {
         painter.line(points.to_vec(), stroke);
     } else {
@@ -118,20 +101,6 @@ pub(crate) fn component_color(node: &Node) -> Color32 {
         },
         |[r, g, b]| Color32::from_rgb(r, g, b),
     )
-}
-
-pub(crate) fn one_line(
-    painter: &Painter,
-    value: &str,
-    font: FontId,
-    color: Color32,
-    width: f32,
-) -> std::sync::Arc<egui::Galley> {
-    let mut job = egui::text::LayoutJob::simple_singleline(value.to_owned(), font, color);
-    job.wrap.max_width = width.max(1.0);
-    job.wrap.max_rows = 1;
-    job.wrap.break_anywhere = true;
-    painter.layout_job(job)
 }
 
 #[derive(Clone, Copy, Default, PartialEq, Eq)]
@@ -202,7 +171,7 @@ pub(crate) fn segment_fraction(point: Pos2, start: Pos2, axis: Vec2) -> f32 {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use eframe::egui::Shape;
+    use eframe::egui::{self, Shape};
 
     #[test]
     fn canvas_backgrounds_share_grid_alignment_and_none_stays_plain() {

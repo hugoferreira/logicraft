@@ -1,12 +1,12 @@
 //! Shared signal rows and measurement tables.
 
-use super::{CONTROL_RADIUS, focus_outline};
 use crate::analog::quantity_parts;
 use crate::render::paint::{DIM, MUTED, SURFACE, TEXT, one_line};
 use eframe::egui::emath::GuiRounding;
 use eframe::egui::{
     Color32, CursorIcon, FontId, Galley, Painter, Rect, Response, Sense, Ui, pos2, vec2,
 };
+use logicraft_ui::{CONTROL_RADIUS, focus_outline};
 use std::sync::Arc;
 
 /// Height of one row in every signal list and measurement table.
