@@ -1,0 +1,161 @@
+{
+  "components": [
+    {
+      "id": "A",
+      "kind": "input"
+    },
+    {
+      "id": "B",
+      "kind": "input"
+    },
+    {
+      "id": "CIN",
+      "kind": "input"
+    },
+    {
+      "id": "First XOR",
+      "kind": "xor"
+    },
+    {
+      "id": "First AND",
+      "kind": "and"
+    },
+    {
+      "id": "Second XOR",
+      "kind": "xor"
+    },
+    {
+      "id": "Second AND",
+      "kind": "and"
+    },
+    {
+      "id": "Carry OR",
+      "kind": "or"
+    },
+    {
+      "id": "SUM",
+      "kind": "output"
+    },
+    {
+      "id": "COUT",
+      "kind": "output"
+    }
+  ],
+  "nets": [
+    {
+      "id": "a",
+      "pins": [
+        {
+          "component": "A"
+        },
+        {
+          "component": "First XOR",
+          "pin": 0
+        },
+        {
+          "component": "First AND",
+          "pin": 0
+        }
+      ]
+    },
+    {
+      "id": "b",
+      "pins": [
+        {
+          "component": "B"
+        },
+        {
+          "component": "First XOR",
+          "pin": 1
+        },
+        {
+          "component": "First AND",
+          "pin": 1
+        }
+      ]
+    },
+    {
+      "id": "cin",
+      "pins": [
+        {
+          "component": "CIN"
+        },
+        {
+          "component": "Second XOR",
+          "pin": 1
+        },
+        {
+          "component": "Second AND",
+          "pin": 1
+        }
+      ]
+    },
+    {
+      "id": "propagate",
+      "pins": [
+        {
+          "component": "First XOR",
+          "pin": 2
+        },
+        {
+          "component": "Second XOR",
+          "pin": 0
+        },
+        {
+          "component": "Second AND",
+          "pin": 0
+        }
+      ]
+    },
+    {
+      "id": "generate",
+      "pins": [
+        {
+          "component": "First AND",
+          "pin": 2
+        },
+        {
+          "component": "Carry OR",
+          "pin": 0
+        }
+      ]
+    },
+    {
+      "id": "carry-in",
+      "pins": [
+        {
+          "component": "Second AND",
+          "pin": 2
+        },
+        {
+          "component": "Carry OR",
+          "pin": 1
+        }
+      ]
+    },
+    {
+      "id": "sum",
+      "pins": [
+        {
+          "component": "Second XOR",
+          "pin": 2
+        },
+        {
+          "component": "SUM"
+        }
+      ]
+    },
+    {
+      "id": "carry",
+      "pins": [
+        {
+          "component": "Carry OR",
+          "pin": 2
+        },
+        {
+          "component": "COUT"
+        }
+      ]
+    }
+  ]
+}
