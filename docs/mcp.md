@@ -237,8 +237,10 @@ room. Shared output columns leave space for shorter signal paths.
 Column spacing uses the drawn widths of the neighbouring columns. Use
 `column_gap` and `row_gap` in grid steps to allow more routing room. An
 inferred placement can fall back to a roomier layout if compact routing fails.
-For small schematics with crossings or lint findings, `author` tries a bounded
-set of routing and placement alternatives. It limits extra width and preserves
+For schematics with crossings or lint findings, `author` tries a bounded set
+of routing and placement alternatives on boards of up to 16 components, or
+up to 64 components and 128 declared terminals when it can reorder delegated
+inputs. It limits extra width and preserves
 the warning count of a viable compact draft or improves it. Within those
 limits, it favors fewer crossings, fewer lint findings, a smaller horizontal
 span, fewer bends, and shorter wires, in that order. The resulting connections

@@ -179,8 +179,12 @@ impl Workbench {
             )?;
         }
         let terminal_count: usize = nets.iter().map(|net| net.terminals.len()).sum();
+        let can_reorder_pins = automatic.iter().any(|group| group.len() > 1);
+        // Keep the ordinary single-pass cost on larger fixed-pin requests.
+        // Their caller has already chosen which signals enter each side.
         if draft.nodes.len() <= 64
             && terminal_count <= 128
+            && (draft.nodes.len() <= 16 || can_reorder_pins)
             && let Some((better, optimized_assignments)) = optimize_layout(
                 &draft,
                 blocked.is_none() && verify_nets(&draft, &assignments).is_ok(),
