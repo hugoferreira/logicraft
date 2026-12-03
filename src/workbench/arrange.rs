@@ -280,6 +280,8 @@ impl Workbench {
 /// Use old contacts as bookmarks while removing the wire runs that follow
 /// moving pins. Degree-two wire bends do not constrain the replacement path.
 /// Junctions, other pins, and the ends of dangling wires keep their identity.
+/// For P pins and W wires, preparing the edit takes expected O((P + W) log(P + W + 1))
+/// time and O(P + W) space, before routing, contact joining and validation.
 fn reposition(before: &Circuit, placements: &[(usize, Point)]) -> Result<Circuit, ArrangeError> {
     let mut candidate = before.clone();
     for &(index, at) in placements {
@@ -308,6 +310,8 @@ fn reposition(before: &Circuit, placements: &[(usize, Point)]) -> Result<Circuit
         incident.entry(b).or_default().push(index);
     }
     let mut removed = HashSet::new();
+    let mut translated = HashMap::new();
+    let mut run = Vec::new();
     let mut links = BTreeSet::new();
     let mut preserved: Vec<_> = pins
         .iter()
@@ -327,11 +331,27 @@ fn reposition(before: &Circuit, placements: &[(usize, Point)]) -> Result<Circuit
             continue;
         }
         for &index in incident.get(&start).into_iter().flatten() {
+            run.clear();
             let mut from = start;
             let mut edge = index;
             while removed.insert(edge) {
+                run.push(edge);
                 let Wire(a, b) = before.wires[edge];
                 let to = if a == from { b } else { a };
+                if to == start {
+                    // This loop touches the rest of the circuit only at the pin.
+                    // Keep its shape by moving all its segments with that contact.
+                    let delta = new_start - start;
+                    for &index in &run {
+                        let Wire(a, b) = before.wires[index];
+                        let (a, b) = (a + delta, b + delta);
+                        if !routing::on_circuit_grid(a) || !routing::on_circuit_grid(b) {
+                            return Err("A wire loop would move outside the circuit limits.".into());
+                        }
+                        translated.insert(index, Wire(a, b));
+                    }
+                    break;
+                }
                 let neighbours = &incident[&to];
                 if pins.contains_key(&to) || neighbours.len() != 2 {
                     let new_end = target(to);
@@ -353,14 +373,15 @@ fn reposition(before: &Circuit, placements: &[(usize, Point)]) -> Result<Circuit
         .wires
         .iter()
         .enumerate()
-        .filter_map(|(index, &wire)| (!removed.contains(&index)).then_some(wire))
+        .filter_map(|(index, &wire)| {
+            let updated = translated
+                .get(&index)
+                .copied()
+                .or_else(|| (!removed.contains(&index)).then_some(wire))?;
+            preserved.extend([(wire.0, updated.0), (wire.1, updated.1)]);
+            Some(updated)
+        })
         .collect();
-    preserved.extend(
-        candidate
-            .wires
-            .iter()
-            .flat_map(|&Wire(a, b)| [(a, a), (b, b)]),
-    );
     let mut router = routing::Router::new(&candidate);
     for (from, to) in links {
         let path = router.best_path(&candidate, &[(from, to)]).ok_or_else(|| {
@@ -419,15 +440,7 @@ fn reposition(before: &Circuit, placements: &[(usize, Point)]) -> Result<Circuit
         return Err(format!("The arrangement would {issue} at [{x}, {y}].").into());
     }
 
-    let existing_errors: HashSet<_> = lint::lint(before)
-        .into_iter()
-        .filter(|f| f.rule.is_error())
-        .map(|f| (f.rule.id(), f.at))
-        .collect();
-    if let Some(finding) = lint::lint(&candidate)
-        .into_iter()
-        .find(|f| f.rule.is_error() && !existing_errors.contains(&(f.rule.id(), f.at)))
-    {
+    if let Some(finding) = introduced_error(before, &candidate, &translated) {
         return Err(format!(
             "The arrangement would introduce {}: {}.",
             finding.rule.id(),
@@ -436,4 +449,104 @@ fn reposition(before: &Circuit, placements: &[(usize, Point)]) -> Result<Circuit
         .into());
     }
     Ok(candidate)
+}
+
+type WireEnds = (Point, Point);
+type PinAddress = (usize, usize);
+
+#[derive(PartialEq, Eq, Hash)]
+enum LayoutError {
+    Overlap(usize, usize),
+    WireThroughBody(usize, WireEnds),
+    DanglingEnd(Point),
+    PinOnWire(PinAddress, WireEnds),
+}
+
+fn error_pins(circuit: &Circuit, findings: &[lint::Finding]) -> HashMap<Point, Vec<PinAddress>> {
+    let mut pins: HashMap<Point, Vec<PinAddress>> = findings
+        .iter()
+        .filter(|finding| finding.rule == lint::Rule::PinOnWire)
+        .map(|finding| (finding.at, Vec::new()))
+        .collect();
+    if !pins.is_empty() {
+        for (id, node) in circuit.nodes.iter().enumerate() {
+            for (pin, (_, at)) in node.positioned_pins().enumerate() {
+                if let Some(contacts) = pins.get_mut(&at) {
+                    contacts.push((id, pin));
+                }
+            }
+        }
+    }
+    pins
+}
+
+fn error_subjects(
+    finding: &lint::Finding,
+    wire: Option<Wire>,
+    pins: &HashMap<Point, Vec<PinAddress>>,
+) -> impl Iterator<Item = LayoutError> {
+    let ends = move || {
+        let Wire(a, b) = wire.unwrap();
+        (a.min(b), a.max(b))
+    };
+    let subject = match finding.rule {
+        lint::Rule::BodyOverlap => Some(LayoutError::Overlap(
+            finding.components[0],
+            finding.components[1],
+        )),
+        lint::Rule::WireThroughBody => {
+            Some(LayoutError::WireThroughBody(finding.components[0], ends()))
+        }
+        // The dangling end of a rerouted run stays at its original contact.
+        lint::Rule::DanglingWire => Some(LayoutError::DanglingEnd(finding.at)),
+        _ => None,
+    };
+    let contacts = if finding.rule == lint::Rule::PinOnWire {
+        pins[&finding.at].as_slice()
+    } else {
+        &[]
+    };
+    subject.into_iter().chain(
+        contacts
+            .iter()
+            .map(move |&pin| LayoutError::PinOnWire(pin, ends())),
+    )
+}
+
+/// Position and wire indices can change. Component and pin indices survive,
+/// and retained wire segments can be matched at their resulting coordinates.
+/// Beyond linting, expected O(N + P + F + K) time and O(F + K) space for N
+/// components, P pins, F findings and K reported pin/wire contacts.
+fn introduced_error(
+    before: &Circuit,
+    after: &Circuit,
+    translated: &HashMap<usize, Wire>,
+) -> Option<lint::Finding> {
+    let after_findings = lint::lint(after);
+    if !after_findings.iter().any(|finding| finding.rule.is_error()) {
+        return None;
+    }
+    let before_findings = lint::lint(before);
+    let before_pins = error_pins(before, &before_findings);
+    let after_pins = error_pins(after, &after_findings);
+    let existing: HashSet<_> = before_findings
+        .iter()
+        .filter(|finding| finding.rule.is_error())
+        .flat_map(|finding| {
+            let wire = finding.wire.map(|index| {
+                translated
+                    .get(&index)
+                    .copied()
+                    .unwrap_or(before.wires[index])
+            });
+            error_subjects(finding, wire, &before_pins)
+        })
+        .collect();
+    after_findings
+        .into_iter()
+        .filter(|finding| finding.rule.is_error())
+        .find(|finding| {
+            let wire = finding.wire.map(|index| after.wires[index]);
+            error_subjects(finding, wire, &after_pins).any(|subject| !existing.contains(&subject))
+        })
 }

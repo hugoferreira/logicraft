@@ -1,5 +1,5 @@
 use super::Session;
-use crate::circuit::{Circuit, Kind, Node, Point, Wire};
+use crate::circuit::{Circuit, GRID, Kind, Node, Point, Wire};
 use serde_json::json;
 
 fn pin(node: &Node, output: bool) -> Point {
@@ -153,6 +153,107 @@ fn arrange_rejects_an_accidental_short_without_an_edit() {
     assert!(error.contains("join previously separate nets"), "{error}");
     assert_eq!(session.editor.circuit, circuit);
     assert_eq!(session.editor.history.undo_len(), 0);
+}
+
+#[test]
+fn arrange_allows_the_same_body_overlap_to_move() {
+    let mut session = Session::new();
+    let circuit = Circuit {
+        nodes: vec![
+            Node::new(Kind::And, Point(0, 0), "First"),
+            Node::new(Kind::And, Point(GRID, 0), "Second"),
+            Node::new(Kind::And, Point(200, 0), "Third"),
+        ],
+        ..Circuit::default()
+    };
+    session
+        .editor
+        .load(circuit, "Overlapping gates".into(), None);
+    let errors = |session: &mut Session| {
+        session.call("list_issues", json!({}))["layout"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|finding| finding["rule"] == "G1")
+            .cloned()
+            .collect::<Vec<_>>()
+    };
+    let before = errors(&mut session);
+    assert_eq!(before.len(), 1);
+    assert_eq!(before[0]["at"], json!([GRID, 0]));
+
+    let reply = session.call(
+        "arrange",
+        json!({"components": [1], "action": "move", "direction": "right"}),
+    );
+    assert_eq!(reply["applied"], true, "{reply}");
+    let after = errors(&mut session);
+    assert_eq!(after.len(), 1);
+    assert_eq!(after[0]["components"], before[0]["components"]);
+    assert_eq!(after[0]["at"], json!([2 * GRID, 0]));
+
+    let error = session.error(
+        "arrange",
+        json!({"components": [2], "action": "move", "direction": "left", "steps": 7}),
+    );
+    assert!(error.contains("introduce G1"), "{error}");
+    assert_eq!(session.editor.history.undo_len(), 1);
+}
+
+#[test]
+fn arrange_moves_a_wire_loop_with_its_only_pin() {
+    let mut session = Session::new();
+    let gate = Node::new(Kind::Not, Point(0, 0), "Gate");
+    let outlet = pin(&gate, true);
+    let mut circuit = Circuit {
+        nodes: vec![gate],
+        ..Circuit::default()
+    };
+    circuit.wire_path(&[
+        outlet,
+        outlet + Point(3 * GRID, 0),
+        outlet + Point(3 * GRID, 3 * GRID),
+        outlet + Point(0, 3 * GRID),
+        outlet,
+    ]);
+    session
+        .editor
+        .load(circuit.clone(), "Wire loop".into(), None);
+    let mut request =
+        json!({"components": [0], "action": "move", "direction": "down", "preview": true});
+    let preview = session.call("arrange", request.clone());
+    assert_eq!(preview["safe_to_apply"], true, "{preview}");
+    assert_eq!(preview["wire_count"], 4, "{preview}");
+    assert_eq!(
+        preview["before"]["wire_length"],
+        preview["after"]["wire_length"]
+    );
+
+    let mut outside = request.clone();
+    outside["steps"] = json!(crate::format::MAX_COORDINATE / i64::from(GRID));
+    let blocked = session.call("arrange", outside);
+    assert_eq!(blocked["safe_to_apply"], false, "{blocked}");
+    assert!(
+        blocked["diagnostics"][0]["message"]
+            .as_str()
+            .unwrap()
+            .contains("wire loop would move outside the circuit limits")
+    );
+    assert_eq!(session.editor.circuit, circuit);
+
+    request["preview"] = json!(false);
+    request["expected_revision"] = preview["revision"].clone();
+    assert_eq!(session.call("arrange", request)["applied"], true);
+    let delta = Point(0, GRID);
+    let expected = circuit
+        .wires
+        .iter()
+        .map(|&Wire(a, b)| Wire(a + delta, b + delta))
+        .collect::<Vec<_>>();
+    assert_eq!(session.editor.circuit.wires, expected);
+    assert_eq!(session.editor.circuit.nodes[0].pos, delta);
+    session.call("undo", json!({}));
+    assert_eq!(session.editor.circuit, circuit);
 }
 
 #[test]

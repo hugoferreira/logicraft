@@ -49,6 +49,33 @@ fn author_previews_checks_terminal_graph_and_rejects_stale_drafts() {
 }
 
 #[test]
+fn author_connects_declared_nets_through_tunnel_aliases() {
+    let mut s = Session::new();
+    s.call("new_circuit", json!({}));
+    let mut intent = json!({
+        "components": [
+            {"id":"A","kind":"input","at":[0,0]},
+            {"id":"T1","kind":"tunnel","label":"X","rotation":2,"at":[160,0]},
+            {"id":"T2","kind":"tunnel","label":"X","at":[0,160]},
+            {"id":"Y","kind":"output","at":[160,160]}
+        ],
+        "nets": [
+            {"id":"source","pins":[{"component":"A"},{"component":"T1"}]},
+            {"id":"sink","pins":[{"component":"T2"},{"component":"Y"}]}
+        ]
+    });
+    let preview = s.call("author", intent.clone());
+    assert_eq!(preview["safe_to_apply"], true, "{preview}");
+    assert!(s.editor.circuit.nodes.is_empty());
+
+    intent["expected_revision"] = preview["revision"].clone();
+    let applied = s.call("author", intent);
+    assert_eq!(applied["applied"], true, "{applied}");
+    let table = s.call("truth_table", json!({}));
+    assert_eq!(table["rows"], json!([[["0"], ["0"]], [["1"], ["1"]]]));
+}
+
+#[test]
 fn arrangement_quality_preview_can_block_wire_growth_without_an_edit() {
     let mut s = Session::new();
     s.call("new_circuit", json!({}));
