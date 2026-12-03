@@ -1,7 +1,7 @@
 //! Interactive specimens of the primitives used by the editor.
-use crate::widgets::QuantityProperty as _;
 use super::{library::Library, simulation_settings::execution_kernel_selector};
 use crate::render::paint::{BG, BLUE, BORDER, Icon, MINT, MUTED, PALETTE, TEXT, TOP, signal_color};
+use crate::widgets::QuantityProperty as _;
 use crate::widgets::buttons::{
     BarButtonStyle, primary_button, run_button, styled_bar_button, toolbar_button,
 };
@@ -9,9 +9,9 @@ use crate::widgets::menus;
 use crate::widgets::tables::truth_table;
 use crate::widgets::tabs::{TAB_HEIGHT, ViewTab, ViewTabAction, ViewTabState, sidebar_tab};
 use crate::widgets::{
-    Form, Property, SignalMarker, SignalRow, SignalValue, divider, hint,
-    icon_button, inspector_card, menu_field, multiline, panel_frame, reading_row, reading_title,
-    configure, section, settings_group, signal_list, text, warning,
+    Form, Property, SignalMarker, SignalRow, SignalValue, configure, divider, hint, icon_button,
+    inspector_card, menu_field, multiline, panel_frame, reading_row, reading_title, section,
+    settings_group, signal_list, text, warning,
 };
 use crate::{
     analog::{format_quantity, quantity_parts},
@@ -21,6 +21,7 @@ use crate::{
     sim::{Kernel, TruthTable},
 };
 use eframe::egui::{self, Align, Color32, Context, Layout, RichText, Sense, Ui, vec2};
+use logicraft_ui::waveform::{PlotWindow, Viewport, paint_cursors, paint_samples};
 
 const NUMBER_FORMATS: [&str; 3] = ["Decimal", "Hexadecimal", "Binary"];
 const ACTIONS_MENU_WIDTH: f32 = 172.0;
@@ -48,6 +49,8 @@ pub struct DesignReference {
     signals_tab: bool,
     selected_icon: Option<usize>,
     truth_table: TruthTable,
+    waveform: Viewport,
+    waveform_samples: Vec<(f64, f64)>,
 }
 
 impl DesignReference {
@@ -95,6 +98,7 @@ impl DesignReference {
                             tables(&mut columns[0], &self.truth_table);
                             self.standard_controls(&mut columns[0]);
                             signals(&mut columns[1]);
+                            self.waveform(&mut columns[1]);
                             self.tabs(&mut columns[1]);
                             self.selectors(&mut columns[1]);
                             palette(&mut columns[1]);
@@ -318,6 +322,46 @@ impl DesignReference {
         });
     }
 
+    fn waveform(&mut self, ui: &mut Ui) {
+        section(ui, "RECORDED RC RESPONSE");
+        inspector_card(ui, |ui| {
+            let samples = &self.waveform_samples;
+            let window = PlotWindow::trailing(samples.len());
+            let (rect, _) =
+                ui.allocate_exact_size(vec2(ui.available_width(), 100.0), Sense::hover());
+            let plot = rect.shrink(6.0);
+            let id = ui.id().with("reference waveform");
+            let range = self.waveform.range(window);
+            let first = samples[range.start].0;
+            let last = samples[range.end - 1].0;
+            let index_at = |pointer: egui::Pos2| {
+                let fraction = ((pointer.x - plot.left()) / plot.width()).clamp(0.0, 1.0);
+                let time = egui::lerp(first..=last, f64::from(fraction));
+                samples
+                    .partition_point(|row| row.0 < time)
+                    .clamp(range.start, range.end - 1)
+            };
+            self.waveform.interact(ui, window, plot, id, index_at);
+            let range = self.waveform.range(window);
+            let first = samples[range.start].0;
+            let duration = (samples[range.end - 1].0 - first).max(f64::EPSILON);
+            let x = |index: usize| {
+                plot.left() + plot.width() * ((samples[index].0 - first) / duration) as f32
+            };
+            let painter = ui.painter().with_clip_rect(plot);
+            painter.rect_filled(plot, 3.0, crate::render::paint::SURFACE);
+            let points = range.clone().map(|index| {
+                let voltage = (samples[index].1 / 6.0) as f32;
+                Some(egui::pos2(
+                    x(index),
+                    plot.bottom() - voltage * plot.height(),
+                ))
+            });
+            paint_samples(&painter, points, egui::Stroke::new(1.6, MINT));
+            paint_cursors(&painter, plot, &range, self.waveform.markers(), x, false);
+        });
+    }
+
     fn tabs(&mut self, ui: &mut Ui) {
         ui.add_space(10.0);
         section(ui, "TABS");
@@ -417,6 +461,15 @@ impl Default for DesignReference {
             selected_icon: None,
             truth_table: TruthTable::analyze(&Example::HalfAdder.circuit())
                 .expect("the built-in half-adder has a truth table"),
+            waveform: Viewport::default(),
+            waveform_samples: include_str!("../../website/evidence/rc-samples.csv")
+                .lines()
+                .filter_map(|line| {
+                    let row = line.strip_prefix("trapezoidal,")?;
+                    let (time, volts) = row.split_once(',')?;
+                    Some((time.parse().ok()?, volts.parse().ok()?))
+                })
+                .collect(),
         }
     }
 }
