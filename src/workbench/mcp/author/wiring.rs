@@ -3,6 +3,7 @@
 use crate::circuit::topology::{Connectivity, ExpandedCircuit, ROOT_SCOPE};
 use crate::circuit::{Circuit, GRID, Kind, Node, Point, Wire};
 use crate::workbench::routing;
+use logicraft_circuit::connections::NetGroups;
 use serde_json::Value;
 use std::collections::{BTreeSet, HashMap};
 
@@ -241,29 +242,54 @@ pub(super) fn route_nets<'a>(
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
-enum IntendedNet {
+enum IntendedNet<'a> {
     Declared(usize),
+    Tunnel(&'a str),
     Unconnected(Terminal),
 }
 
 /// Compare the entire physical terminal partition to the declared partition.
-/// Unlisted pins must remain distinct. Expected O(P) time and space after
-/// expanding and indexing the circuit, for P positioned pins.
+/// Only explicit nets and named tunnels can join intended terminals. After
+/// expansion and indexing, expected time is O(N + P + B + U) and space is
+/// O(P) for N components, P pins, B tunnel-label bytes hashed or trimmed,
+/// and U union-find path steps.
 pub(super) fn verify_nets(circuit: &Circuit, assignments: &Assignments) -> Result<(), String> {
     let expanded = ExpandedCircuit::new(circuit);
     if expanded.truncated {
         return Err("Circuit expansion is incomplete.".into());
     }
     let actual = Connectivity::new(&expanded);
+    let mut declared_by_tunnel = HashMap::new();
+    let mut aliases = None;
+    for (id, node) in circuit.nodes.iter().enumerate() {
+        if let Some(name) = node.tunnel_name()
+            && let Some(&net) = assignments.get(&(id, 0))
+            && let Some(previous) = declared_by_tunnel.insert(name, net)
+            && previous != net
+        {
+            aliases
+                .get_or_insert_with(|| {
+                    NetGroups::new(assignments.values().max().map_or(0, |last| last + 1))
+                })
+                .join_into(previous, net);
+        }
+    }
+
     let mut declared_by_actual = HashMap::new();
     let mut actual_by_declared = HashMap::new();
     for (id, node) in circuit.nodes.iter().enumerate() {
+        let tunnel = node.tunnel_name();
         for (pin, (_, at)) in node.positioned_pins().enumerate() {
-            let declared = assignments
+            let declared_net = assignments
                 .get(&(id, pin))
-                .map_or(IntendedNet::Unconnected((id, pin)), |&id| {
-                    IntendedNet::Declared(id)
-                });
+                .or_else(|| tunnel.and_then(|name| declared_by_tunnel.get(name)));
+            let declared = match (declared_net, tunnel) {
+                (Some(&net), _) => {
+                    IntendedNet::Declared(aliases.as_mut().map_or(net, |groups| groups.root(net)))
+                }
+                (None, Some(name)) => IntendedNet::Tunnel(name),
+                (None, None) => IntendedNet::Unconnected((id, pin)),
+            };
             let Some(&net) = actual.points.get(&(ROOT_SCOPE, at)) else {
                 if matches!(declared, IntendedNet::Declared(_)) {
                     return Err(format!("Component {id} pin {pin} has no routed net."));
@@ -289,4 +315,46 @@ pub(super) fn verify_nets(circuit: &Circuit, assignments: &Assignments) -> Resul
         }
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Assignments, verify_nets};
+    use crate::circuit::{Circuit, Kind, Node, Point, Wire};
+
+    #[test]
+    fn tunnel_aliases_compose_without_masking_a_short_or_disconnect() {
+        let mut circuit = Circuit {
+            nodes: vec![
+                Node::new(Kind::Input, Point(0, 0), "A"),
+                Node::new(Kind::Tunnel, Point(160, 0), "X"),
+                Node::new(Kind::Tunnel, Point(0, 160), " X "),
+                Node::new(Kind::Tunnel, Point(160, 160), "Z"),
+                Node::new(Kind::Tunnel, Point(0, 320), "Z"),
+                Node::new(Kind::Output, Point(160, 320), "Y"),
+                Node::new(Kind::Tunnel, Point(320, 160), "X"),
+                Node::new(Kind::Input, Point(320, 320), "B"),
+            ],
+            wires: vec![
+                Wire(Point(0, 0), Point(160, 0)),
+                Wire(Point(0, 160), Point(160, 160)),
+                Wire(Point(0, 320), Point(160, 320)),
+            ],
+            ..Circuit::default()
+        };
+        let assignments = Assignments::from_iter((0..6).map(|id| ((id, 0), id / 2)));
+        assert_eq!(verify_nets(&circuit, &assignments), Ok(()));
+
+        circuit.wires.push(Wire(Point(320, 160), Point(320, 320)));
+        let error = verify_nets(&circuit, &assignments).unwrap_err();
+        assert!(error.contains("joins a separate intended net"), "{error}");
+
+        circuit.wires.pop();
+        circuit.wires.pop();
+        let error = verify_nets(&circuit, &assignments).unwrap_err();
+        assert!(
+            error.contains("disconnected from its intended net"),
+            "{error}"
+        );
+    }
 }

@@ -1143,6 +1143,14 @@ impl Node {
             &self.label
         }
     }
+
+    /// The local net alias of a named tunnel.
+    pub fn tunnel_name(&self) -> Option<&str> {
+        (self.kind == Kind::Tunnel)
+            .then(|| self.label.trim())
+            .filter(|name| !name.is_empty())
+    }
+
     pub fn count_width(&self) -> u8 {
         self.bits.ilog2() as u8 + 1
     }
