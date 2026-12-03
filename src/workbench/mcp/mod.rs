@@ -17,6 +17,8 @@ mod analyse;
 mod definitions;
 mod edit;
 mod model_library;
+mod author;
+mod netlist;
 mod outputs;
 mod scope_control;
 mod scope_view;
@@ -155,9 +157,11 @@ impl Workbench {
             "open_example" => self.tool_open_example(env, a),
             "quit" => self.tool_quit(a),
             "get_circuit" => self.tool_get_circuit(a),
+            "netlist" => self.tool_netlist(a),
             "list_components" => self.tool_list_components(a),
             "describe_component" => self.tool_describe_component(a),
             "add_components" => self.tool_add_components(a),
+            "author" => self.tool_author(a),
             "update_component" => self.tool_update_component(a),
             "move_items" => self.tool_move_items(a),
             "arrange" => self.tool_arrange(a),
@@ -176,6 +180,7 @@ impl Workbench {
             "set_simulation" => self.tool_set_simulation(a),
             "mount_sd_image" => self.tool_mount_sd_image(a),
             "step" => self.tool_step(a),
+            "stimulus" => self.tool_stimulus(a),
             "set_inputs" => self.tool_set_inputs(a),
             "press" => self.tool_press(a),
             "type_text" => self.tool_type_text(a),

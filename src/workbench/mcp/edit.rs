@@ -15,7 +15,7 @@ use crate::render::paint;
 use crate::workbench::canvas::region::{Region, Transform};
 use crate::workbench::{
     Tool, Workbench,
-    arrange::{Arrangement, Axis},
+    arrange::{Arrangement, Axis, attach_tunnels},
     routing::{self, ConnectionChange},
     subcircuits::{Extraction, PortDirection},
 };
@@ -27,6 +27,17 @@ use std::sync::Arc;
 
 /// The keys that choose what a subcircuit refers to.
 const REFERENCE_KEYS: [&str; 3] = ["builtin", "definition", "file"];
+
+struct WireLink {
+    points: Vec<Point>,
+    auto: bool,
+}
+
+impl WireLink {
+    fn ends(&self) -> (Point,Point) {
+        (self.points[0], *self.points.last().unwrap())
+    }
+}
 
 impl Workbench {
     fn analog(&self) -> bool {
@@ -41,53 +52,14 @@ impl Workbench {
         let object = value
             .as_object()
             .ok_or("an endpoint is [x, y] or {\"component\": index, \"pin\": name or index}")?;
-        let circuit = self.visible_circuit();
-        let index = node_index(
-            object
-                .get("component")
-                .or_else(|| object.get("node"))
-                .ok_or("an endpoint needs `component`")?,
-            circuit.nodes.len(),
-        )?;
-        let node = &circuit.nodes[index];
-        let pins: Vec<_> = node.positioned_pins().collect();
-        let names = || {
-            pins.iter()
-                .map(|(pin, _)| node.pin_name(pin))
-                .collect::<Vec<_>>()
-                .join(", ")
-        };
-        match object.get("pin") {
-            None | Some(Value::Null) if pins.len() == 1 => Ok(pins[0].1),
-            None | Some(Value::Null) => Err(format!(
-                "component {index} has {} pins; name one of: {}",
-                pins.len(),
-                names()
-            )),
-            Some(Value::String(name)) => {
-                let mut matches = pins
-                    .iter()
-                    .filter(|(pin, _)| node.pin_name(pin).eq_ignore_ascii_case(name));
-                match (matches.next(), matches.next()) {
-                    (Some((_, at)), None) => Ok(*at),
-                    (Some(_), Some(_)) => Err(format!(
-                        "component {index} has several pins named `{name}`; use the pin index"
-                    )),
-                    _ => Err(format!(
-                        "component {index} has no pin `{name}`; its pins are: {}",
-                        names()
-                    )),
-                }
-            }
-            Some(pin) => usize::try_from(integer(pin, "`pin`")?)
-                .ok()
-                .and_then(|pin| pins.get(pin))
-                .map(|(_, at)| *at)
-                .ok_or_else(|| format!("component {index} has {} pins", pins.len())),
-        }
+        let component = object.get("component").or_else(|| object.get("node"))
+            .ok_or("an endpoint needs `component`")?;
+        let index = self.visible_component(component)?;
+        super::netlist::pin_location(self.visible_circuit(), index, object.get("pin"))
+
     }
 
-    fn new_component(&self, component: &Value, pending: &[Node]) -> Result<Node, String> {
+    pub(super) fn new_component(&self, component: &Value, pending: &[Node]) -> Result<Node, String> {
         let object = component
             .as_object()
             .ok_or("each component is an object with `kind` and `at`")?;
@@ -391,10 +363,7 @@ impl Workbench {
 
     pub(super) fn tool_update_component(&mut self, a: &Args) -> Reply {
         self.root_editable()?;
-        let index = node_index(
-            a.get("component").ok_or("missing `component`")?,
-            self.circuit.nodes.len(),
-        )?;
+        let index = self.visible_component(a.get("component").ok_or("missing `component`")?)?;
         let set = a
             .get("set")
             .and_then(Value::as_object)
@@ -411,7 +380,7 @@ impl Workbench {
 
     fn region_arg(&self, a: &Args) -> Result<Region, String> {
         let circuit = self.visible_circuit();
-        let nodes = indices(a, "components", circuit.nodes.len())?.unwrap_or_default();
+        let nodes = self.component_indices(a, "components")?.unwrap_or_default();
         let wires = indices(a, "wires", circuit.wires.len())?.unwrap_or_default();
         if nodes.is_empty() && wires.is_empty() {
             return Err("name at least one item in `components` or `wires`".into());
@@ -534,9 +503,18 @@ impl Workbench {
 
     pub(super) fn tool_arrange(&mut self, a: &Args) -> Reply {
         self.root_editable()?;
-        let components = indices(a, "components", self.circuit.nodes.len())?
-            .filter(|components| !components.is_empty())
+        let parts = self.component_indices(a, "components")?;
+        let mut groups = match (parts, a.get("groups").filter(|value| !value.is_null())) {
+            (Some(parts), None) => parts.into_iter().map(|id| vec![id]).collect::<Vec<_>>(),
+            (None, Some(groups)) => groups.as_array().ok_or("groups must be arrays of components")?
+                .iter().map(|group| self.component_list(group)).collect::<Result<_, _>>()?,
+            _ => return Err("Give components or groups.".into()),
+        };
+        let anchor = groups.first().and_then(|group| group.first()).copied()
             .ok_or("Name at least one component to arrange.")?;
+        if super::flag(a, "include_tunnels") {
+            attach_tunnels(&self.circuit, &mut groups);
+        }
         let action = required_text(a, "action")?;
         let axis = || match required_text(a, "axis")? {
             "horizontal" => Ok(Axis::Horizontal),
@@ -545,44 +523,33 @@ impl Workbench {
         };
         let allowed: &[&str] = match action {
             "align" => &["axis", "anchor"],
-            "distribute" => &["axis"],
+            "distribute" => &["axis", "spacing"],
             "move" => &["direction", "steps"],
             _ => return Err("Action must be align, distribute or move.".into()),
         };
+        let common = ["components", "groups", "action", "include_tunnels", "preview", "expected_revision", "quality"];
         if let Some((key, _)) = a.iter().find(|(key, val)| {
-            !val.is_null()
-                && !["components", "action"].contains(&key.as_str())
-                && !allowed.contains(&key.as_str())
+            !val.is_null() && !common.contains(&key.as_str()) && !allowed.contains(&key.as_str())
         }) {
             return Err(format!("`{key}` does not apply to `{action}`."));
         }
         let arrangement = match action {
-            "align" => {
-                if components.len() < 2 {
-                    return Err("Align needs at least two components.".into());
-                }
-                let anchor = index_or(a, "anchor", components[0])?;
-                if components.binary_search(&anchor).is_err() {
-                    return Err(
-                        "The alignment anchor must be one of the selected components.".into(),
-                    );
-                }
-                Arrangement::Align {
-                    axis: axis()?,
-                    anchor,
-                }
-            }
+            "align" => Arrangement::Align {
+                axis: axis()?,
+                anchor: a.get("anchor").filter(|value| !value.is_null())
+                    .map(|value| self.visible_component(value)).transpose()?.unwrap_or(anchor),
+            },
             "distribute" => {
-                if components.len() < 3 {
-                    return Err("Distribute needs at least three components.".into());
-                }
-                Arrangement::Distribute(axis()?)
+                let gaps = match text(a, "spacing")? {
+                    None | Some("anchors") => false,
+                    Some("gaps") => true,
+                    _ => return Err("Spacing must be anchors or gaps.".into()),
+                };
+                Arrangement::Distribute(axis()?, gaps)
             }
             _ => {
-                let steps = a
-                    .get("steps")
-                    .map_or(Ok(1), |value| integer(value, "grid steps"))?;
-                if !(1..=crate::format::MAX_COORDINATE / i64::from(crate::circuit::GRID))
+                let steps = index_or(a, "steps", 1)?;
+                if !(1..=crate::format::MAX_COORDINATE as usize / crate::circuit::GRID as usize)
                     .contains(&steps)
                 {
                     return Err("Steps must be positive and fit within the circuit limits.".into());
@@ -598,9 +565,82 @@ impl Workbench {
                 Arrangement::Move(delta)
             }
         };
-        let changed = self.arrange_components(&components, arrangement)?;
-        self.settle();
-        Ok(json!({"changed": changed, "wire_count": self.circuit.wires.len()}))
+
+        let preview = super::flag(a, "preview");
+        let revision = self.document_revision();
+        if text(a, "expected_revision")?.is_some_and(|expected| expected != revision) {
+            return Err("The circuit revision has changed. Preview the arrangement again.".into());
+        }
+        let quality = a.get("quality").filter(|value| !value.is_null()).map(|value| {
+            value.as_object().ok_or("quality must be an object")
+        }).transpose()?;
+        let draft = match self.plan_arrangement(&groups, arrangement) {
+            Ok(draft) => draft,
+            Err(error) if error.blocked.is_some() || preview => {
+                let (code, details) = error.blocked.map_or(("invalidArrangement", Value::Null), |(from, to, pins)| {
+                    let fixed_tunnels = pins.iter().filter(|pin| pin.tunnel && !pin.moving)
+                        .map(|pin| pin.component).collect::<Vec<_>>();
+                    let group = groups.iter().flatten().copied().chain(fixed_tunnels.iter().copied())
+                        .collect::<std::collections::BTreeSet<_>>();
+                    (
+                        "blockedRoute",
+                        json!({"from": [from.0,from.1], "to": [to.0,to.1],
+                            "pins": pins.iter().map(|pin| json!({
+                                "component": pin.component, "label": pin.label, "pin": pin.pin,
+                                "at": [pin.at.0,pin.at.1], "moving":pin.moving
+                            })).collect::<Vec<_>>(),
+                            "suggested_group": (!fixed_tunnels.is_empty()).then_some(group)
+                        }),
+                    )
+                });
+                return Ok(json!({"applied": false, "safe_to_apply": false, "revision": revision,
+                    "diagnostics": [{"code": code, "message": error.message, "details": details}]}));
+            }
+            Err(error) => return Err(error.message),
+        };
+        let wire_count = draft.circuit.wires.len();
+        let changed = draft.changed;
+        let mut reply = json!({"changed": changed, "wire_count": wire_count, "revision": revision});
+        let mut safe = true;
+        if preview || quality.is_some() {
+            let before = arrangement_quality(&self.circuit);
+            let after = arrangement_quality(&draft.circuit);
+            let mut diagnostics = Vec::new();
+            if let Some(limits) = quality {
+                for (key, value) in limits {
+                    let metric = match key.as_str() {
+                        "max_added_crossings" => "crossings",
+                        "max_added_bends" => "bends",
+                        "max_added_wire_length" => "wire_length",
+                        "max_added_warnings" => "warnings",
+                        _ => return Err(format!("Unknown quality limit `{key}`.")),
+                    };
+                    let limit = integer(value, key)?;
+                    if limit < 0 { return Err(format!("`{key}` must be non-negative.")); }
+                    let delta = after[metric].as_i64().unwrap() - before[metric].as_i64().unwrap();
+                    if delta > limit {
+                        diagnostics.push(json!({"code": "qualityLimit", "metric": metric, "added": delta, "limit": limit}));
+                    }
+                }
+            }
+            safe = diagnostics.is_empty();
+            reply["before"] = before;
+            reply["after"] = after;
+            reply["diagnostics"] = json!(diagnostics);
+        }
+        if preview {
+            reply["positions"] = json!(draft.circuit.nodes.iter().enumerate().filter_map(|(i, node)| {
+                (self.circuit.nodes[i].pos != node.pos).then(|| json!({"component": i, "at": [node.pos.0,node.pos.1]}))
+            }).collect::<Vec<_>>());
+        }
+        let applied = safe && !preview && changed != 0;
+        if applied {
+            self.apply_arrangement(draft);
+            self.settle();
+        }
+        reply["safe_to_apply"] = json!(safe);
+        reply["applied"] = json!(applied);
+        Ok(reply)
     }
 
     pub(super) fn tool_remove_items(&mut self, a: &Args) -> Reply {
@@ -869,7 +909,8 @@ impl Workbench {
 
     pub(super) fn tool_connect(&mut self, a: &Args) -> Reply {
         self.root_editable()?;
-        let routes = self.link_routes(a)?;
+        let links = self.wire_links(a)?;
+        let routes = plan_routes(&self.circuit, links)?;
         if !super::flag(a, "require_clean") {
             return self.add_routes(routes);
         }
@@ -901,7 +942,7 @@ impl Workbench {
         }))
     }
 
-    fn link_routes(&self, a: &Args) -> Result<Vec<Vec<Point>>, String> {
+    fn wire_links(&self, a: &Args) -> Result<Vec<WireLink>, String> {
         let links = a
             .get("links")
             .and_then(Value::as_array)
@@ -923,16 +964,23 @@ impl Workbench {
             if start == finish {
                 return Err(format!("links[{position}] joins a point to itself"));
             }
-            let bend = match text(link, "bend")
-                .map_err(|error| format!("links[{position}].bend: {error}"))?
-            {
+            let bend_name = text(link, "bend").map_err(|e| format!("links[{position}].bend: {e}"))?;
+            if bend_name == Some("auto") {
+                if self.analog() {
+                    return Err("Automatic routing is available for digital circuits.".into());
+                }
+                if link.get("via").is_some_and(|value| !value.is_null()) {
+                    return Err("An automatic route cannot also specify via points.".into());
+                }
+                routes.push(WireLink { points: vec![start, finish], auto: true });
+                continue;
+            }
+            let bend = match bend_name {
                 None | Some("horizontalFirst") => Point(finish.0, start.1),
                 Some("verticalFirst") => Point(start.0, finish.1),
-                Some(other) => {
-                    return Err(format!(
-                        "links[{position}].bend must be horizontalFirst or verticalFirst, not `{other}`"
-                    ));
-                }
+                Some(other) => return Err(format!(
+                    "links[{position}].bend must be auto, horizontalFirst or verticalFirst, not `{other}`"
+                )),
             };
             let mut route = vec![start];
             let via = link.get("via").filter(|value| !value.is_null());
@@ -951,7 +999,7 @@ impl Workbench {
             }
             route.push(finish);
             route.dedup();
-            routes.push(route);
+            routes.push(WireLink { points: route, auto: false });
         }
         if routes.is_empty() {
             return Err("`links` is empty".into());
@@ -959,20 +1007,24 @@ impl Workbench {
         Ok(routes)
     }
 
+    pub(super) fn document_revision(&self) -> String {
+        let mut hash = DefaultHasher::new();
+        self.runtime.revision().hash(&mut hash);
+        self.circuit.to_json().hash(&mut hash);
+        format!("{:016x}", hash.finish())
+    }
+
     pub(super) fn tool_reroute(&mut self, a: &Args) -> Reply {
         self.root_editable()?;
         if self.analog() {
             return Err("Route replacement is available for digital circuits.".into());
         }
-        let mut hash = DefaultHasher::new();
-        self.runtime.revision().hash(&mut hash);
-        self.circuit.to_json().hash(&mut hash);
-        let revision = format!("{:016x}", hash.finish());
+        let revision = self.document_revision();
         let expected = text(a, "expected_revision")?;
         if expected.is_some_and(|expected| expected != revision) {
             return Err("The circuit revision has changed. Preview the route again.".into());
         }
-        let routes = self.link_routes(a)?;
+        let links = self.wire_links(a)?;
         let before = Connectivity::new(&ExpandedCircuit::new(&self.circuit));
         let old_net = |point| before.points.get(&(ROOT_SCOPE, point)).copied();
         let anchors = a.get("nets").and_then(Value::as_array)
@@ -982,9 +1034,10 @@ impl Workbench {
         let selected = anchors.iter().map(|&at| {
             old_net(at).ok_or_else(|| format!("No net at [{}, {}]. Choose a pin or wire endpoint.", at.0, at.1))
         }).collect::<Result<HashSet<_>, _>>()?;
-        for (index, route) in routes.iter().enumerate() {
-            let from = old_net(route[0]);
-            let to = old_net(*route.last().unwrap());
+        for (index, link) in links.iter().enumerate() {
+            let (start, end) = link.ends();
+            let from = old_net(start);
+            let to = old_net(end);
             if from != to || !from.is_some_and(|net| selected.contains(&net)) {
                 return Err(format!("Link {index} must join endpoints of the same selected net."));
             }
@@ -1004,6 +1057,12 @@ impl Workbench {
         }
         let removed = self.circuit.wires.len() - candidate.wires.len();
         let retained_points = candidate.wires.iter().flat_map(|wire| [wire.0, wire.1]).collect::<Vec<_>>();
+        let routes = match plan_routes(&candidate, links) {
+            Ok(routes) => routes,
+            Err(error) => return Ok(json!({"revision":revision,"applied":false,"safe_to_apply":false,
+                "routes":[],"removed_wires":0,"wire_count":self.circuit.wires.len(),
+                "diagnostics":[{"code":"blockedRoute","category":"layout","severity":"error","message":error}]})),
+        };
         complete_routes(&mut candidate, &self.circuit, &routes);
 
         let after = Connectivity::new(&ExpandedCircuit::new(&candidate));
@@ -1333,11 +1392,43 @@ fn check_embedded_references(document: &Circuit) -> Result<(), String> {
     Ok(())
 }
 
+fn plan_routes(circuit: &Circuit, links: Vec<WireLink>) -> Result<Vec<Vec<Point>>, String> {
+    if links.iter().all(|link| !link.auto) {
+        return Ok(links.into_iter().map(|link| link.points).collect());
+    }
+    let mut draft = circuit.clone();
+    let mut router = routing::Router::new(&draft);
+    let mut routes = Vec::with_capacity(links.len());
+    for (index, link) in links.into_iter().enumerate() {
+        let route = if link.auto {
+            router.best_path(&draft, &[link.ends()])
+                .ok_or_else(|| format!("No clear route for link {index}. Move the components or specify a path."))?
+        } else {
+            link.points
+        };
+        router.add_path(&mut draft, &route);
+        routes.push(route);
+    }
+    Ok(routes)
+}
+
 fn complete_routes(candidate: &mut Circuit, before: &Circuit, routes: &[Vec<Point>]) {
     for route in routes {
         candidate.wire_path(route);
     }
     candidate.join_new_contacts(before);
+}
+
+fn arrangement_quality(circuit: &Circuit) -> Value {
+    let metrics = crate::workbench::lint::metrics(circuit);
+    let findings = crate::workbench::lint::lint(circuit);
+    let errors = findings.iter().filter(|item| item.rule.is_error()).count();
+    json!({"crossings": metrics.crossings, "bends": metrics.bends, "wire_length": metrics.wire_length,
+        "errors": errors, "warnings": findings.len() - errors,
+        "findings": findings.iter().map(|item| json!({
+            "rule": item.rule.id(), "severity": if item.rule.is_error() { "error" } else { "warning" },
+            "components": item.components, "at": [item.at.0, item.at.1], "message": item.message
+        })).collect::<Vec<_>>()})
 }
 
 fn route_pins(circuit: &Circuit) -> BTreeMap<Point, Vec<Value>> {

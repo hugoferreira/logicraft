@@ -36,6 +36,7 @@ pub struct TraceChannel {
     pub bits: u8,
     pub format: NumberFormat,
     target: TraceTarget,
+    binding: Option<(Vec<usize>, Point)>,
 }
 
 #[derive(Clone, PartialEq, Eq)]
@@ -52,6 +53,7 @@ impl TraceChannel {
             bits: node.bits,
             format: node.number_format,
             target: TraceTarget::Root(index),
+            binding: None,
         }
     }
 
@@ -61,6 +63,7 @@ impl TraceChannel {
             bits,
             format: NumberFormat::Automatic,
             target: TraceTarget::Net { scope, net },
+            binding: None,
         }
     }
 
@@ -163,6 +166,7 @@ pub enum Command {
         circuit: Circuit,
         preserve: bool,
     },
+    Restart,
     UpdateRectangle(usize, Box<Node>),
     Run(bool),
     CaptureAudio(Option<Arc<AudioMonitor>>),
@@ -303,7 +307,7 @@ impl Runtime {
     }
 
     pub fn send(&mut self, command: Command) {
-        if matches!(command, Command::Replace { .. }) {
+        if matches!(command, Command::Replace { .. } | Command::Restart) {
             self.revision += 1;
         }
         self.serial += 1;
@@ -625,14 +629,19 @@ impl Engine {
         self.serial = request.serial;
         self.revision = request.revision;
         match request.command {
-            Command::Replace { circuit, preserve } => self.replace(circuit, preserve, now),
+            Command::Replace { circuit, preserve } => self.replace(circuit, preserve, false, now),
+            Command::Restart => self.replace(self.circuit.clone(), false, true, now),
             Command::SetKernel(kernel) => self.sim.set_kernel(kernel),
             Command::CaptureAudio(monitor) => match monitor {
                 Some(monitor) if self.audio.is_none() => {
                     self.audio = Some(SpeakerOutput::capture_only(monitor));
                     self.configure_audio(now);
                 }
-                None if self.audio.as_ref().is_some_and(SpeakerOutput::is_capture_only) => {
+                None if self
+                    .audio
+                    .as_ref()
+                    .is_some_and(SpeakerOutput::is_capture_only) =>
+                {
                     self.audio = None;
                     self.analog_speakers.clear();
                 }
@@ -735,7 +744,11 @@ impl Engine {
                 self.settle(now);
                 self.restart_audio(now);
             }
-            Command::StepClock { instance, node, when_high } => {
+            Command::StepClock {
+                instance,
+                node,
+                when_high,
+            } => {
                 let Some(index) = self.sim.instance_clock_index(&instance, node) else {
                     return;
                 };
@@ -806,7 +819,11 @@ impl Engine {
                 }
             }
             Command::KeypadTone(index, key) => self.play_keypad_tone(index, key, now),
-            Command::InstanceKeypadTone { instance, node, key } => {
+            Command::InstanceKeypadTone {
+                instance,
+                node,
+                key,
+            } => {
                 if let Some(scope) = self.sim.scope(&instance)
                     && let Some(index) = self.sim.runtime_index((scope, node))
                 {
@@ -837,29 +854,8 @@ impl Engine {
                 point,
                 label,
             } => {
-                let scope = if instance.is_empty() {
-                    Some(0)
-                } else {
-                    self.sim.scope(&instance)
-                };
-                if let Some(scope) = scope
-                    && let Some(net) = self.sim.read_net(scope, point)
-                    && self.timing.len() < self.timing_limit
-                {
-                    let target = TraceTarget::Net {
-                        scope,
-                        net: net.index,
-                    };
-                    if !self.timing.iter().any(|channel| channel.target == target) {
-                        Arc::make_mut(&mut self.timing).push(TraceChannel::net(
-                            label,
-                            net.width().unwrap_or(1),
-                            scope,
-                            net.index,
-                        ));
-                        self.trace_readers.push(Some(SignalTarget::Net(net.index)));
-                        self.reset_trace(now);
-                    }
+                if self.add_digital_trace(instance, point, label) {
+                    self.reset_trace(now);
                 }
             }
             Command::RemoveDigitalTrace(column) => self.remove_digital_trace(column),
@@ -878,9 +874,12 @@ impl Engine {
                     self.sim.scope(&instance)
                 };
                 if let Some(scope) = scope
-                    && let Some(index) =
-                        self.peripherals
-                            .send_keys(&mut self.sim, (scope, component), &bytes, matrix)
+                    && let Some(index) = self.peripherals.send_keys(
+                        &mut self.sim,
+                        (scope, component),
+                        &bytes,
+                        matrix,
+                    )
                 {
                     self.settle(now);
                     self.restart_clock_audio(now, index);
@@ -906,7 +905,7 @@ impl Engine {
         }
     }
 
-    fn replace(&mut self, circuit: Circuit, preserve: bool, now: f64) {
+    fn replace(&mut self, circuit: Circuit, preserve: bool, restart: bool, now: f64) {
         let was_analog = self.analog.is_some();
         let traces = self.analog.as_ref().map(|solver| {
             solver.trace_channels().clone().map(|channel| {
@@ -977,8 +976,21 @@ impl Engine {
             .and_then(|scope| self.sim.observed_nets(scope));
         let (timing, readers) = timing_channels(&circuit, &self.sim);
         self.timing_limit = timing.len() + MAX_ADDED_NET_TRACES;
+        let bindings = restart.then(|| Arc::clone(&self.timing));
         self.timing = Arc::new(timing);
         self.trace_readers = readers;
+        if let Some(channels) = bindings {
+            for channel in channels.iter() {
+                if let Some((instance, point)) = &channel.binding {
+                    self.add_digital_trace(instance.clone(), *point, channel.label.clone());
+                }
+            }
+            // The document is unchanged. If a binding no longer resolves,
+            // channel positions may have shifted, so disarm its trigger.
+            if self.timing.len() != channels.len() && self.analog.is_none() {
+                self.trigger.arm(None);
+            }
+        }
         self.peripherals = Peripherals::build(
             &mut self.sim,
             std::mem::take(&mut self.peripherals),
@@ -1110,6 +1122,31 @@ impl Engine {
         if self.audio.as_ref().and_then(SpeakerOutput::clock_index) == Some(index) {
             self.restart_audio(now);
         }
+    }
+
+    // Resolving the binding uses the simulator's scope and net indexes.
+    // Deduplication scans C channels in O(C) time and retains O(D) space
+    // for a new binding at instance depth D.
+    fn add_digital_trace(&mut self, instance: Vec<usize>, point: Point, label: String) -> bool {
+        let scope = if instance.is_empty() { Some(0) } else { self.sim.scope(&instance) };
+        let Some(scope) = scope else { return false };
+
+        let Some(net) = self.sim.read_net(scope, point) else {
+            return false;
+        };
+        if self.timing.len() >= self.timing_limit
+            || self
+                .timing
+                .iter()
+                .any(|channel| channel.added_net() == Some((scope, net.index)))
+        {
+            return false;
+        }
+        let mut channel = TraceChannel::net(label, net.width().unwrap_or(1), scope, net.index);
+        channel.binding = Some((instance, point));
+        Arc::make_mut(&mut self.timing).push(channel);
+        self.trace_readers.push(Some(SignalTarget::Net(net.index)));
+        true
     }
 
     fn reset_trace(&mut self, now: f64) {

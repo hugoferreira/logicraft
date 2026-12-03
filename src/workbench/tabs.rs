@@ -158,6 +158,10 @@ impl Workbench {
         self.circuit_in_tab(self.active_tab())
     }
 
+    pub(super) fn instance_path_in_tab(&self, tab: usize) -> &[usize] {
+        self.tabs.entries[tab].target.as_ref().map_or(&[], |view| &view.path)
+    }
+
     pub(super) fn circuit_in_tab(&self, tab: usize) -> &Circuit {
         self.tabs.entries[tab]
             .target

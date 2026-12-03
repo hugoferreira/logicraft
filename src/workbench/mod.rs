@@ -629,6 +629,15 @@ impl Workbench {
     }
 
     fn rebuild(&mut self, preserve: bool, preview: Option<Arc<SimulationFrame>>) {
+        self.rebuild_simulation(Command::Replace { circuit: self.circuit.clone(), preserve }, preview);
+    }
+
+    fn restart_simulation(&mut self) {
+        self.rebuild_simulation(Command::Restart, None);
+        self.sync_scope_trigger();
+    }
+
+    fn rebuild_simulation(&mut self, command: Command, preview: Option<Arc<SimulationFrame>>) {
         self.live_input = None;
         self.release_keyboard();
         self.release_control();
@@ -637,13 +646,15 @@ impl Workbench {
         self.electron_display.reset();
         self.scene = Scene::new(&self.circuit);
         self.sample = preview.unwrap_or_default();
-        self.timing_view = TimingView::default();
-        self.analog_timing_view = scope::ScopeView::default();
+        if matches!(command, Command::Restart) {
+            self.timing_view.channels_changed();
+            self.analog_timing_view.channels_changed();
+        } else {
+            self.timing_view = TimingView::default();
+            self.analog_timing_view = scope::ScopeView::default();
+        }
         self.model_curve_request = None;
-        self.command(Command::Replace {
-            circuit: self.circuit.clone(),
-            preserve,
-        });
+        self.command(command);
         self.conflict_cursor = None;
         self.rate = SimulationRate::default();
         self.table = None;

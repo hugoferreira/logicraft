@@ -379,7 +379,7 @@ impl Workbench {
                 )
                 .clicked()
                 {
-                    self.rebuild(false, None);
+                    self.restart_simulation();
                 }
                 self.solver_button(ui, editable);
                 divider(ui);

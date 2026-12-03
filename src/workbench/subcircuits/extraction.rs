@@ -7,7 +7,7 @@ use crate::circuit::{
 use crate::subcircuit::{MAX_PUBLIC_PORTS, Module, ModuleSetting, component};
 use crate::workbench::{
     Region, lint,
-    routing::{add_path, best_path, contacts, interior, manhattan, on_circuit_grid},
+    routing::{Router, contacts, interior, manhattan, on_circuit_grid},
 };
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::path::PathBuf;
@@ -217,8 +217,9 @@ fn attach(circuit: &mut Circuit, candidates: &[Point], targets: &mut Vec<Point>,
         .collect();
     pairs.sort_by_key(|&(from, to)| (manhattan(from, to), to != pin, from, to));
     pairs.truncate(ROUTE_ATTEMPTS);
-    if let Some(path) = best_path(circuit, &pairs) {
-        add_path(circuit, &path);
+    let mut router = Router::new(circuit);
+    if let Some(path) = router.best_path(circuit, &pairs) {
+        router.add_path(circuit, &path);
         for leg in path.windows(2) {
             let wire = Wire(leg[0], leg[1]);
             // Later fragments may join anywhere along this route.

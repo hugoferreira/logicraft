@@ -1,5 +1,5 @@
 //! Diagram commands and the topology check shared by interactive and MCP edits.
-use super::{Circuit, GRID, Point, Workbench, lint, routing};
+use super::{Circuit, GRID, Kind, Point, Workbench, lint, routing};
 use crate::circuit::Wire;
 use crate::circuit::topology::{Connectivity, ExpandedCircuit};
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
@@ -35,89 +35,252 @@ impl Axis {
 
 pub(super) enum Arrangement {
     Align { axis: Axis, anchor: usize },
-    Distribute(Axis),
+    Distribute(Axis, bool),
     Move(Point),
 }
 
+struct Group<'a> {
+    nodes: &'a [usize],
+    anchor: Point,
+    bounds: lint::Bounds,
+    delta: Point,
+}
+
 impl Arrangement {
-    /// Calculate new component anchors in O(S log S) time and O(S) space
-    /// for S selected components, including the sort for distribution.
+    /// For N selected components in G groups, takes O(N + G log G)
+    /// time and O(N + G) space, including the sort for distribution.
     fn placements(
         self,
         circuit: &Circuit,
-        components: &[usize],
+        groups: &[Vec<usize>],
     ) -> Result<Vec<(usize, Point)>, String> {
-        let mut positions: Vec<_> = components
+        let minimum = match self {
+            Self::Align { .. } => 2,
+            Self::Distribute(..) => 3,
+            Self::Move(_) => 1,
+        };
+        if groups.len() < minimum || groups.iter().any(Vec::is_empty) {
+            return Err(format!(
+                "This operation needs at least {minimum} nonempty selections."
+            ));
+        }
+        let mut seen = HashSet::new();
+        let mut groups = groups
             .iter()
-            .map(|&i| (i, circuit.nodes[i].pos))
-            .collect();
+            .map(|ids| {
+                let mut bounds = None::<lint::Bounds>;
+                for &id in ids {
+                    if !seen.insert(id) {
+                        return Err(format!("Component {id} belongs to more than one group."));
+                    }
+                    let node = circuit
+                        .nodes
+                        .get(id)
+                        .ok_or_else(|| format!("No component {id}."))?;
+                    let body = lint::body(node).unwrap_or(lint::Bounds {
+                        min: node.pos,
+                        max: node.pos,
+                    });
+                    bounds = Some(bounds.map_or(body, |old| lint::Bounds {
+                        min: Point(old.min.0.min(body.min.0), old.min.1.min(body.min.1)),
+                        max: Point(old.max.0.max(body.max.0), old.max.1.max(body.max.1)),
+                    }));
+                }
+                Ok(Group {
+                    nodes: ids,
+                    anchor: circuit.nodes[ids[0]].pos,
+                    bounds: bounds.unwrap(),
+                    delta: Point(0, 0),
+                })
+            })
+            .collect::<Result<Vec<_>, String>>()?;
+
         match self {
             Self::Align { axis, anchor } => {
+                if !seen.contains(&anchor) {
+                    return Err("The alignment anchor must be in the selection.".into());
+                }
                 let perpendicular = axis.perpendicular();
                 let level = perpendicular.along(circuit.nodes[anchor].pos);
-                for (_, at) in &mut positions {
-                    *at = perpendicular.at(*at, level);
+                for group in &mut groups {
+                    if !group.nodes.contains(&anchor) {
+                        group.delta = perpendicular
+                            .at(Point(0, 0), level - perpendicular.along(group.anchor));
+                    }
                 }
             }
-            Self::Distribute(axis) => {
-                positions.sort_by_key(|&(i, at)| (axis.along(at), i));
-                let first = axis.along(positions[0].1);
-                let count = positions.len();
-                let last = axis.along(positions[count - 1].1);
+            Self::Distribute(axis, gaps) => {
+                let start =
+                    |group: &Group| axis.along(if gaps { group.bounds.min } else { group.anchor });
+                let width = |group: &Group| {
+                    if gaps {
+                        i64::from(axis.along(group.bounds.max) - axis.along(group.bounds.min))
+                    } else {
+                        0
+                    }
+                };
+                groups.sort_by_key(|group| (start(group), group.nodes[0]));
+                let first = i64::from(start(&groups[0]));
+                let count = groups.len();
+                let free = i64::from(start(&groups[count - 1])) + width(&groups[count - 1])
+                    - first
+                    - groups.iter().map(width).sum::<i64>();
                 let intervals = (count - 1) as i64;
-                let span = i64::from(last) - i64::from(first);
-                if span < intervals * i64::from(GRID) {
-                    return Err(
-                        "The outside components are too close to distribute on the grid.".into(),
-                    );
+                let grid = i64::from(GRID);
+                if free < if gaps { 0 } else { intervals * grid } {
+                    return Err("The outside groups leave too little room to distribute.".into());
                 }
-                let denominator = intervals * i64::from(GRID);
-                for (i, (_, at)) in positions.iter_mut().enumerate().skip(1).take(count - 2) {
-                    let steps = (span * i as i64 + denominator / 2) / denominator;
-                    *at = axis.at(*at, first + GRID * steps as i32);
+                let mut occupied = width(&groups[0]);
+                for (i, group) in groups.iter_mut().enumerate().skip(1).take(count - 2) {
+                    let delta =
+                        (first + occupied - i64::from(start(group))) * intervals + free * i as i64;
+                    let quantum = intervals * grid;
+                    let steps = (delta + quantum / 2).div_euclid(quantum);
+                    group.delta = axis.at(Point(0, 0), (steps * grid) as i32);
+                    occupied += width(group);
                 }
             }
             Self::Move(delta) => {
-                for (_, at) in &mut positions {
-                    *at = *at + delta;
+                for group in &mut groups {
+                    group.delta = delta;
                 }
             }
         }
-        for &(index, at) in &positions {
-            if !routing::on_circuit_grid(at) {
-                return Err(format!(
-                    "Component {index} would move outside the circuit limits."
-                ));
+
+        let mut positions = Vec::new();
+        for group in groups {
+            if group.delta == Point(0, 0) {
+                continue;
+            }
+            for &id in group.nodes {
+                let at = circuit.nodes[id].pos + group.delta;
+                if !routing::on_circuit_grid(at) {
+                    return Err(format!(
+                        "Component {id} would move outside the circuit limits."
+                    ));
+                }
+                positions.push((id, at));
             }
         }
-        positions.retain(|&(i, at)| circuit.nodes[i].pos != at);
         Ok(positions)
     }
 }
 
+pub(super) struct ArrangementDraft {
+    pub(super) circuit: Circuit,
+    pub(super) changed: usize,
+}
+
+pub(super) struct ArrangeError {
+    pub(super) message: String,
+    pub(super) blocked: Option<(Point, Point, Vec<ArrangePin>)>,
+}
+
+pub(super) struct ArrangePin {
+    pub(super) component: usize,
+    pub(super) label: String,
+    pub(super) pin: String,
+    pub(super) at: Point,
+    pub(super) moving: bool,
+    pub(super) tunnel: bool,
+}
+
+impl From<String> for ArrangeError {
+    fn from(message: String) -> Self {
+        Self {
+            message,
+            blocked: None,
+        }
+    }
+}
+
+impl From<&str> for ArrangeError {
+    fn from(message: &str) -> Self {
+        message.to_owned().into()
+    }
+}
+
+/// Find physically attached tunnel components without following tunnel aliases.
+/// Expected O(P + W + R) time and space for P pins, W wires and R total
+/// contact and wire visits across all requested groups.
+pub(super) fn attach_tunnels(circuit: &Circuit, groups: &mut [Vec<usize>]) {
+    let mut adjacent = HashMap::<Point, Vec<Point>>::new();
+    for &Wire(a, b) in &circuit.wires {
+        adjacent.entry(a).or_default().push(b);
+        adjacent.entry(b).or_default().push(a);
+    }
+    let mut pins = HashMap::<Point, Vec<(usize, Kind)>>::new();
+    for (id, node) in circuit.nodes.iter().enumerate() {
+        for (_, at) in node.positioned_pins() {
+            pins.entry(at).or_default().push((id, node.kind));
+        }
+    }
+    for group in groups {
+        let members = group.iter().copied().collect::<HashSet<_>>();
+        let mut seen = HashSet::new();
+        let mut added = BTreeSet::new();
+        let mut open = group
+            .iter()
+            .flat_map(|&id| circuit.nodes[id].positioned_pins().map(|(_, at)| at))
+            .collect::<Vec<_>>();
+        while let Some(point) = open.pop() {
+            if !seen.insert(point) {
+                continue;
+            }
+            if let Some(ends) = pins.get(&point) {
+                added.extend(
+                    ends.iter()
+                        .filter(|(id, kind)| *kind == Kind::Tunnel && !members.contains(id))
+                        .map(|&(id, _)| id),
+                );
+                if ends.iter().any(|(id, _)| !members.contains(id)) {
+                    continue;
+                }
+            }
+            if let Some(neighbours) = adjacent.get(&point) {
+                open.extend(neighbours);
+            }
+        }
+        group.extend(added);
+    }
+}
+
 impl Workbench {
-    pub(super) fn arrange_components(
-        &mut self,
-        components: &[usize],
+    pub(super) fn plan_arrangement(
+        &self,
+        groups: &[Vec<usize>],
         arrangement: Arrangement,
-    ) -> Result<usize, String> {
+    ) -> Result<ArrangementDraft, ArrangeError> {
         if self.circuit.analog.is_some() {
             return Err("Arrange is available for digital circuits.".into());
         }
-        let placements = arrangement.placements(&self.circuit, components)?;
-        if placements.is_empty() {
-            return Ok(0);
+        let placements = arrangement.placements(&self.circuit, groups)?;
+        let circuit = if placements.is_empty() {
+            self.circuit.clone()
+        } else {
+            reposition(&self.circuit, &placements)?
+        };
+        Ok(ArrangementDraft {
+            circuit,
+            changed: placements.len(),
+        })
+    }
+
+    pub(super) fn apply_arrangement(&mut self, draft: ArrangementDraft) {
+        if draft.changed != 0 {
+            self.edit(|circuit| *circuit = draft.circuit);
+            // The edit may rebuild the wire vector. Retain component selection.
+            let mut selection = self.selection();
+            selection.wires.clear();
+            self.select_region(selection);
         }
-        let candidate = reposition(&self.circuit, &placements)?;
-        self.edit(|circuit| *circuit = candidate);
-        Ok(placements.len())
     }
 }
 
 /// Use old contacts as bookmarks while removing the wire runs that follow
 /// moving pins. Degree-two wire bends do not constrain the replacement path.
 /// Junctions, other pins, and the ends of dangling wires keep their identity.
-fn reposition(before: &Circuit, placements: &[(usize, Point)]) -> Result<Circuit, String> {
+fn reposition(before: &Circuit, placements: &[(usize, Point)]) -> Result<Circuit, ArrangeError> {
     let mut candidate = before.clone();
     for &(index, at) in placements {
         candidate.nodes[index].pos = at;
@@ -198,11 +361,50 @@ fn reposition(before: &Circuit, placements: &[(usize, Point)]) -> Result<Circuit
             .iter()
             .flat_map(|&Wire(a, b)| [(a, a), (b, b)]),
     );
+    let mut router = routing::Router::new(&candidate);
     for (from, to) in links {
-        let path = routing::best_path(&candidate, &[(from, to)]).ok_or_else(|| {
-            format!("No clear route between [{}, {}] and [{}, {}]. Try moving fewer components or leaving more space.", from.0, from.1, to.0, to.1)
+        let path = router.best_path(&candidate, &[(from, to)]).ok_or_else(|| {
+            let moved: HashSet<_> = placements.iter().map(|&(id, _)| id).collect();
+            let pins: Vec<_> = candidate
+                .nodes
+                .iter()
+                .enumerate()
+                .flat_map(|(id, node)| {
+                    node.positioned_pins()
+                        .filter(|&(_, at)| at == from || at == to)
+                        .map({
+                            let moved = &moved;
+                            move |(pin, at)| ArrangePin {
+                                component: id,
+                                label: node.display_label().to_owned(),
+                                pin: node.pin_name(&pin),
+                                at,
+                                moving: moved.contains(&id),
+                                tunnel: node.kind == Kind::Tunnel,
+                            }
+                        })
+                })
+                .collect();
+            let names = pins
+                .iter()
+                .map(|pin| format!("{}.{}", pin.label, pin.pin))
+                .collect::<Vec<_>>();
+            let endpoints = if names.is_empty() {
+                format!("[{}, {}] and [{}, {}]", from.0, from.1, to.0, to.1)
+            } else {
+                names.join(" and ")
+            };
+            let suggestion = if pins.iter().any(|pin| pin.tunnel && !pin.moving) {
+                " Include the fixed attached tunnel or leave more space."
+            } else {
+                " Leave more space around the endpoints."
+            };
+            ArrangeError {
+                message: format!("No clear route between {endpoints}.{suggestion}"),
+                blocked: Some((from, to, pins)),
+            }
         })?;
-        routing::add_path(&mut candidate, &path);
+        router.add_path(&mut candidate, &path);
     }
     candidate.join_new_contacts(before);
 
@@ -214,7 +416,7 @@ fn reposition(before: &Circuit, placements: &[(usize, Point)]) -> Result<Circuit
             routing::ConnectionChange::Merged => "join previously separate nets",
             routing::ConnectionChange::Split => "disconnect an existing branch",
         };
-        return Err(format!("The arrangement would {issue} at [{x}, {y}]."));
+        return Err(format!("The arrangement would {issue} at [{x}, {y}].").into());
     }
 
     let existing_errors: HashSet<_> = lint::lint(before)
@@ -230,7 +432,8 @@ fn reposition(before: &Circuit, placements: &[(usize, Point)]) -> Result<Circuit
             "The arrangement would introduce {}: {}.",
             finding.rule.id(),
             finding.message
-        ));
+        )
+        .into());
     }
     Ok(candidate)
 }
