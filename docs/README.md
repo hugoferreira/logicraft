@@ -20,6 +20,7 @@
 | --- | --- |
 | [Development](development.md) | Build, screenshot, test, lint, and benchmark commands. |
 | [Workspace architecture](workspace-architecture.md) | Crate ownership, dependency boundaries, and the extraction record. |
+| [Componentization roadmap](componentization-roadmap.md) | Reusable UI controls, schematic planning, and headless document sessions. |
 | [Subcircuits](subcircuits.md) | Extraction, editable definitions, instance settings, and execution scope. |
 | [Testing](testing.md) | Fixtures, property tests, mathematical oracles, and coverage. |
 | [Digital simulation kernels](simulation-kernels.md) | Net resolution, delta timing, and execution strategies. |
