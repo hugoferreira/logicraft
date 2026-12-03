@@ -182,7 +182,7 @@ impl Workbench {
             .as_ref()
             .is_some_and(|cache| cache.matches(revision, nets))
         {
-            self.analog_signals.cache = Some(Catalog::new(revision, nets.cloned(), &self.circuit));
+            self.analog_signals.cache = Some(Catalog::new(revision, nets.cloned(), self.circuit()));
         }
         ui.add(
             egui::TextEdit::singleline(&mut self.analog_signals.query)
@@ -244,7 +244,7 @@ impl Workbench {
                                     TraceTarget::Voltage(point)
                                     | TraceTarget::VoltageBetween(point, _) => Some(point),
                                     TraceTarget::Current(index) => {
-                                        self.circuit.nodes.get(index).map(|node| node.pos)
+                                        self.circuit().nodes.get(index).map(|node| node.pos)
                                     }
                                 };
                             }

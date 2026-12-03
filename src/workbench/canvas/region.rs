@@ -178,7 +178,7 @@ impl Workbench {
 
     pub(in crate::workbench) fn transform_region(&mut self, transform: Transform) {
         let region = self.selection();
-        let motion = Motion::new(&self.circuit, &self.scene, &region);
+        let motion = Motion::new(self.circuit(), &self.scene, &region);
         self.apply_region_motion(region, &motion, transform);
     }
 
@@ -195,8 +195,8 @@ impl Workbench {
 
     pub(in crate::workbench) fn insert_region(&mut self, fragment: Circuit, delta: Point) {
         self.change_tool(Tool::Select);
-        let first_node = self.circuit.nodes.len();
-        let mut first_wire = self.circuit.wires.len();
+        let first_node = self.circuit().nodes.len();
+        let mut first_wire = self.circuit().wires.len();
         self.edit_joining_wires(
             None,
             |circuit| Region::insert(circuit, fragment, delta),
@@ -204,14 +204,14 @@ impl Workbench {
             Vec::new(),
         );
         self.select_region(Region {
-            nodes: (first_node..self.circuit.nodes.len()).collect(),
-            wires: (first_wire..self.circuit.wires.len()).collect(),
+            nodes: (first_node..self.circuit().nodes.len()).collect(),
+            wires: (first_wire..self.circuit().wires.len()).collect(),
         });
     }
 
     pub(in crate::workbench) fn duplicate_selection(&mut self) {
         if self.has_selection() {
-            let fragment = self.selection().fragment(&self.circuit);
+            let fragment = self.selection().fragment(self.circuit());
             self.insert_region(fragment, Point(GRID, GRID));
         }
     }
@@ -275,7 +275,7 @@ impl Workbench {
         let text = clipboard_payload(text)?;
         let fragment =
             Circuit::from_json(text).map_err(|error| format!("Could not paste selection. {error}"))?;
-        if fragment.analog.is_some() != self.circuit.analog.is_some() {
+        if fragment.analog.is_some() != self.circuit().analog.is_some() {
             return Err("Paste into a circuit of the same type.".into());
         }
         if fragment.nodes.is_empty() && fragment.wires.is_empty() {

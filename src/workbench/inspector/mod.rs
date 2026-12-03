@@ -244,7 +244,7 @@ impl Workbench {
     }
 
     pub(super) fn inspector(&mut self, ui: &mut Ui) {
-        if self.circuit.analog.is_some() {
+        if self.circuit().analog.is_some() {
             self.analog_inspector(ui);
             return;
         }
@@ -294,8 +294,8 @@ impl Workbench {
         let mut fields = self
             .property
             .take()
-            .unwrap_or_else(|| PropertyDraft::new(&self.circuit, index));
-        fields.sync(&self.circuit.nodes[index]);
+            .unwrap_or_else(|| PropertyDraft::new(self.circuit(), index));
+        fields.sync(&self.circuit().nodes[index]);
         fields
     }
 
@@ -311,7 +311,7 @@ impl Workbench {
         });
         if self.module_view().is_none() {
             ui.add_space(5.0);
-            if self.circuit.analog.is_some() && ui.button("Convert to physical wire").clicked() {
+            if self.circuit().analog.is_some() && ui.button("Convert to physical wire").clicked() {
                 if let Err(error) = self.convert_physical_wire(index) {
                     self.notice = Some(error.into());
                 }
@@ -323,7 +323,7 @@ impl Workbench {
             }
         }
         let point = wire.0;
-        if self.circuit.analog.is_some() {
+        if self.circuit().analog.is_some() {
             inspector_section(ui, LIVE_MEASUREMENTS);
             signal_list(ui, |ui| {
                 self.voltage_row(
@@ -357,11 +357,11 @@ impl Workbench {
 
     pub(super) fn convert_physical_wire(&mut self, index: usize) -> Result<usize, &'static str> {
         const SPLIT: &str = "Split this segment before converting it to a physical wire.";
-        if self.circuit.analog.is_none() {
+        if self.circuit().analog.is_none() {
             return Err("Physical wires are available only in analog circuits.");
         }
         let wire = *self
-            .circuit
+            .circuit()
             .wires
             .get(index)
             .ok_or("No wire at that index.")?;
@@ -376,7 +376,7 @@ impl Workbench {
         if node.analog.geometry().is_none() {
             return Err(SPLIT);
         }
-        let component = self.circuit.nodes.len();
+        let component = self.circuit().nodes.len();
         self.edit(|circuit| {
             circuit.wires.remove(index);
             circuit.nodes.push(node);

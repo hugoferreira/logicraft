@@ -70,7 +70,7 @@ impl Workbench {
         let mut groups = if tunnels { vec![nodes] } else {
             nodes.into_iter().map(|id| vec![id]).collect()
         };
-        if tunnels { attach_tunnels(&self.circuit, &mut groups); }
+        if tunnels { attach_tunnels(self.circuit(), &mut groups); }
         match self.plan_arrangement(&groups, action) {
             Ok(draft) => self.apply_arrangement(draft),
             Err(error) => self.notice = Some(error.message),

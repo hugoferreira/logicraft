@@ -106,7 +106,7 @@ fn mcp_toggles_only_the_active_instances_live_switches_and_key_bus() {
     assert_eq!(control_values(&mut session), [1, 0, 1]);
     assert_eq!(session.editor.visible_circuit().nodes[0].initial, 1);
     assert_eq!(session.editor.mcp_document(), document);
-    assert_eq!(session.editor.history.undo_len(), 0);
+    assert_eq!(session.editor.document.undo_len(), 0);
     assert!(!session.editor.dirty());
 }
 

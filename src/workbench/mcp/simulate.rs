@@ -131,7 +131,7 @@ impl Workbench {
     fn simulation_summary(&mut self) -> Value {
         let sample_current = self.settle();
         let mut summary = json!({"running": self.running, "sample_current": sample_current});
-        if let Some(settings) = self.circuit.analog {
+        if let Some(settings) = self.circuit().analog {
             summary["step_ns"] = json!(settings.step_ns);
             summary["integration"] = json!(integration_id(settings.integration));
         } else {
@@ -153,7 +153,7 @@ impl Workbench {
         use crate::runtime::SAMPLE_RATES_HZ;
 
         let kernel = if let Some(kernel) = text(a, "kernel")? {
-            if self.circuit.analog.is_some() {
+            if self.circuit().analog.is_some() {
                 return Err("`kernel` applies to digital circuits".into());
             }
             Some(match kernel {
@@ -174,7 +174,7 @@ impl Workbench {
         let analog = if integration.is_some() || step.is_some() {
             self.root_editable()?;
             let mut settings = self
-                .circuit
+                .circuit()
                 .analog
                 .ok_or("`integration` and `step_ns` apply to analog circuits")?;
             if let Some(integration) = integration {
@@ -222,7 +222,7 @@ impl Workbench {
             self.command(Command::SetKernel(kernel));
         }
         if let Some(settings) = analog
-            && Some(settings) != self.circuit.analog
+            && Some(settings) != self.circuit().analog
         {
             self.edit(|circuit| circuit.analog = Some(settings));
         }
@@ -300,7 +300,7 @@ impl Workbench {
     /// one selected transition per row. A stalled runtime returns the prefix
     /// that actually published and identifies the row already queued.
     pub(super) fn tool_stimulus(&mut self, a: &Args) -> Reply {
-        if self.circuit.analog.is_some() {
+        if self.circuit().analog.is_some() {
             return Err("Clocked stimuli apply to digital circuits.".into());
         }
         let steps = a.get("steps").and_then(Value::as_array)
@@ -412,7 +412,7 @@ impl Workbench {
     /// and instance depth D, planning and serialization use expected
     /// O(W + P + B + D) time and space. Propagation is handled by the worker.
     fn prepare_inputs(&self, a: &Args) -> Result<Vec<(usize,Signal)>, String> {
-        if self.circuit.analog.is_some() {
+        if self.circuit().analog.is_some() {
             return Err("set_inputs drives digital inputs. Use press for analog switches and update_component for source values.".into());
         }
         let values = a
@@ -667,7 +667,7 @@ impl Workbench {
         }
         if let Some(point) = scoped_output {
             reply["value"] = signal_value(self.visible_signal(point));
-        } else if self.circuit.analog.is_none() {
+        } else if self.circuit().analog.is_none() {
             reply["value"] = signal_value(self.signal(index));
         } else if let Some(position) = self
             .sample
@@ -913,16 +913,16 @@ impl Workbench {
             return Ok(Vec::new());
         };
         let probes = value.as_array().ok_or("`wire_currents` must be an array.")?;
-        if !probes.is_empty() && self.circuit.analog.is_none() {
+        if !probes.is_empty() && self.circuit().analog.is_none() {
             return Err("Wire current is available only in an analog circuit.".into());
         }
         probes
             .iter()
             .map(|probe| {
                 let wire_id = probe.get("wire").ok_or("Each wire current needs `wire`.")?;
-                let index = node_index(wire_id, self.circuit.wires.len())
+                let index = node_index(wire_id, self.circuit().wires.len())
                     .map_err(|_| format!("No wire {wire_id} in the circuit."))?;
-                let wire = self.circuit.wires[index];
+                let wire = self.circuit().wires[index];
                 let at = point(probe.get("at").ok_or("Each wire current needs `at`.")?)?;
                 if !wire.contains(at) {
                     return Err(format!("Point [{}, {}] is not on wire {index}.", at.0, at.1));
@@ -987,15 +987,15 @@ impl Workbench {
         points: &[Point],
         wires: &[(usize, Point)],
     ) -> Value {
-        let analog = self.circuit.analog.is_some();
+        let analog = self.circuit().analog.is_some();
         let nodes = match listed {
             Some(nodes) => nodes,
             None if !points.is_empty() || !wires.is_empty() => Vec::new(),
-            None if analog => (0..self.circuit.nodes.len())
+            None if analog => (0..self.circuit().nodes.len())
                 .filter(|&index| {
                     self.sample.analog.as_ref().is_some_and(|sample| {
                         sample
-                            .part_reading(index, &self.circuit.nodes[index])
+                            .part_reading(index, &self.circuit().nodes[index])
                             .is_some()
                     })
                 })
@@ -1021,7 +1021,7 @@ impl Workbench {
                 // The P probes scan F measured flow segments each, in O(P × F)
                 // time and O(P) reply space. Each lookup uses constant scratch.
                 reply["wire_currents"] = wires.iter().map(|&(index, at)| {
-                    let wire = self.circuit.wires[index];
+                    let wire = self.circuit().wires[index];
                     let from = wire.0.min(wire.1);
                     let to = wire.0.max(wire.1);
                     let coordinate = if from.0.abs_diff(to.0) >= from.1.abs_diff(to.1) {

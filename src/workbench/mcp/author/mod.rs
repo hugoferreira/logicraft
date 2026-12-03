@@ -18,7 +18,7 @@ struct Parts {
 impl Workbench {
     pub(super) fn tool_author(&mut self, args: &Args) -> Reply {
         self.root_editable()?;
-        if self.circuit.analog.is_some() {
+        if self.circuit().analog.is_some() {
             return Err("Author is available for digital schematics.".into());
         }
         let revision = self.document_revision();
@@ -36,8 +36,8 @@ impl Workbench {
             analog: None,
             nodes,
             wires: Vec::new(),
-            symbol: self.circuit.symbol.clone(),
-            subcircuits: self.circuit.subcircuits.clone(),
+            symbol: self.circuit().symbol.clone(),
+            subcircuits: self.circuit().subcircuits.clone(),
         };
 
         let declared = args

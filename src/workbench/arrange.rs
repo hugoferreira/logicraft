@@ -9,7 +9,7 @@ impl Workbench {
         groups: &[Vec<usize>],
         arrangement: Arrangement,
     ) -> Result<ArrangementDraft, ArrangeError> {
-        arrange::plan(&self.circuit, groups, arrangement)
+        arrange::plan(self.circuit(), groups, arrangement)
     }
 
     pub(super) fn apply_arrangement(&mut self, draft: ArrangementDraft) {

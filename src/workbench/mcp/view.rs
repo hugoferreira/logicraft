@@ -114,7 +114,7 @@ impl Workbench {
             .unwrap_or_else(|| self.active_tab());
         let resolve = |circuit: &Circuit, path: &[usize], value: &Value| {
             if let Some(at) = value.get("path")
-                && super::netlist::scope_path(&self.circuit, at)?.0 != path
+                && super::netlist::scope_path(self.circuit(), at)?.0 != path
             {
                 return Err("The component reference belongs to a different subcircuit.".into());
             }
@@ -179,7 +179,7 @@ impl Workbench {
             .transpose()?;
         let analysis = match text(a, "analysis")? {
             Some("scope") => Some(Some(Analysis::Timing)),
-            Some("truth") if self.circuit.analog.is_none() => Some(Some(Analysis::Truth)),
+            Some("truth") if self.circuit().analog.is_none() => Some(Some(Analysis::Truth)),
             Some("truth") => return Err("Truth tables apply to digital circuits.".into()),
             Some("none") => Some(None),
             Some(other) => {
@@ -313,7 +313,7 @@ impl Workbench {
                 self.set_electron_display(electrons);
             }
         }
-        let analog_display = self.circuit.analog.as_ref().map(|_| {
+        let analog_display = self.circuit().analog.as_ref().map(|_| {
             json!({
                 "mode": if self.electron_display.enabled {
                     ELECTRON_DISPLAY
@@ -380,7 +380,7 @@ impl Workbench {
     }
 
     pub(super) fn tool_next_conflict(&mut self) -> Reply {
-        if self.circuit.analog.is_some() {
+        if self.circuit().analog.is_some() {
             return Err("Next conflict applies to digital circuit tabs.".into());
         }
         if !self.settle() {

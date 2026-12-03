@@ -296,7 +296,7 @@ fn configurable_op_amp_inspector_fits_and_undoes_effect_edits() {
         };
         click(&mut editor, swing_tick(&frame));
         assert!(
-            !editor.circuit.nodes[0]
+            !editor.circuit().nodes[0]
                 .analog
                 .op_amp()
                 .enabled(Effect::OutputSwing)
@@ -304,7 +304,7 @@ fn configurable_op_amp_inspector_fits_and_undoes_effect_edits() {
         let frame = render(&mut editor, Vec::new());
         click(&mut editor, swing_tick(&frame));
         assert!(
-            editor.circuit.nodes[0]
+            editor.circuit().nodes[0]
                 .analog
                 .op_amp()
                 .enabled(Effect::OutputSwing)
@@ -313,7 +313,7 @@ fn configurable_op_amp_inspector_fits_and_undoes_effect_edits() {
         let initial_headroom = format_quantity(generic.value(Parameter::HighHeadroom), "V");
         click(&mut editor, locate(&frame, &initial_headroom));
         render(&mut editor, vec![egui::Event::Text("2.25".into())]);
-        let edited = editor.circuit.nodes[0].analog.op_amp();
+        let edited = editor.circuit().nodes[0].analog.op_amp();
         assert_eq!(edited.value(Parameter::HighHeadroom), 2.25);
         assert_eq!(edited.source_preset(), Some(Preset::Generic));
         assert_eq!(edited.preset(), None);
@@ -351,7 +351,7 @@ fn configurable_op_amp_inspector_fits_and_undoes_effect_edits() {
                 modifiers: egui::Modifiers::NONE,
             }],
         );
-        assert_eq!(editor.circuit.nodes[0].analog.op_amp(), edited);
+        assert_eq!(editor.circuit().nodes[0].analog.op_amp(), edited);
         let frame = render(&mut editor, Vec::new());
         locate(&frame, "12.00 V");
         locate(&frame, "Reference uses ±15 V and 25 °C");
@@ -362,29 +362,29 @@ fn configurable_op_amp_inspector_fits_and_undoes_effect_edits() {
         assert!(
             Effect::ALL
                 .iter()
-                .all(|&effect| !editor.circuit.nodes[0].analog.op_amp().enabled(effect))
+                .all(|&effect| !editor.circuit().nodes[0].analog.op_amp().enabled(effect))
         );
         let frame = render(&mut editor, Vec::new());
         locate(&frame, "Unlimited in this model");
         editor.undo(false);
-        assert_eq!(editor.circuit.nodes[0].analog.op_amp(), edited);
+        assert_eq!(editor.circuit().nodes[0].analog.op_amp(), edited);
         editor.undo(true);
         assert!(
             Effect::ALL
                 .iter()
-                .all(|&effect| !editor.circuit.nodes[0].analog.op_amp().enabled(effect))
+                .all(|&effect| !editor.circuit().nodes[0].analog.op_amp().enabled(effect))
         );
         editor.select(Some(Selected::Node(0)));
         let frame = render(&mut editor, Vec::new());
         click(&mut editor, locate(&frame, "Input common-mode range"));
         assert!(
-            editor.circuit.nodes[0]
+            editor.circuit().nodes[0]
                 .analog
                 .op_amp()
                 .enabled(Effect::CommonMode)
         );
         assert!(
-            !editor.circuit.nodes[0]
+            !editor.circuit().nodes[0]
                 .analog
                 .op_amp()
                 .enabled(Effect::OutputSwing)
@@ -551,11 +551,11 @@ fn configurable_semiconductor_inspectors_fit_and_keep_preview_edits_separate() {
             let frame = render(&mut editor, vec![]);
             assert_eq!(collapsed.x_range(), chart(&frame).x_range());
             assert_eq!(
-                editor.circuit.nodes[0].semiconductor_settings(),
+                editor.circuit().nodes[0].semiconductor_settings(),
                 Some(original)
             );
             click(&mut editor, locate(&frame, "Disable all"));
-            let disabled = editor.circuit.nodes[0].semiconductor_settings().unwrap();
+            let disabled = editor.circuit().nodes[0].semiconductor_settings().unwrap();
             assert!(
                 family
                     .effects()
@@ -565,7 +565,7 @@ fn configurable_semiconductor_inspectors_fit_and_keep_preview_edits_separate() {
             assert_eq!(disabled.encoding().values, original.encoding().values);
             editor.undo(false);
             assert_eq!(
-                editor.circuit.nodes[0].semiconductor_settings(),
+                editor.circuit().nodes[0].semiconductor_settings(),
                 Some(original)
             );
         }
@@ -629,7 +629,7 @@ fn source_properties_share_rows_and_accept_typed_values() {
     ]);
     render(vec![click(false)]);
     render(vec![egui::Event::Text("7.25".into())]);
-    assert_eq!(editor.circuit.nodes[0].analog.value(), 7.25);
+    assert_eq!(editor.circuit().nodes[0].analog.value(), 7.25);
 }
 
 #[test]
@@ -783,7 +783,7 @@ fn signal_lists_share_columns_between_analog_and_digital_panels() {
     digital.signals_tab = true;
     render(&ctx, &mut digital, Vec::new());
     let output = render(&ctx, &mut digital, Vec::new());
-    let first = digital.circuit.nodes[digital.scene.signals[0]].display_label();
+    let first = digital.circuit().nodes[digital.scene.signals[0]].display_label();
     let digital_name = texts(&output, &|text| text == first)[0];
     assert!((digital_name.left() - name.left()).abs() < 0.5);
     let dot = output
@@ -878,7 +878,7 @@ fn wire_tooltip_stays_on_one_line_and_reads_both_sides_of_a_junction() {
     };
     let render = |editor: &Workbench, x| {
         let wire = *editor
-            .circuit
+            .circuit()
             .wires
             .iter()
             .find(|wire| wire.contains(Point(x, 0)))
@@ -1004,5 +1004,5 @@ fn analog_example_runs_scopes_steps_and_returns_to_digital() {
     editor.perform(Action::Example(Example::HalfAdder), &ctx);
     assert!(editor.sample.analog.is_none());
     assert!(editor.analysis.is_none());
-    assert_eq!(editor.circuit.nodes.len(), 6);
+    assert_eq!(editor.circuit().nodes.len(), 6);
 }

@@ -15,7 +15,7 @@ fn converts_an_ideal_segment_like_the_inspector_and_saves_the_model() {
     for session in [&mut window, &mut agent] {
         session.call("open_example", json!({"id": "analog:rc"}));
     }
-    let original = agent.editor.circuit.clone();
+    let original = agent.editor.circuit().clone();
     let original_wire = original.wires[0];
     let index = window.editor.convert_physical_wire(0).unwrap();
     let converted = agent.call("wiring", json!({"action": "convert", "wire": 0}));
@@ -24,39 +24,39 @@ fn converts_an_ideal_segment_like_the_inspector_and_saves_the_model() {
         converted["kind"],
         crate::format::kind_id(Kind::Analog(Part::PhysicalWire))
     );
-    assert_eq!(agent.editor.circuit, window.editor.circuit);
+    assert_eq!(agent.editor.circuit(), window.editor.circuit());
     assert!(matches!(agent.editor.selected, Some(Selected::Node(selected)) if selected == index));
-    assert_eq!(agent.editor.history.undo_len(), 1);
+    assert_eq!(agent.editor.document.undo_len(), 1);
 
     let pins = &converted["pins"];
     for (pin, point) in [(0, original_wire.0), (1, original_wire.1)] {
         assert_eq!(pins[pin]["at"], json!([point.0, point.1]));
     }
-    let before_preset = agent.editor.circuit.clone();
+    let before_preset = agent.editor.circuit().clone();
     let preset =
         json!({"action": "wire_preset", "component": index, "material": "aluminium", "awg": 20});
     let changed = agent.call("wiring", preset.clone());
-    let model = &agent.editor.circuit.nodes[index].analog;
+    let model = &agent.editor.circuit().nodes[index].analog;
     assert_eq!(model.extra(0), awg_resistance(20, Conductor::Aluminium));
     assert_eq!(model.value(), before_preset.nodes[index].analog.value());
     assert_eq!(changed["pins"], *pins);
     agent.call("wiring", preset);
-    assert_eq!(agent.editor.history.undo_len(), 2);
-    let edited = agent.editor.circuit.clone();
+    assert_eq!(agent.editor.document.undo_len(), 2);
+    let edited = agent.editor.circuit().clone();
 
     agent.call("undo", json!({}));
-    assert_eq!(agent.editor.circuit, before_preset);
+    assert_eq!(*agent.editor.circuit(), before_preset);
     agent.call("undo", json!({}));
-    assert_eq!(agent.editor.circuit, original);
+    assert_eq!(*agent.editor.circuit(), original);
     agent.call("redo", json!({"steps": 2}));
-    assert_eq!(agent.editor.circuit, edited);
+    assert_eq!(*agent.editor.circuit(), edited);
 
     let files = TestFiles::default();
     let path = files.write("wiring.logicraft", "");
     agent.call("save_circuit", json!({"path": path}));
     let mut reopened = Session::new();
     reopened.call("open_circuit", json!({"path": path}));
-    assert_eq!(reopened.editor.circuit, edited);
+    assert_eq!(*reopened.editor.circuit(), edited);
 }
 
 #[test]
@@ -92,7 +92,7 @@ fn cable_presets_reuse_inspector_settings_and_keep_custom_geometry_and_length() 
                 }),
             );
             assert_eq!(reply["index"], index);
-            assert_eq!(session.editor.circuit.nodes[index], expected);
+            assert_eq!(session.editor.circuit().nodes[index], expected);
             assert_eq!(
                 expected.analog.geometry(),
                 circuit.nodes[index].analog.geometry()
@@ -106,13 +106,13 @@ fn cable_presets_reuse_inspector_settings_and_keep_custom_geometry_and_length() 
 fn rejects_invalid_wiring_requests_without_editing_or_changing_selection() {
     let mut session = Session::new();
     session.half_adder();
-    let digital = session.editor.circuit.clone();
+    let digital = session.editor.circuit().clone();
     assert!(
         session
             .error("wiring", json!({"action": "convert", "wire": 0}))
             .contains("only in analog")
     );
-    assert_eq!(session.editor.circuit, digital);
+    assert_eq!(*session.editor.circuit(), digital);
 
     let mut circuit = Circuit::analog_circuit();
     circuit
@@ -149,8 +149,8 @@ fn rejects_invalid_wiring_requests_without_editing_or_changing_selection() {
         let error = session.error("wiring", arguments);
         assert!(error.contains(message), "{error}");
         assert!(matches!(session.editor.selected, Some(Selected::Wire(0))));
-        assert_eq!(session.editor.history.undo_len(), 0);
-        assert_eq!(session.editor.circuit, circuit);
+        assert_eq!(session.editor.document.undo_len(), 0);
+        assert_eq!(*session.editor.circuit(), circuit);
     }
 }
 
@@ -169,8 +169,8 @@ fn reroute_previews_preserves_branch_connectivity_and_applies_once() {
         {"from": {"component": 0}, "to": {"component": 2}, "bend": "verticalFirst"},
         {"from": {"component": 0}, "to": {"component": 3}, "via": [[0, 160]]},
     ]}));
-    let before = session.editor.circuit.clone();
-    let edits = session.editor.history.undo_len();
+    let before = session.editor.circuit().clone();
+    let edits = session.editor.document.undo_len();
     let request = json!({
         "nets": [{"component": 0}],
         "links": [
@@ -186,8 +186,8 @@ fn reroute_previews_preserves_branch_connectivity_and_applies_once() {
         diagnostic["code"] == "widthMismatch"
             && diagnostic["pins"].as_array().unwrap().len() == 4
     }));
-    assert_eq!(session.editor.circuit, before);
-    assert_eq!(session.editor.history.undo_len(), edits);
+    assert_eq!(*session.editor.circuit(), before);
+    assert_eq!(session.editor.document.undo_len(), edits);
 
     let mut guarded = request.clone();
     guarded["expected_revision"] = preview["revision"].clone();
@@ -195,7 +195,7 @@ fn reroute_previews_preserves_branch_connectivity_and_applies_once() {
     let blocked = session.call("reroute", guarded);
     assert_eq!(blocked["safe_to_apply"], false);
     assert_eq!(blocked["applied"], false);
-    assert_eq!(session.editor.circuit, before);
+    assert_eq!(*session.editor.circuit(), before);
 
     let mut omitted = request.clone();
     omitted["links"].as_array_mut().unwrap().remove(1);
@@ -203,16 +203,16 @@ fn reroute_previews_preserves_branch_connectivity_and_applies_once() {
     let unsafe_route = session.call("reroute", omitted);
     assert_eq!(unsafe_route["safe_to_apply"], false, "{unsafe_route}");
     assert_eq!(unsafe_route["applied"], false);
-    assert_eq!(session.editor.circuit, before);
+    assert_eq!(*session.editor.circuit(), before);
 
     let mut apply = request;
     apply["expected_revision"] = preview["revision"].clone();
     assert_eq!(session.call("reroute", apply.clone())["applied"], true);
-    assert_eq!(session.editor.history.undo_len(), edits + 1);
-    assert_ne!(session.editor.circuit, before);
+    assert_eq!(session.editor.document.undo_len(), edits + 1);
+    assert_ne!(session.editor.circuit(), &before);
     assert!(session.error("reroute", apply).contains("revision"));
     session.call("undo", json!({}));
-    assert_eq!(session.editor.circuit, before);
+    assert_eq!(*session.editor.circuit(), before);
 }
 
 #[test]
@@ -229,8 +229,8 @@ fn checked_connect_rejects_a_draft_and_applies_the_fixed_batch_once() {
     let request = json!({"require_clean": true, "links": [
         {"from": {"component": 0}, "to": {"component": 1}},
     ]});
-    let before = session.editor.circuit.clone();
-    let edits = session.editor.history.undo_len();
+    let before = session.editor.circuit().clone();
+    let edits = session.editor.document.undo_len();
     let mut malformed = request.clone();
     malformed["links"][0]["via"] = json!(42);
     assert!(
@@ -244,18 +244,18 @@ fn checked_connect_rejects_a_draft_and_applies_the_fixed_batch_once() {
         rejected["diagnostics"][0]["code"], "widthMismatch",
         "{rejected}"
     );
-    assert_eq!(session.editor.circuit, before);
-    assert_eq!(session.editor.history.undo_len(), edits);
+    assert_eq!(*session.editor.circuit(), before);
+    assert_eq!(session.editor.document.undo_len(), edits);
 
     session.call(
         "update_component",
         json!({"component": 1, "set": {"bits": 4}}),
     );
-    let fixed = session.editor.circuit.clone();
+    let fixed = session.editor.circuit().clone();
     let applied = session.call("connect", request);
     assert_eq!(applied["applied"], true, "{applied}");
     assert_eq!(applied["diagnostics"], json!([]));
-    assert_eq!(session.editor.history.undo_len(), edits + 2);
+    assert_eq!(session.editor.document.undo_len(), edits + 2);
     session.call("undo", json!({}));
-    assert_eq!(session.editor.circuit, fixed);
+    assert_eq!(*session.editor.circuit(), fixed);
 }

@@ -53,7 +53,7 @@ fn resistor_junction(rail_voltage: f64, parallel_route: bool) -> Session {
 
 fn horizontal_wire_probes(session: &Session) -> [Value; 2] {
     [30, 130].map(|x| {
-        let wire = session.editor.circuit.wires.iter()
+        let wire = session.editor.circuit().wires.iter()
             .position(|wire| wire.contains(Point(x, 0))).unwrap();
         json!({"wire": wire, "at": [x, 0]})
     })
@@ -67,7 +67,7 @@ fn wire_probes_measure_the_signed_load_split_without_enabling_flow_display(
     #[case] voltage: f64,
 ) {
     let mut session = resistor_junction(voltage, false);
-    let circuit = session.editor.circuit.clone();
+    let circuit = session.editor.circuit().clone();
     let probes = horizontal_wire_probes(&session);
     assert!(session.editor.sample.analog.as_ref().unwrap().wire_flow.is_empty());
     let reply = session.call("read_signals", json!({"wire_currents": probes, "points": [[0, 0]]}));
@@ -83,8 +83,8 @@ fn wire_probes_measure_the_signed_load_split_without_enabling_flow_display(
         assert!((measured - expected).abs() < 1e-12, "{reading}");
         assert_eq!(reading["voltage"], reply["points"][0]["voltage"]);
     }
-    assert_eq!(session.editor.circuit, circuit);
-    assert_eq!(session.editor.history.undo_len(), 0);
+    assert_eq!(*session.editor.circuit(), circuit);
+    assert_eq!(session.editor.document.undo_len(), 0);
     assert!(!session.editor.analog_flow_sampling);
     assert!(session.editor.sample.analog.as_ref().unwrap().wire_flow.is_empty());
 }
@@ -139,11 +139,11 @@ fn every_bundled_example_survives_reading_and_writing_back_through_the_tools() {
     let mut session = Session::new();
     for id in example_ids() {
         session.call("open_example", json!({"id": id, "discard_changes": true}));
-        let opened = session.editor.circuit.clone();
+        let opened = session.editor.circuit().clone();
 
         let document = session.call("get_circuit", json!({"document": true}));
         session.call("replace_circuit", json!({"document": document["document"]}));
-        assert_eq!(session.editor.circuit, opened, "{id}: replace_circuit");
+        assert_eq!(*session.editor.circuit(), opened, "{id}: replace_circuit");
         assert!(
             !session.editor.dirty(),
             "{id}: replace_circuit left an edit"
@@ -159,7 +159,7 @@ fn every_bundled_example_survives_reading_and_writing_back_through_the_tools() {
             let updated = session.call("update_component", json!({"component": index, "set": own}));
             assert_eq!(updated["changed"], false, "{id}: component {index}");
         }
-        assert_eq!(session.editor.circuit, opened, "{id}: update_component");
+        assert_eq!(*session.editor.circuit(), opened, "{id}: update_component");
     }
 }
 
@@ -365,8 +365,8 @@ fn a_chip_layout_numbers_the_pins_and_refuses_a_clash() {
     );
     assert_eq!(layout["enabled"], true);
     assert_eq!(layout["pin_count"], 8);
-    assert_eq!(session.editor.circuit.symbol.layout, SymbolLayout::Dil);
-    assert_eq!(session.editor.circuit.nodes[4].pin_number, Some(7));
+    assert_eq!(session.editor.circuit().symbol.layout, SymbolLayout::Dil);
+    assert_eq!(session.editor.circuit().nodes[4].pin_number, Some(7));
     let carry = layout["pins"]
         .as_array()
         .unwrap()
@@ -390,7 +390,7 @@ fn a_chip_layout_numbers_the_pins_and_refuses_a_clash() {
             .contains("not an input")
     );
     session.call("undo", json!({}));
-    assert_eq!(session.editor.circuit.symbol.layout, SymbolLayout::Default);
+    assert_eq!(session.editor.circuit().symbol.layout, SymbolLayout::Default);
 }
 
 #[test]
@@ -412,7 +412,7 @@ fn bad_chip_package_dimensions_leave_the_layout_and_history_intact() {
         let error = session.error("set_chip_layout", arguments);
         assert!(error.contains(message), "{error}");
         assert_eq!(session.editor.mcp_document(), original);
-        assert_eq!(session.editor.history.undo_len(), 0);
+        assert_eq!(session.editor.document.undo_len(), 0);
     }
 }
 
@@ -429,7 +429,7 @@ fn chip_layout_auto_number_and_disabling_follow_the_window() {
     let before = session.editor.mcp_document();
     assert_eq!(session.call("set_chip_layout", json!({})), setup);
     assert_eq!(session.editor.mcp_document(), before);
-    assert_eq!(session.editor.history.undo_len(), 1);
+    assert_eq!(session.editor.document.undo_len(), 1);
 
     let rejected = session.error(
         "set_chip_layout",
@@ -437,12 +437,12 @@ fn chip_layout_auto_number_and_disabling_follow_the_window() {
     );
     assert!(rejected.contains("Enable the chip package"), "{rejected}");
     assert_eq!(session.editor.mcp_document(), before);
-    assert_eq!(session.editor.history.undo_len(), 1);
+    assert_eq!(session.editor.document.undo_len(), 1);
 
     let disabled = session.call("set_chip_layout", json!({"enabled": false}));
     assert_eq!(disabled["enabled"], false);
     assert_eq!(disabled["pins"], setup["pins"]);
-    assert_eq!(session.editor.circuit.nodes[0].pin_number, Some(8));
+    assert_eq!(session.editor.circuit().nodes[0].pin_number, Some(8));
 
     let numbered = session.call(
         "set_chip_layout",
@@ -456,7 +456,7 @@ fn chip_layout_auto_number_and_disabling_follow_the_window() {
         .collect();
     assert_eq!(numbers, [8, 2, 3, 4]);
     assert_eq!(numbered["pin_count"], 8);
-    assert_eq!(session.editor.history.undo_len(), 3);
+    assert_eq!(session.editor.document.undo_len(), 3);
     session.call("undo", json!({}));
     assert_eq!(session.call("set_chip_layout", json!({})), disabled);
 }
@@ -472,7 +472,7 @@ fn a_replacement_document_is_one_edit_of_the_same_domain() {
         .push(json!({"kind": "not", "at": [200, 300]}));
     let replaced = session.call("replace_circuit", json!({"document": document}));
     assert_eq!(replaced["components"], 7);
-    assert_eq!(session.editor.history.undo_len(), 1);
+    assert_eq!(session.editor.document.undo_len(), 1);
 
     let analog = json!({"format": "logicraft", "version": 2, "domain": "analog"});
     assert!(
@@ -486,7 +486,7 @@ fn a_replacement_document_is_one_edit_of_the_same_domain() {
     );
     assert!(foreign.contains("not a Logicraft circuit"), "{foreign}");
     session.call("undo", json!({}));
-    assert_eq!(session.editor.circuit.nodes.len(), 6);
+    assert_eq!(session.editor.circuit().nodes.len(), 6);
 }
 
 pub(super) fn scope_channel(scope: &Value, label: &str) -> u64 {
@@ -700,13 +700,13 @@ fn an_spi_command_and_its_reply_decode_from_the_scope() {
     let folder = tempfile::tempdir().unwrap();
     let image = folder.path().join("card.img");
     let mut session = sd_card_with_spi(&image);
-    let history = session.editor.history.undo_len();
+    let history = session.editor.document.undo_len();
     let insert = json!({"component": 0});
     let mounted = session.call("mount_sd_image", insert.clone());
     assert_eq!(mounted["inserted"], true);
     assert_eq!(mounted["path_changed"], false);
     assert_eq!(session.call("mount_sd_image", insert.clone()), mounted);
-    assert_eq!(session.editor.history.undo_len(), history);
+    assert_eq!(session.editor.document.undo_len(), history);
     assert!(!image.exists());
     let scope = session.call(
         "scope_configure",
@@ -800,21 +800,21 @@ fn sd_image_path_selection_is_undoable_and_live_subcircuits_keep_their_path() {
         {"kind": "sdCard", "at": [200, 0], "sdSizeMiB": 1},
         {"kind": "input", "at": [0, 0]},
     ]}));
-    let history = session.editor.history.undo_len();
+    let history = session.editor.document.undo_len();
     for arguments in [json!({"component": 0}), json!({"component": 0, "path": "relative.img"})] {
         assert!(session.error("mount_sd_image", arguments).contains("absolute"));
     }
     assert!(session.error("mount_sd_image", json!({"component": 1, "path": image})).contains("not an SD card"));
-    assert_eq!(session.editor.history.undo_len(), history);
+    assert_eq!(session.editor.document.undo_len(), history);
 
     let mounted = session.call("mount_sd_image", json!({"component": 0, "path": image}));
     assert_eq!(mounted["capacity_mib"], 1);
     assert_eq!(mounted["path_changed"], true);
-    assert_eq!(session.editor.history.undo_len(), history + 1);
+    assert_eq!(session.editor.document.undo_len(), history + 1);
     session.call("undo", json!({}));
-    assert!(session.editor.circuit.nodes[0].sd_card.image.is_empty());
+    assert!(session.editor.circuit().nodes[0].sd_card.image.is_empty());
     session.call("redo", json!({}));
-    assert_eq!(session.editor.circuit.nodes[0].sd_card.image, image.to_str().unwrap());
+    assert_eq!(session.editor.circuit().nodes[0].sd_card.image, image.to_str().unwrap());
 
     let block = session.call("subcircuit", json!({"action": "extract", "components": [0], "name": "Storage"}));
     session.call("save_circuit", json!({"path": document}));
@@ -1043,7 +1043,7 @@ fn a_route_that_turns_on_another_net_is_reported() {
     assert!(same_net.get("warnings").is_none(), "{same_net}");
 
     // A corner on the second input of the AND gate, which neither end is on.
-    let before = session.editor.circuit.clone();
+    let before = session.editor.circuit().clone();
     let blocked = session.call(
         "connect",
         json!({
@@ -1062,7 +1062,7 @@ fn a_route_that_turns_on_another_net_is_reported() {
             }),
         "{blocked}"
     );
-    assert_eq!(session.editor.circuit, before);
+    assert_eq!(*session.editor.circuit(), before);
 
     let shorted = session.call(
         "connect",
@@ -1091,13 +1091,13 @@ fn a_route_that_turns_on_another_net_is_reported() {
 
     // A part placed with its pin on the middle of a wire joins that wire.
     session.call("add_wires", json!({"paths": [[[100, 700], [400, 700]]]}));
-    let wires = session.editor.circuit.wires.len();
+    let wires = session.editor.circuit().wires.len();
     let placed = session.call(
         "add_components",
         json!({"components": [{"kind": "input", "at": [200, 700], "label": "MID"}]}),
     );
     assert!(placed["note"].as_str().unwrap().contains("now connected"));
-    assert_eq!(session.editor.circuit.wires.len(), wires + 1);
+    assert_eq!(session.editor.circuit().wires.len(), wires + 1);
     let own = session.call(
         "connect",
         json!({"links": [{"from": {"component": 6}, "to": [300, 800]}]}),
@@ -1187,7 +1187,7 @@ fn extracted_output_only_subcircuit_draws_with_its_output_on_the_right() {
         json!({"action": "extract", "components": [2]}),
     );
     let index = extracted["index"].as_u64().unwrap() as usize;
-    let circuit = &session.editor.circuit;
+    let circuit = &session.editor.circuit();
     let block = &circuit.nodes[index];
     let pins: Vec<_> = block.positioned_pins().collect();
     assert_eq!(pins.len(), 1);
@@ -1215,8 +1215,8 @@ fn exporting_truth_tables_writes_the_desktop_csv_and_keeps_the_previous_file_on_
         "update_component",
         json!({"component": 0, "set": {"label": "A,\"left\""}}),
     );
-    let circuit = session.editor.circuit.clone();
-    let history = session.editor.history.undo_len();
+    let circuit = session.editor.circuit().clone();
+    let history = session.editor.document.undo_len();
     let reply = session.call("export_truth_table", json!({"path": path}));
     assert_eq!(reply["saved"], json!(path));
     assert_eq!(reply["row_count"], 4);
@@ -1225,8 +1225,8 @@ fn exporting_truth_tables_writes_the_desktop_csv_and_keeps_the_previous_file_on_
         "0,0,0,0\r\n0,1,1,0\r\n1,0,1,0\r\n1,1,0,1\r\n"
     );
     assert_eq!(std::fs::read_to_string(&path).unwrap(), expected);
-    assert_eq!(session.editor.circuit, circuit);
-    assert_eq!(session.editor.history.undo_len(), history);
+    assert_eq!(*session.editor.circuit(), circuit);
+    assert_eq!(session.editor.document.undo_len(), history);
     assert!(session.editor.analysis.is_none());
 
     assert!(
@@ -1258,8 +1258,8 @@ fn exporting_memory_streams_a_live_byte_range_beyond_the_json_read_limit() {
             {"kind": "sram", "at": [0, 0], "bits": 8, "addressBits": 13}
         ]}),
     );
-    let circuit = session.editor.circuit.clone();
-    let history = session.editor.history.undo_len();
+    let circuit = session.editor.circuit().clone();
+    let history = session.editor.document.undo_len();
     session.call(
         "memory_write",
         json!({"component": 0, "start": 4095, "words": [254, 1, 169]}),
@@ -1275,8 +1275,8 @@ fn exporting_memory_streams_a_live_byte_range_beyond_the_json_read_limit() {
     assert_eq!(bytes.len(), 4097);
     assert!(bytes[..4094].iter().all(|&byte| byte == 0));
     assert_eq!(&bytes[4094..], [254, 1, 169]);
-    assert_eq!(session.editor.circuit, circuit);
-    assert_eq!(session.editor.history.undo_len(), history);
+    assert_eq!(*session.editor.circuit(), circuit);
+    assert_eq!(session.editor.document.undo_len(), history);
     let error = session.error(
         "export_memory",
         json!({"component": 0, "start": 8191, "count": 2, "path": path}),

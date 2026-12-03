@@ -104,7 +104,7 @@ fn every_digital_kind_shows_its_sections_and_rows_in_the_canonical_order() {
         let output = render(&ctx, &mut editor, Vec::new(), |editor, ui| {
             editor.node_inspector(ui, 0)
         });
-        assert_eq!(editor.circuit.nodes[0], node, "{kind:?} changed when shown");
+        assert_eq!(editor.circuit().nodes[0], node, "{kind:?} changed when shown");
         let texts = texts(&output);
         let at = |title: &str| height_of(&texts, title);
 
@@ -231,12 +231,12 @@ fn a_value_changed_outside_its_field_leaves_nothing_to_apply() {
         assert_eq!(height_of(&show(&mut editor), APPLY), None);
         // The Blown switch and a remembered DIP position store the
         // value without the text field.
-        let mut changed = editor.circuit.nodes[index].clone();
+        let mut changed = editor.circuit().nodes[index].clone();
         changed.initial = 1;
         editor.edit_node(index, changed);
         let texts = show(&mut editor);
         assert_eq!(height_of(&texts, APPLY), None, "node {index}");
-        assert_eq!(editor.circuit.nodes[index].initial, 1);
+        assert_eq!(editor.circuit().nodes[index].initial, 1);
         assert_eq!(editor.property.as_ref().unwrap().value, "1");
     }
 }
@@ -280,12 +280,12 @@ fn labels_are_typed_then_applied_once_in_both_domains() {
         show(&mut editor, vec![button(false)]);
         let texts = show(&mut editor, vec![egui::Event::Text("U7".into())]);
         assert!(height_of(&texts, APPLY).is_some(), "analog {analog}");
-        assert_eq!(editor.circuit.nodes[index].label, "", "analog {analog}");
+        assert_eq!(editor.circuit().nodes[index].label, "", "analog {analog}");
         let texts = show(&mut editor, vec![key(Key::Enter)]);
-        assert_eq!(editor.circuit.nodes[index].label, "U7", "analog {analog}");
+        assert_eq!(editor.circuit().nodes[index].label, "U7", "analog {analog}");
         assert_eq!(height_of(&texts, APPLY), None, "analog {analog}");
         editor.undo(false);
-        assert_eq!(editor.circuit.nodes[index].label, "", "analog {analog}");
+        assert_eq!(editor.circuit().nodes[index].label, "", "analog {analog}");
     }
 }
 
@@ -342,7 +342,7 @@ fn converting_an_analog_wire_preserves_both_connections_and_undoes_in_one_step()
     let index = original.nodes.len();
     assert_eq!(editor.convert_physical_wire(0), Ok(index));
     assert!(matches!(editor.selected, Some(Selected::Node(i)) if i == index));
-    let node = &editor.circuit.nodes[index];
+    let node = &editor.circuit().nodes[index];
     assert_eq!(node.kind, Kind::Analog(part));
     assert_eq!(
         node.positioned_pins()
@@ -350,9 +350,9 @@ fn converting_an_analog_wire_preserves_both_connections_and_undoes_in_one_step()
             .collect::<Vec<_>>(),
         [wire.0, wire.1]
     );
-    assert_eq!(editor.circuit.wires, original.wires[1..]);
+    assert_eq!(editor.circuit().wires, original.wires[1..]);
     editor.undo(false);
-    assert_eq!(editor.circuit, original);
+    assert_eq!(*editor.circuit(), original);
 }
 
 #[test]

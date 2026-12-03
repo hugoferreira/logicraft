@@ -41,7 +41,7 @@ impl WireLink {
 
 impl Workbench {
     fn analog(&self) -> bool {
-        self.circuit.analog.is_some()
+        self.circuit().analog.is_some()
     }
 
     /// Resolves `{"component": index, "pin": name or index}` or `[x, y]`.
@@ -117,7 +117,7 @@ impl Workbench {
             if !labelled {
                 node.label = crate::workbench::canvas::placement_label(
                     node.kind,
-                    self.circuit.nodes.iter().chain(pending),
+                    self.circuit().nodes.iter().chain(pending),
                 );
             }
             if !timed && node.kind == Kind::Clock {
@@ -180,7 +180,7 @@ impl Workbench {
                 } else {
                     self.selection()
                 };
-                let draft = Extraction::prepare(&self.circuit, &region)?;
+                let draft = Extraction::prepare(self.circuit(), &region)?;
                 if super::flag(a, "preview") {
                     let ports: Vec<_> = draft
                         .ports()
@@ -207,7 +207,7 @@ impl Workbench {
                 let (circuit, index) = draft.finish(name, &names)?;
                 self.publish_extraction(circuit, index);
                 self.settle();
-                Ok(self.component_value(&self.circuit, index, false))
+                Ok(self.component_value(self.circuit(), index, false))
             }
             "edit" => {
                 let module = match (
@@ -236,7 +236,7 @@ impl Workbench {
                 self.confirm_discard(a)?;
                 let index = node_index(
                     a.get("component").ok_or("missing `component`")?,
-                    self.circuit.nodes.len(),
+                    self.circuit().nodes.len(),
                 )?;
                 self.open_module_document(index)?;
                 let mut status = self.tool_status(env)?;
@@ -249,10 +249,10 @@ impl Workbench {
                 self.root_editable()?;
                 let index = node_index(
                     a.get("component").ok_or("missing `component`")?,
-                    self.circuit.nodes.len(),
+                    self.circuit().nodes.len(),
                 )?;
                 self.make_definition_unique(index)?;
-                Ok(self.component_value(&self.circuit, index, false))
+                Ok(self.component_value(self.circuit(), index, false))
             }
             "remove_definition" => {
                 self.root_editable()?;
@@ -299,7 +299,7 @@ impl Workbench {
             instance.label = label.unwrap_or(name).to_owned();
             instance
         });
-        let index = instance.as_ref().map(|_| self.circuit.nodes.len());
+        let index = instance.as_ref().map(|_| self.circuit().nodes.len());
         self.edit(|circuit| {
             circuit.subcircuits.push(module.clone());
             circuit.nodes.extend(instance);
@@ -308,7 +308,7 @@ impl Workbench {
         Ok(json!({
             "definition": name,
             "ports": module_ports(&module),
-            "instance": index.map(|index| self.component_value(&self.circuit, index, false)),
+            "instance": index.map(|index| self.component_value(self.circuit(), index, false)),
         }))
     }
 
@@ -328,12 +328,12 @@ impl Workbench {
         if nodes.is_empty() {
             return Err("`components` is empty".into());
         }
-        let first = self.circuit.nodes.len();
-        let wires = self.circuit.wires.len();
+        let first = self.circuit().nodes.len();
+        let wires = self.circuit().wires.len();
         self.change_tool(Tool::Select);
         self.edit(|circuit| circuit.nodes.extend(nodes));
-        let joined = self.circuit.wires.len() > wires;
-        let added: Vec<usize> = (first..self.circuit.nodes.len()).collect();
+        let joined = self.circuit().wires.len() > wires;
+        let added: Vec<usize> = (first..self.circuit().nodes.len()).collect();
         self.select_region(selected_region(added.clone(), Vec::new()));
         if let [index] = added[..] {
             self.select(select_one(index));
@@ -343,7 +343,7 @@ impl Workbench {
             "added": added
                 .iter()
                 .map(|&index| {
-                    let node = &self.circuit.nodes[index];
+                    let node = &self.circuit().nodes[index];
                     json!({
                         "index": index,
                         "kind": crate::format::kind_id(node.kind),
@@ -368,12 +368,12 @@ impl Workbench {
             .get("set")
             .and_then(Value::as_object)
             .ok_or("`set` must be an object of properties")?;
-        let replacement = patch_node(self.analog(), &self.circuit.nodes[index], set)?;
-        let changed = replacement != self.circuit.nodes[index];
+        let replacement = patch_node(self.analog(), &self.circuit().nodes[index], set)?;
+        let changed = replacement != self.circuit().nodes[index];
         self.edit_node(index, replacement);
         self.property = None;
         self.settle();
-        let mut value = self.component_value(&self.circuit.clone(), index, false);
+        let mut value = self.component_value(&self.circuit().clone(), index, false);
         value["changed"] = json!(changed);
         Ok(value)
     }
@@ -464,7 +464,7 @@ impl Workbench {
             (Some(reverse), Point(0, 0)) => self.rotate(reverse),
             (Some(reverse), delta) => {
                 let pivot = if let Some(Selected::Node(index)) = self.selected {
-                    self.circuit.nodes[index].pos
+                    self.circuit().nodes[index].pos
                 } else {
                     let center = self.selection().bounds(&self.scene).center().to_vec2();
                     let offset = eframe::egui::vec2(delta.0 as f32, delta.1 as f32);
@@ -487,7 +487,7 @@ impl Workbench {
                 .nodes
                 .iter()
                 .map(|&index| {
-                    let node = &self.circuit.nodes[index];
+                    let node = &self.circuit().nodes[index];
                     json!({
                         "index": index,
                         "at": [node.pos.0, node.pos.1],
@@ -496,7 +496,7 @@ impl Workbench {
                     })
                 })
                 .collect::<Vec<_>>(),
-            "wire_count": self.circuit.wires.len(),
+            "wire_count": self.circuit().wires.len(),
             "note": "Attached wires were stretched; wire indices may have changed.",
         }))
     }
@@ -513,7 +513,7 @@ impl Workbench {
         let anchor = groups.first().and_then(|group| group.first()).copied()
             .ok_or("Name at least one component to arrange.")?;
         if super::flag(a, "include_tunnels") {
-            attach_tunnels(&self.circuit, &mut groups);
+            attach_tunnels(self.circuit(), &mut groups);
         }
         let action = required_text(a, "action")?;
         let axis = || match required_text(a, "axis")? {
@@ -603,7 +603,7 @@ impl Workbench {
         let mut reply = json!({"changed": changed, "wire_count": wire_count, "revision": revision});
         let mut safe = true;
         if preview || quality.is_some() {
-            let before = arrangement_quality(&self.circuit);
+            let before = arrangement_quality(self.circuit());
             let after = arrangement_quality(&draft.circuit);
             let mut diagnostics = Vec::new();
             if let Some(limits) = quality {
@@ -630,7 +630,7 @@ impl Workbench {
         }
         if preview {
             reply["positions"] = json!(draft.circuit.nodes.iter().enumerate()
-                .filter(|(i, node)| self.circuit.nodes[*i].pos != node.pos)
+                .filter(|(i, node)| self.circuit().nodes[*i].pos != node.pos)
                 .map(|(i, node)| json!({"component": i, "at": [node.pos.0,node.pos.1]}))
                 .collect::<Vec<_>>());
         }
@@ -655,8 +655,8 @@ impl Workbench {
         self.settle();
         Ok(json!({
             "removed": removed,
-            "components": self.circuit.nodes.len(),
-            "wires": self.circuit.wires.len(),
+            "components": self.circuit().nodes.len(),
+            "wires": self.circuit().wires.len(),
             "note": "Indices above each removed item shifted down.",
         }))
     }
@@ -685,15 +685,15 @@ impl Workbench {
             self.apply_wiring_preset(a, action)?
         };
         self.settle();
-        Ok(self.component_value(&self.circuit, component, true))
+        Ok(self.component_value(self.circuit(), component, true))
     }
 
     fn apply_wiring_preset(&mut self, a: &Args, action: &str) -> Result<usize, String> {
         let index = node_index(
             a.get("component").ok_or("missing `component`")?,
-            self.circuit.nodes.len(),
+            self.circuit().nodes.len(),
         )?;
-        let mut node = self.circuit.nodes[index].clone();
+        let mut node = self.circuit().nodes[index].clone();
         match (action, node.kind) {
             ("wire_preset", Kind::Analog(Part::PhysicalWire)) => {
                 let material = text(a, "material")?.ok_or("missing `material`")?;
@@ -724,7 +724,7 @@ impl Workbench {
                 ));
             }
         }
-        if node != self.circuit.nodes[index] {
+        if node != self.circuit().nodes[index] {
             self.edit_node(index, node);
             self.property = None;
         }
@@ -740,7 +740,7 @@ impl Workbench {
             a.get("dy")
                 .map_or(Ok(crate::circuit::GRID), super::coordinate)?,
         );
-        let fragment = region.fragment(&self.circuit);
+        let fragment = region.fragment(self.circuit());
         self.insert_region(fragment, delta);
         self.settle();
         let copy = self.selection();
@@ -776,7 +776,7 @@ impl Workbench {
     /// is checked against the circuit with the routes before it drawn.
     fn unintended_joins(&self, routes: &[Vec<Point>]) -> Vec<RouteContact> {
         let mut drawn = Circuit {
-            wires: self.circuit.wires.clone(),
+            wires: self.circuit().wires.clone(),
             ..Circuit::default()
         };
         let mut warnings = Vec::new();
@@ -790,7 +790,7 @@ impl Workbench {
                     continue;
                 }
                 let pin = self
-                    .circuit
+                    .circuit()
                     .nodes
                     .iter()
                     .enumerate()
@@ -838,7 +838,7 @@ impl Workbench {
             .map(|&at| nets.at(at))
             .collect();
         let pins = self
-            .circuit
+            .circuit()
             .nodes
             .iter()
             .enumerate()
@@ -878,7 +878,7 @@ impl Workbench {
             .into_iter()
             .map(RouteContact::legacy_warning)
             .collect();
-        let before = self.circuit.wires.len();
+        let before = self.circuit().wires.len();
         self.edit(|circuit| {
             for route in &routes {
                 circuit.wire_path(route);
@@ -890,8 +890,8 @@ impl Workbench {
             .flat_map(|route| route.windows(2))
             .any(|pair| pair[0].0 != pair[1].0 && pair[0].1 != pair[1].1);
         let mut reply = json!({
-            "wires": self.circuit.wires.len(),
-            "added": self.circuit.wires.len().saturating_sub(before),
+            "wires": self.circuit().wires.len(),
+            "added": self.circuit().wires.len().saturating_sub(before),
             "routes": routes
                 .iter()
                 .map(|route| route.iter().map(|p| json!([p.0, p.1])).collect::<Vec<_>>())
@@ -911,7 +911,7 @@ impl Workbench {
     pub(super) fn tool_connect(&mut self, a: &Args) -> Reply {
         self.root_editable()?;
         let links = self.wire_links(a)?;
-        let routes = plan_routes(&self.circuit, links)?;
+        let routes = plan_routes(self.circuit(), links)?;
         if !super::flag(a, "require_clean") {
             return self.add_routes(routes);
         }
@@ -919,9 +919,9 @@ impl Workbench {
             return Err("`require_clean` applies to digital circuits.".into());
         }
 
-        let before = self.circuit.wires.len();
-        let mut candidate = self.circuit.clone();
-        complete_routes(&mut candidate, &self.circuit, &routes);
+        let before = self.circuit().wires.len();
+        let mut candidate = self.circuit().clone();
+        complete_routes(&mut candidate, self.circuit(), &routes);
         let mut diagnostics = route_diagnostics(&candidate, self.kernel, &route_pins(&candidate));
         diagnostics.extend(self.unintended_joins(&routes).into_iter().map(|contact| {
             let Point(x, y) = contact.at;
@@ -936,7 +936,7 @@ impl Workbench {
             self.edit(|circuit| *circuit = candidate);
             self.settle();
         }
-        let wires = self.circuit.wires.len();
+        let wires = self.circuit().wires.len();
         Ok(json!({
             "applied": applied, "wires": wires,
             "added": wires.saturating_sub(before), "diagnostics": diagnostics,
@@ -1011,7 +1011,7 @@ impl Workbench {
     pub(super) fn document_revision(&self) -> String {
         let mut hash = DefaultHasher::new();
         self.runtime.revision().hash(&mut hash);
-        self.circuit.to_json().hash(&mut hash);
+        self.circuit().to_json().hash(&mut hash);
         format!("{:016x}", hash.finish())
     }
 
@@ -1026,7 +1026,7 @@ impl Workbench {
             return Err("The circuit revision has changed. Preview the route again.".into());
         }
         let links = self.wire_links(a)?;
-        let before = Connectivity::new(&ExpandedCircuit::new(&self.circuit));
+        let before = Connectivity::new(&ExpandedCircuit::new(self.circuit()));
         let old_net = |point| before.points.get(&(ROOT_SCOPE, point)).copied();
         let anchors = a.get("nets").and_then(Value::as_array)
             .filter(|nets| !nets.is_empty())
@@ -1044,7 +1044,7 @@ impl Workbench {
             }
         }
 
-        let mut candidate = self.circuit.clone();
+        let mut candidate = self.circuit().clone();
         let mut found = HashSet::new();
         candidate.wires.retain(|wire| {
             let Some(net) = old_net(wire.0).filter(|net| selected.contains(net)) else {
@@ -1056,15 +1056,15 @@ impl Workbench {
         if found != selected {
             return Err("Every selected net must have wires to replace.".into());
         }
-        let removed = self.circuit.wires.len() - candidate.wires.len();
+        let removed = self.circuit().wires.len() - candidate.wires.len();
         let retained_points = candidate.wires.iter().flat_map(|wire| [wire.0, wire.1]).collect::<Vec<_>>();
         let routes = match plan_routes(&candidate, links) {
             Ok(routes) => routes,
             Err(error) => return Ok(json!({"revision":revision,"applied":false,"safe_to_apply":false,
-                "routes":[],"removed_wires":0,"wire_count":self.circuit.wires.len(),
+                "routes":[],"removed_wires":0,"wire_count":self.circuit().wires.len(),
                 "diagnostics":[{"code":"blockedRoute","category":"layout","severity":"error","message":error}]})),
         };
-        complete_routes(&mut candidate, &self.circuit, &routes);
+        complete_routes(&mut candidate, self.circuit(), &routes);
 
         let after = Connectivity::new(&ExpandedCircuit::new(&candidate));
         let pins = route_pins(&candidate);
@@ -1101,8 +1101,8 @@ impl Workbench {
         self.root_editable()?;
         let document = native_document(a)?;
         let replacement =
-            crate::format::decode_replacement(&document, self.path.as_deref(), &self.circuit)?;
-        if replacement.analog.is_some() != self.circuit.analog.is_some() {
+            crate::format::decode_replacement(&document, self.path.as_deref(), self.circuit())?;
+        if replacement.analog.is_some() != self.circuit().analog.is_some() {
             return Err(
                 "The document has the other simulation domain. Use new_circuit first.".into(),
             );
@@ -1111,9 +1111,9 @@ impl Workbench {
         self.edit(|circuit| *circuit = replacement);
         self.settle();
         Ok(json!({
-            "components": self.circuit.nodes.len(),
-            "wires": self.circuit.wires.len(),
-            "unsupported_parts": self.circuit.unsupported(),
+            "components": self.circuit().nodes.len(),
+            "wires": self.circuit().wires.len(),
+            "unsupported_parts": self.circuit().unsupported(),
         }))
     }
 
@@ -1122,7 +1122,7 @@ impl Workbench {
         if self.analog() {
             return Err("Chip pin layouts apply to digital circuits.".into());
         }
-        let mut editor = crate::workbench::ChipEditor::new(&self.circuit);
+        let mut editor = crate::workbench::ChipEditor::new(self.circuit());
         let enabled = a.get("enabled").and_then(Value::as_bool);
         if let Some(enabled) = enabled {
             editor.enabled = enabled;
@@ -1152,7 +1152,7 @@ impl Workbench {
         for entry in pins.into_iter().flatten() {
             let index = node_index(
                 entry.get("component").ok_or("each pin needs `component`")?,
-                self.circuit.nodes.len(),
+                self.circuit().nodes.len(),
             )?;
             let number = entry
                 .get("number")
@@ -1204,9 +1204,9 @@ impl Workbench {
         let mut done = 0;
         for _ in 0..steps {
             let available = if redo {
-                self.history.can_redo()
+                self.document.can_redo()
             } else {
-                self.history.can_undo()
+                self.document.can_undo()
             };
             if !available {
                 break;
@@ -1217,10 +1217,10 @@ impl Workbench {
         self.settle();
         Ok(json!({
             "steps": done,
-            "components": self.circuit.nodes.len(),
-            "wires": self.circuit.wires.len(),
-            "can_undo": self.history.can_undo(),
-            "can_redo": self.history.can_redo(),
+            "components": self.circuit().nodes.len(),
+            "wires": self.circuit().wires.len(),
+            "can_undo": self.document.can_undo(),
+            "can_redo": self.document.can_redo(),
             "unsaved_changes": self.dirty(),
         }))
     }

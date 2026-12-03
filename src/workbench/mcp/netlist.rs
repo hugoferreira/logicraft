@@ -118,7 +118,7 @@ struct Member {
 impl Workbench {
     pub(super) fn visible_component(&self, value: &Value) -> Result<usize, String> {
         if let Some(request) = value.get("path") {
-            let (path, _) = scope_path(&self.circuit, request)?;
+            let (path, _) = scope_path(self.circuit(), request)?;
             let active = self
                 .module_view()
                 .map_or_else(Vec::new, |view| view.path.clone());
@@ -163,7 +163,7 @@ impl Workbench {
     /// resolving paths, uses expected O(P log P + L + N + H) time and
     /// O(P + L + N) space plus the stored reference paths.
     pub(super) fn tool_netlist(&self, a: &Args) -> Reply {
-        if self.circuit.analog.is_some() {
+        if self.circuit().analog.is_some() {
             return Err("Netlist currently describes digital circuits.".into());
         }
         let active = self
@@ -171,10 +171,10 @@ impl Workbench {
             .map_or_else(Vec::new, |view| view.path.clone());
         let path_argument = a.get("path").filter(|value| !value.is_null());
         let (path, local) = match path_argument {
-            Some(value) => scope_path(&self.circuit, value)?,
+            Some(value) => scope_path(self.circuit(), value)?,
             None => (active, self.visible_circuit()),
         };
-        let expanded = ExpandedCircuit::new(&self.circuit);
+        let expanded = ExpandedCircuit::new(self.circuit());
         let connections = Connectivity::new(&expanded);
         let wanted_scope = if path.is_empty() {
             ROOT_SCOPE
@@ -189,7 +189,7 @@ impl Workbench {
                 .get("component")
                 .ok_or("A net anchor needs a component and pin.")?;
             if let Some(anchor_path) = reference.get("path")
-                && scope_path(&self.circuit, anchor_path)?.0 != path
+                && scope_path(self.circuit(), anchor_path)?.0 != path
             {
                 return Err("The anchor belongs to a different scope.".into());
             }
@@ -213,7 +213,7 @@ impl Workbench {
         }
         let mut scopes = Vec::with_capacity(numeric_paths.len());
         for indexes in numeric_paths {
-            let mut parent = &self.circuit;
+            let mut parent = self.circuit();
             let mut references = Vec::with_capacity(indexes.len());
             for &index in indexes {
                 let node = &parent.nodes[index];

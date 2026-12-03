@@ -5,7 +5,7 @@ use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Weak};
 
 /// Retains revision identities while the draft and undo history own the definitions.
-pub(in crate::workbench) type DefinitionRevision = (Weak<Module>, Weak<Module>);
+use crate::workbench::document_state::DefinitionRevision;
 
 /// An embedded definition and how the document uses it.
 pub(in crate::workbench) struct DefinitionUse {

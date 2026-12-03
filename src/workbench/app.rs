@@ -293,7 +293,7 @@ impl Workbench {
                 "",
                 32.0,
                 false,
-                self.history.can_undo(),
+                self.document.can_undo(),
                 "Undo last edit",
             )
             .clicked()
@@ -306,7 +306,7 @@ impl Workbench {
                 "",
                 32.0,
                 false,
-                self.history.can_redo(),
+                self.document.can_redo(),
                 "Redo last edit",
             )
             .clicked()
@@ -342,7 +342,7 @@ impl Workbench {
             }
 
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                let analog = self.circuit.analog.is_some();
+                let analog = self.circuit().analog.is_some();
                 if toolbar_button(
                     ui,
                     Icon::Step,
@@ -460,7 +460,7 @@ impl Workbench {
         let target = self.module_view().cloned();
         let circuit = target
             .as_ref()
-            .map_or(&self.circuit, |target| &target.module.circuit);
+            .map_or(self.document.circuit(), |target| &target.module.circuit);
         let Some(finder) = &mut self.finder else {
             return;
         };
@@ -542,7 +542,7 @@ impl Workbench {
                 12.0,
                 if active { MINT } else { ORANGE },
             );
-            let analog = self.circuit.analog.is_some();
+            let analog = self.circuit().analog.is_some();
             if active
                 && self.rate.hz > 0.0
                 && (!analog || self.sample.analog.as_ref().is_some_and(|sample| sample.active))

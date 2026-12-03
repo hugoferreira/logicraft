@@ -483,7 +483,7 @@ proptest! {
                 "{name} {arguments} returned {result}"
             );
         }
-        prop_assert!(Circuit::from_json(&session.editor.circuit.to_json()).is_ok());
+        prop_assert!(Circuit::from_json(&session.editor.circuit().to_json()).is_ok());
         session.draw();
     }
 }
@@ -585,7 +585,7 @@ fn picked(session: &Session, picks: u16) -> Value {
             .take(most)
             .collect()
     };
-    let circuit = &session.editor.circuit;
+    let circuit = &session.editor.circuit();
     json!({
         "components": choose(circuit.nodes.len(), picks, 3),
         "wires": choose(circuit.wires.len(), picks >> 8, 2),
@@ -651,7 +651,7 @@ fn apply(session: &mut Session, edit: &Edit) -> Value {
             label,
             rotation,
         } => {
-            let count = session.editor.circuit.nodes.len();
+            let count = session.editor.circuit().nodes.len();
             if count == 0 {
                 return Value::Null;
             }
@@ -674,23 +674,23 @@ proptest! {
         edits in prop::collection::vec(edit(), 1..12),
     ) {
         let mut session = Session::new();
-        let original = session.editor.circuit.clone();
+        let original = session.editor.circuit().clone();
         for edit in &edits {
-            let before = session.editor.history.undo_len();
+            let before = session.editor.document.undo_len();
             let result = apply(&mut session, edit);
-            let steps = session.editor.history.undo_len() - before;
+            let steps = session.editor.document.undo_len() - before;
             prop_assert!(steps <= 1, "{edit:?} took {steps} history steps: {result}");
             if result["isError"] == true {
                 prop_assert_eq!(steps, 0, "{:?} failed after editing: {}", edit, result);
             }
         }
-        let edited = session.editor.circuit.clone();
+        let edited = session.editor.circuit().clone();
 
         session.call("undo", json!({"steps": 100}));
-        prop_assert_eq!(&session.editor.circuit, &original);
+        prop_assert_eq!(session.editor.circuit(), &original);
         prop_assert!(!session.editor.dirty());
         session.call("redo", json!({"steps": 100}));
-        prop_assert_eq!(&session.editor.circuit, &edited);
+        prop_assert_eq!(session.editor.circuit(), &edited);
         session.draw();
     }
 }

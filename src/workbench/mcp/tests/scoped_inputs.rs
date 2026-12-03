@@ -146,7 +146,7 @@ fn scoped_batch_validates_before_writing_and_can_disconnect_a_local_input() {
     assert_eq!(json!(readings(&mut session)), json!(["Z", 5, "Z", 1, 3]));
     assert_eq!(session.editor.visible_circuit().nodes[4].initial, 1);
     assert_eq!(session.editor.mcp_document(), document);
-    assert_eq!(session.editor.history.undo_len(), 0);
+    assert_eq!(session.editor.document.undo_len(), 0);
     assert!(!session.editor.dirty());
 }
 

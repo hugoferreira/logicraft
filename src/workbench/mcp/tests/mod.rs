@@ -207,7 +207,7 @@ fn live_ram_write_targets_only_the_active_nested_instance() {
     session.call("set_view", json!({"tab": 0}));
     assert_eq!(session.editor.mcp_document(), original);
     assert!(!session.editor.dirty());
-    assert!(!session.editor.history.can_undo());
+    assert!(!session.editor.document.can_undo());
     session.call("set_simulation", json!({"restart": true}));
     open(&mut session, 0);
     read(&mut session, "00");
@@ -233,13 +233,13 @@ fn subcircuit_tools_share_extraction_definition_edits_and_undo() {
             count
         );
     }
-    let undo_len = session.editor.history.undo_len();
+    let undo_len = session.editor.document.undo_len();
     let error = session.error(
         "subcircuit",
         json!({"action": "extract", "components": [2, 3], "port_names": ["A", " A ", "C", "D"]}),
     );
     assert!(error.contains("need distinct labels"), "{error}");
-    assert_eq!(session.editor.history.undo_len(), undo_len);
+    assert_eq!(session.editor.document.undo_len(), undo_len);
     assert_eq!(session.editor.mcp_document(), original);
     let block = session.call(
         "subcircuit",
@@ -271,7 +271,7 @@ fn subcircuit_tools_share_extraction_definition_edits_and_undo() {
     assert_eq!(session.editor.mcp_document(), before_edit);
     let placements: Vec<_> = session
         .editor
-        .circuit
+        .circuit()
         .nodes
         .iter()
         .enumerate()
@@ -486,7 +486,7 @@ fn unsaved_edits_are_kept_until_the_caller_discards_or_saves_them(mut session: S
     assert_eq!(circuit["components"][0]["label"], "SUM");
     assert_eq!(
         circuit["wires"].as_array().unwrap().len(),
-        session.editor.circuit.wires.len()
+        session.editor.circuit().wires.len()
     );
 }
 
@@ -520,7 +520,7 @@ fn press_rejects_hold_and_release_on_click_controls(
     }
     session.call("add_components", json!({"components":[component]}));
     let document = session.editor.mcp_document();
-    let undo = session.editor.history.undo_len();
+    let undo = session.editor.document.undo_len();
     let updates = session.call("get_status", json!({}))["updates"].clone();
     let mut args = json!({"component":0});
     if needs_bit {
@@ -533,7 +533,7 @@ fn press_rejects_hold_and_release_on_click_controls(
         assert!(error.contains("click"), "{error}");
         assert_eq!(session.call("get_status", json!({}))["updates"], updates);
         assert_eq!(session.editor.mcp_document(), document);
-        assert_eq!(session.editor.history.undo_len(), undo);
+        assert_eq!(session.editor.document.undo_len(), undo);
     }
     assert_eq!(session.call("press", args)["action"], "click");
 }
@@ -615,7 +615,7 @@ fn momentary_switches_hold_release_and_click_without_editing_the_document(mut se
         json!({"components":[{"kind":"analog.pushSwitch","at":[0,0]}]}),
     );
     let document = session.editor.mcp_document();
-    let undo = session.editor.history.undo_len();
+    let undo = session.editor.document.undo_len();
 
     let held = session.call("press", json!({"component":0,"action":"press"}));
     assert_eq!(held["position"], 1);
@@ -632,7 +632,7 @@ fn momentary_switches_hold_release_and_click_without_editing_the_document(mut se
         before_click + 2
     );
     assert_eq!(session.editor.mcp_document(), document);
-    assert_eq!(session.editor.history.undo_len(), undo);
+    assert_eq!(session.editor.document.undo_len(), undo);
 }
 
 #[rstest]
@@ -707,7 +707,7 @@ fn memory_import_checks_the_destination_before_reading_or_parsing(mut session: S
     );
     assert!(oversized.contains("exceeds memory"), "{oversized}");
     assert_eq!(session.editor.mcp_document(), original);
-    assert!(!session.editor.history.can_undo());
+    assert!(!session.editor.document.can_undo());
 
     std::fs::write(&path, [0xA5, 0xFF]).unwrap();
     let written = session.call(

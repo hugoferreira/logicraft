@@ -1,7 +1,8 @@
 //! Open subcircuit drafts, navigation, and publishing.
 use super::definitions::{
-    DefinitionRevision, instance_count, linked_definition, revise_definition,
+    instance_count, linked_definition, revise_definition,
 };
+use super::DefinitionRevision;
 use crate::circuit::EditPositions;
 use crate::subcircuit::ModuleSetting;
 use crate::widgets::tabs::{TAB_HEIGHT, TabFace, TabStrip};
@@ -232,7 +233,7 @@ impl Workbench {
             self.select_definition_tab(Some(id));
             return Ok(());
         }
-        let instances = instance_count(&self.circuit, &target);
+        let instances = instance_count(self.circuit(), &target);
         if !target.embedded
             || (instances == 0
                 && !self
@@ -323,17 +324,13 @@ impl Workbench {
             };
             let (circuit, last_id) = definition_draft(updated);
             let editor = &mut edit.editor;
-            let old = std::mem::replace(&mut editor.circuit, circuit);
-            let positions = EditPositions::for_reuse(&old.nodes, &editor.circuit.nodes);
-            editor.reconcile_module_tabs(positions, old.wires != editor.circuit.wires, revisions);
+            let old = editor.document.load(circuit);
+            let positions = EditPositions::for_reuse(&old.nodes, &editor.circuit().nodes);
+            editor.reconcile_module_tabs(positions, old.wires != editor.circuit().wires, revisions);
             editor.reconcile_definition_tabs(revisions);
             editor.select(None);
             editor.wire_start = None;
             editor.rebuild(false, None);
-            editor.saved = editor.circuit.clone();
-            editor.dirty_cache.set(Some(false));
-            editor.history = Default::default();
-            editor.definition_revisions.clear();
             editor.last_definition_id = last_id;
             edit.source = DefinitionSource::Embedded(updated.clone());
             true
@@ -515,13 +512,13 @@ impl Workbench {
             DefinitionSource::Embedded(_) if !edit.editor.dirty() => return Ok(true),
             DefinitionSource::Embedded(target) => target.clone(),
             DefinitionSource::File(path) if !as_new && edit.editor.path.as_ref() == Some(path) => {
-                let revised = linked_definition(&self.circuit, path)
+                let revised = linked_definition(self.document.circuit(), path)
                     .filter(|_| edit.editor.dirty())
                     .map(|target| {
                         revise_definition(
-                            &self.circuit,
+                            self.document.circuit(),
                             &target,
-                            edit.editor.circuit.clone(),
+                            edit.editor.circuit().clone(),
                             Vec::new(),
                         )
                     })
@@ -540,9 +537,9 @@ impl Workbench {
                 return Ok(saved);
             }
         };
-        let draft = edit.editor.circuit.clone();
-        let nested = edit.editor.definition_revisions.clone();
-        let (circuit, changes) = revise_definition(&self.circuit, &target, draft, nested)?;
+        let draft = edit.editor.circuit().clone();
+        let nested = edit.editor.document.definition_revisions().to_vec();
+        let (circuit, changes) = revise_definition(self.circuit(), &target, draft, nested)?;
         let revisions: Vec<_> = changes.into_revisions().collect();
         let updated = revisions
             .iter()
@@ -552,9 +549,8 @@ impl Workbench {
         self.definition_tabs.active_mut().unwrap().source = DefinitionSource::Embedded(updated);
         self.install_definition_revision(circuit, revisions);
         let edit = self.definition_tabs.active_mut().unwrap();
-        edit.editor.saved = edit.editor.circuit.clone();
-        edit.editor.dirty_cache.set(Some(false));
-        edit.editor.definition_revisions.clear();
+        edit.editor.document.mark_saved();
+        edit.editor.document.clear_definition_revisions();
         Ok(true)
     }
 
@@ -575,7 +571,7 @@ impl Workbench {
         if self.editing_definition {
             // The enclosing draft may be undone partway before it is applied.
             // Keep the individual transitions, including rebuilt definitions.
-            self.definition_revisions.extend(revisions.iter().cloned());
+            self.document.record_definition_revisions(revisions.iter().cloned());
         }
         self.edit_joining_wires(None, |parent| *parent = circuit, None, revisions);
         self.property = None;

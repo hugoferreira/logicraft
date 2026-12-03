@@ -11,7 +11,7 @@ fn stall_worker(session: &mut Session) -> mpsc::Sender<()> {
     let (first_frame, published) = mpsc::channel();
     let (resume, suspended) = mpsc::channel();
     let first = Once::new();
-    session.editor.runtime = Runtime::spawn(session.editor.circuit.clone(), false, move || {
+    session.editor.runtime = Runtime::spawn(session.editor.circuit().clone(), false, move || {
         first.call_once(|| {
             let _ = first_frame.send(());
             let _ = suspended.recv();

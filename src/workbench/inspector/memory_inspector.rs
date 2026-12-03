@@ -253,7 +253,7 @@ impl Workbench {
         if viewer.show(ctx, node, words, editable) {
             if let Some((start, image, startup)) = viewer.patch.take() {
                 if editable && (kind.read_only_memory() || startup) {
-                    let mut draft = self.circuit.nodes[viewer.index].clone();
+                    let mut draft = self.circuit().nodes[viewer.index].clone();
                     let stored = if kind.read_only_memory() {
                         &mut draft.rom
                     } else {

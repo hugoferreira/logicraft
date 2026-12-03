@@ -321,18 +321,18 @@ impl Workbench {
 
     fn tool_status(&mut self, env: &Env<'_>) -> Reply {
         let sample_current = self.settle();
-        let analog = self.circuit.analog;
+        let analog = self.circuit().analog;
         let mut status = json!({
             "title": self.title,
             "path": self.path.as_ref().map(|path| path.display().to_string()),
             "domain": if analog.is_some() { "analog" } else { "digital" },
             "unsaved_changes": self.dirty(),
-            "components": self.circuit.nodes.len(),
-            "wires": self.circuit.wires.len(),
+            "components": self.circuit().nodes.len(),
+            "wires": self.circuit().wires.len(),
             "running": self.running,
             "sample_current": sample_current,
-            "can_undo": self.history.can_undo(),
-            "can_redo": self.history.can_redo(),
+            "can_undo": self.document.can_undo(),
+            "can_redo": self.document.can_redo(),
             "notice": self.notice,
             "window": !env.headless,
             "view": {
@@ -365,7 +365,7 @@ impl Workbench {
                 status["clock_limited"] = json!(self.sample.clock_limited);
             }
         }
-        let unsupported = self.circuit.unsupported();
+        let unsupported = self.circuit().unsupported();
         if unsupported > 0 {
             status["unsupported_parts"] = json!(unsupported);
         }
@@ -396,9 +396,9 @@ impl Workbench {
         Ok(json!({
             "title": self.title,
             "format": format.name(),
-            "domain": if self.circuit.analog.is_some() { "analog" } else { "digital" },
-            "components": self.circuit.nodes.len(),
-            "wires": self.circuit.wires.len(),
+            "domain": if self.circuit().analog.is_some() { "analog" } else { "digital" },
+            "components": self.circuit().nodes.len(),
+            "wires": self.circuit().wires.len(),
             "sample_current": sample_current,
             "import_report": report,
             "notice": self.notice,
@@ -423,12 +423,11 @@ impl Workbench {
         if !path.is_absolute() {
             return Err("path must be absolute".into());
         }
-        self.circuit.save(&path)?;
+        self.circuit().save(&path)?;
         self.title = document::file_title(&path);
         self.path = Some(path.clone());
         self.example = None;
-        self.saved = self.circuit.clone();
-        self.dirty_cache.set(Some(false));
+        self.document.mark_saved();
         self.notice = Some("Circuit saved.".into());
         Ok(json!({"saved": path.display().to_string()}))
     }
@@ -664,7 +663,7 @@ impl Workbench {
         let analog = match text(a, "domain")? {
             Some("analog") => true,
             Some("digital") => false,
-            None => self.circuit.analog.is_some(),
+            None => self.circuit().analog.is_some(),
             Some(other) => return Err(format!("domain must be digital or analog, not `{other}`")),
         };
         let query = text(a, "query")?.unwrap_or_default().to_lowercase();
@@ -813,7 +812,7 @@ impl Workbench {
     /// The open circuit as a native document.
     pub fn mcp_document(&self) -> String {
         self.definition_tabs.active().map_or_else(
-            || crate::format::encode_with_links(&self.circuit),
+            || crate::format::encode_with_links(self.circuit()),
             |edit| edit.editor.mcp_document(),
         )
     }

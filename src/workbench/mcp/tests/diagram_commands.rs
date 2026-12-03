@@ -15,14 +15,14 @@ fn author_previews_checks_terminal_graph_and_rejects_stale_drafts() {
     let preview = s.call("author", intent.clone());
     assert_eq!(preview["safe_to_apply"], true, "{preview}");
     assert_eq!(preview["applied"], false);
-    assert!(s.editor.circuit.nodes.is_empty());
+    assert!(s.editor.circuit().nodes.is_empty());
 
     let mut collision = intent.clone();
     collision["components"][0]["at"] = json!([0, 0]);
     collision["components"][1]["at"] = json!([0, 0]);
     let blocked = s.call("author", collision);
     assert_eq!(blocked["safe_to_apply"], false, "{blocked}");
-    assert!(s.editor.circuit.nodes.is_empty());
+    assert!(s.editor.circuit().nodes.is_empty());
 
     intent["expected_revision"] = preview["revision"].clone();
     let applied = s.call("author", intent.clone());
@@ -45,7 +45,7 @@ fn author_previews_checks_terminal_graph_and_rejects_stale_drafts() {
     assert!(net["nets"][0]["terminals"][0].get("at").is_none());
     assert!(s.error("author", intent).contains("revision"));
     s.call("undo", json!({}));
-    assert!(s.editor.circuit.nodes.is_empty());
+    assert!(s.editor.circuit().nodes.is_empty());
 }
 
 #[test]
@@ -66,7 +66,7 @@ fn author_connects_declared_nets_through_tunnel_aliases() {
     });
     let preview = s.call("author", intent.clone());
     assert_eq!(preview["safe_to_apply"], true, "{preview}");
-    assert!(s.editor.circuit.nodes.is_empty());
+    assert!(s.editor.circuit().nodes.is_empty());
 
     intent["expected_revision"] = preview["revision"].clone();
     let applied = s.call("author", intent);
@@ -89,22 +89,22 @@ fn arrangement_quality_preview_can_block_wire_growth_without_an_edit() {
         "connect",
         json!({"links":[{"from":{"component":"A"},"to":{"component":"Y"},"bend":"auto"}]}),
     );
-    let initial = s.editor.circuit.clone();
-    let history = s.editor.history.undo_len();
+    let initial = s.editor.circuit().clone();
+    let history = s.editor.document.undo_len();
     let mut edit = json!({"action":"move","components":["Y"],"direction":"right","steps":2,
                          "preview":true,"quality":{"max_added_wire_length":0}});
     let preview = s.call("arrange", edit.clone());
     assert_eq!(preview["safe_to_apply"], false);
     assert_eq!(preview["diagnostics"][0]["added"], 40);
-    assert_eq!(s.editor.circuit, initial);
-    assert_eq!(s.editor.history.undo_len(), history);
+    assert_eq!(s.editor.circuit(), &initial);
+    assert_eq!(s.editor.document.undo_len(), history);
 
     edit["preview"] = json!(false);
     edit["expected_revision"] = preview["revision"].clone();
     edit["quality"]["max_added_wire_length"] = json!(40);
     let applied = s.call("arrange", edit);
     assert_eq!(applied["applied"], true);
-    assert_eq!(s.editor.history.undo_len(), history + 1);
+    assert_eq!(s.editor.document.undo_len(), history + 1);
 }
 
 #[test]
@@ -254,7 +254,7 @@ fn author_delegates_gate_pins_and_routes_a_crossing_free_full_adder() {
     assert_eq!(applied["positions"], preview["positions"]);
     assert_eq!(applied["metrics"], preview["metrics"]);
 
-    let circuit = &s.editor.circuit;
+    let circuit = &s.editor.circuit();
     let pin = |node: usize, index| circuit.nodes[node].positioned_pins().nth(index).unwrap().1;
     let (sum_from, sum_to) = (pin(5, 2), pin(8, 0));
     assert_eq!(sum_from.1, sum_to.1);
@@ -307,7 +307,7 @@ fn author_reserves_explicit_pins_before_assigning_automatic_inputs() {
     let preview = s.call("author", intent.clone());
     intent["expected_revision"] = preview["revision"].clone();
     assert_eq!(s.call("author", intent)["applied"], true);
-    let circuit = &s.editor.circuit;
+    let circuit = &s.editor.circuit();
     let connectivity = Connectivity::new(&ExpandedCircuit::new(circuit));
     let net = |node: usize, index| {
         let at = circuit.nodes[node].positioned_pins().nth(index).unwrap().1;

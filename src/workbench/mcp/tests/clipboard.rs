@@ -26,18 +26,18 @@ fn draw_clipboard_event(session: &mut Session, event: Event) -> egui::FullOutput
 fn clipboard_copy_and_paste_match_window_events_across_circuits() {
     let mut source = Session::new();
     source.half_adder();
-    let nodes: Vec<_> = (0..source.editor.circuit.nodes.len()).collect();
-    let wires: Vec<_> = (0..source.editor.circuit.wires.len()).collect();
+    let nodes: Vec<_> = (0..source.editor.circuit().nodes.len()).collect();
+    let wires: Vec<_> = (0..source.editor.circuit().wires.len()).collect();
     source.call(
         "set_view",
         json!({"select": {"components": nodes, "wires": wires}}),
     );
-    let original = source.editor.circuit.clone();
-    let history = source.editor.history.undo_len();
+    let original = source.editor.circuit().clone();
+    let history = source.editor.document.undo_len();
     let copy = source.call("clipboard", json!({"action": "copy"}));
     let fragment = copy["fragment"].as_str().unwrap();
-    assert_eq!(source.editor.circuit, original);
-    assert_eq!(source.editor.history.undo_len(), history);
+    assert_eq!(*source.editor.circuit(), original);
+    assert_eq!(source.editor.document.undo_len(), history);
     let window_copy = draw_clipboard_event(&mut source, Event::Copy)
         .platform_output
         .commands
@@ -54,13 +54,13 @@ fn clipboard_copy_and_paste_match_window_events_across_circuits() {
         json!({"action": "cut", "components": nodes, "wires": wires}),
     );
     assert_eq!(cut, copy);
-    assert!(source.editor.circuit.nodes.is_empty());
-    assert!(source.editor.circuit.wires.is_empty());
-    assert_eq!(source.editor.history.undo_len(), history + 1);
+    assert!(source.editor.circuit().nodes.is_empty());
+    assert!(source.editor.circuit().wires.is_empty());
+    assert_eq!(source.editor.document.undo_len(), history + 1);
     source.call("undo", json!({}));
-    assert_eq!(source.editor.circuit, original);
+    assert_eq!(*source.editor.circuit(), original);
     source.call("redo", json!({}));
-    assert!(source.editor.circuit.nodes.is_empty());
+    assert!(source.editor.circuit().nodes.is_empty());
 
     let mut agent = Session::new();
     let mut person = Session::new();
@@ -71,17 +71,17 @@ fn clipboard_copy_and_paste_match_window_events_across_circuits() {
             json!({"components":[{"kind":"input","label":"Existing","at":[0,400]}]}),
         );
     }
-    let before = agent.editor.circuit.clone();
+    let before = agent.editor.circuit().clone();
     let pasted = agent.call(
         "clipboard",
         json!({"action": "paste", "fragment": fragment}),
     );
     draw_clipboard_event(&mut person, Event::Paste(window_copy));
-    assert_eq!(agent.editor.circuit, person.editor.circuit);
-    assert_eq!(agent.editor.history.undo_len(), 2);
+    assert_eq!(agent.editor.circuit(), person.editor.circuit());
+    assert_eq!(agent.editor.document.undo_len(), 2);
     assert_eq!(pasted["components"], json!([1, 2, 3, 4, 5, 6]));
-    assert_eq!(agent.editor.circuit.nodes[1].pos, Point(20, 20));
-    assert_eq!(agent.editor.circuit.nodes[0], before.nodes[0]);
+    assert_eq!(agent.editor.circuit().nodes[1].pos, Point(20, 20));
+    assert_eq!(agent.editor.circuit().nodes[0], before.nodes[0]);
     let table = agent.call("truth_table", json!({}));
     assert_eq!(table["outputs"], json!(["SUM", "CARRY"]));
     assert_eq!(
@@ -89,9 +89,9 @@ fn clipboard_copy_and_paste_match_window_events_across_circuits() {
         json!(["0", "1"])
     );
     agent.call("undo", json!({}));
-    assert_eq!(agent.editor.circuit, before);
+    assert_eq!(*agent.editor.circuit(), before);
     agent.call("redo", json!({}));
-    assert_eq!(agent.editor.circuit, person.editor.circuit);
+    assert_eq!(agent.editor.circuit(), person.editor.circuit());
 }
 
 #[test]
@@ -110,7 +110,7 @@ fn clipboard_paste_selects_new_wires_after_existing_wires_split() {
     );
 
     assert_eq!(
-        destination.editor.circuit.wires,
+        destination.editor.circuit().wires,
         [
             Wire(Point(0, 20), Point(20, 20)),
             Wire(Point(20, 20), Point(100, 20)),
@@ -125,11 +125,11 @@ fn clipboard_paste_selects_new_wires_after_existing_wires_split() {
             .unwrap()
             .starts_with(CLIPBOARD_PREFIX)
     );
-    assert_eq!(destination.editor.circuit.wires.len(), 2);
+    assert_eq!(destination.editor.circuit().wires.len(), 2);
     assert!(
         destination
             .editor
-            .circuit
+            .circuit()
             .wires
             .iter()
             .all(|wire| wire.0.1 == 20 && wire.1.1 == 20)
@@ -151,7 +151,7 @@ fn clipboard_paste_embeds_a_file_subcircuit_and_survives_save_and_reopen() {
         json!({"components":[{"kind":"subcircuit","at":[0,0],"file":source_path}]}),
     );
     assert!(
-        !source.editor.circuit.nodes[0]
+        !source.editor.circuit().nodes[0]
             .module
             .as_ref()
             .unwrap()
@@ -166,24 +166,24 @@ fn clipboard_paste_embeds_a_file_subcircuit_and_survives_save_and_reopen() {
         "clipboard",
         json!({"action":"paste","fragment":copied["fragment"]}),
     );
-    let module = destination.editor.circuit.nodes[0].module.as_ref().unwrap();
+    let module = destination.editor.circuit().nodes[0].module.as_ref().unwrap();
     assert!(module.embedded);
     assert_eq!(module.ports.len(), 4);
-    assert_eq!(module.circuit.wires, definition.editor.circuit.wires);
+    assert_eq!(module.circuit.wires, definition.editor.circuit().wires);
     let output_files = tempfile::tempdir().unwrap();
     let output_path = output_files.path().join("pasted.logicraft");
     destination.call("save_circuit", json!({"path":output_path}));
     let mut reopened = Session::new();
     reopened.call("open_circuit", json!({"path":output_path}));
-    assert!(reopened.editor.circuit.nodes[0].module_usable());
+    assert!(reopened.editor.circuit().nodes[0].module_usable());
     assert_eq!(
-        reopened.editor.circuit.nodes[0]
+        reopened.editor.circuit().nodes[0]
             .module
             .as_ref()
             .unwrap()
             .circuit
             .wires,
-        definition.editor.circuit.wires
+        definition.editor.circuit().wires
     );
 
     destination.call("set_view", json!({"open_subcircuit":0}));
@@ -217,16 +217,16 @@ fn clipboard_rejects_invalid_pastes_without_changing_the_destination() {
         "open_example",
         json!({"id":"analog:rc","discard_changes":true}),
     );
-    let nodes: Vec<_> = (0..analog.editor.circuit.nodes.len()).collect();
-    let wires: Vec<_> = (0..analog.editor.circuit.wires.len()).collect();
+    let nodes: Vec<_> = (0..analog.editor.circuit().nodes.len()).collect();
+    let wires: Vec<_> = (0..analog.editor.circuit().wires.len()).collect();
     let copy = analog.call(
         "clipboard",
         json!({"action":"copy","components":nodes,"wires":wires}),
     );
 
     let mut destination = Session::new();
-    let before = destination.editor.circuit.clone();
-    let history = destination.editor.history.undo_len();
+    let before = destination.editor.circuit().clone();
+    let history = destination.editor.document.undo_len();
     let out_of_bounds = format!(
         "{CLIPBOARD_PREFIX}{}",
         json!({
@@ -242,8 +242,8 @@ fn clipboard_rejects_invalid_pastes_without_changing_the_destination() {
     ] {
         let error = destination.error("clipboard", json!({"action":"paste","fragment":fragment}));
         assert!(error.contains(reason), "{error}");
-        assert_eq!(destination.editor.circuit, before);
-        assert_eq!(destination.editor.history.undo_len(), history);
+        assert_eq!(*destination.editor.circuit(), before);
+        assert_eq!(destination.editor.document.undo_len(), history);
     }
     destination.call(
         "new_circuit",
@@ -254,11 +254,11 @@ fn clipboard_rejects_invalid_pastes_without_changing_the_destination() {
         json!({"action":"paste","fragment":copy["fragment"]}),
     );
     assert_eq!(
-        destination.editor.circuit.nodes.len(),
-        analog.editor.circuit.nodes.len()
+        destination.editor.circuit().nodes.len(),
+        analog.editor.circuit().nodes.len()
     );
     assert_eq!(
-        destination.editor.circuit.wires.len(),
-        analog.editor.circuit.wires.len()
+        destination.editor.circuit().wires.len(),
+        analog.editor.circuit().wires.len()
     );
 }

@@ -3,7 +3,7 @@ use crate::circuit::{Circuit, CircuitEdit, EditPositions};
 use std::collections::VecDeque;
 use std::rc::Rc;
 
-use super::subcircuits::DefinitionRevision;
+use super::document_state::DefinitionRevision;
 
 const UNDO_LIMIT: usize = 100;
 
@@ -38,13 +38,21 @@ impl History {
         self.undo.len()
     }
 
-    pub(super) fn record(&mut self, edit: CircuitEdit, revisions: Vec<DefinitionRevision>) {
+    pub(super) fn record(
+        &mut self,
+        edit: CircuitEdit,
+        revisions: Vec<DefinitionRevision>,
+    ) -> Option<Rc<[DefinitionRevision]>> {
         if self.undo.len() == UNDO_LIMIT {
             self.undo.pop_front();
         }
-        let revisions = (!revisions.is_empty()).then(|| Rc::from(revisions));
-        self.undo.push_back(Entry { edit, revisions });
+        let revisions: Option<Rc<[_]>> = (!revisions.is_empty()).then(|| Rc::from(revisions));
+        self.undo.push_back(Entry {
+            edit,
+            revisions: revisions.clone(),
+        });
         self.redo.clear();
+        revisions
     }
 
     pub(super) fn step(&mut self, circuit: &mut Circuit, redo: bool) -> Option<Step> {

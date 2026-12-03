@@ -1,7 +1,7 @@
 //! Document lifecycle, save confirmation, and the File menu.
 use super::subcircuits::DefinitionSave;
 use super::{
-    AnalogTraceTarget, ChipEditor, Circuit, Command, Context, Example, History, Icon, MINT,
+    AnalogTraceTarget, ChipEditor, Circuit, Command, Context, Example, Icon, MINT,
     PathBuf, RichText, Selected, Tabs, Tool, Ui, Workbench, analog_ui, egui, simulation_settings,
     toolbar_button,
 };
@@ -37,27 +37,20 @@ pub(super) const IMPORTED_CIRCUITS: (&str, &[&str]) = (
 
 impl Workbench {
     pub(super) fn dirty(&self) -> bool {
-        if let Some(dirty) = self.dirty_cache.get() {
-            return dirty;
-        }
-        let dirty = self.circuit != self.saved;
-        self.dirty_cache.set(Some(dirty));
-        dirty
+        self.document.dirty()
     }
 
     pub(super) fn load(&mut self, circuit: Circuit, title: String, path: Option<PathBuf>) {
         self.release_keyboard();
         self.release_control();
         self.set_analysis_mode(None);
-        if self.circuit.analog.is_some() != circuit.analog.is_some() {
+        if self.circuit().analog.is_some() != circuit.analog.is_some() {
             self.component_library.reset_filter();
         }
         self.analog_signals = analog_ui::SignalList::default();
         self.signals_tab = false;
         self.simulation_settings = simulation_settings::Panel::default();
-        self.circuit = circuit;
-        self.saved = self.circuit.clone();
-        self.dirty_cache.set(Some(false));
+        self.document.load(circuit);
         self.title = title;
         self.example = None;
         self.path = path;
@@ -73,12 +66,11 @@ impl Workbench {
         self.select(None);
         self.canvas_bounds = None;
         self.change_tool(Tool::Select);
-        self.history = History::default();
         self.fit = true;
         self.rebuild(false, None);
         self.update_analog_flow_sampling(false);
         self.observe_active_scope();
-        let unsupported = self.circuit.unsupported();
+        let unsupported = self.circuit().unsupported();
         self.notice = (unsupported > 0).then(|| {
             format!("{unsupported} unsupported part(s) or settings. Results may be incomplete.")
         });
@@ -104,7 +96,7 @@ impl Workbench {
 
     pub(super) fn open_module_document(&mut self, index: usize) -> Result<(), String> {
         let node = self
-            .circuit
+            .circuit()
             .nodes
             .get(index)
             .ok_or("Select a subcircuit instance.")?;
@@ -308,13 +300,12 @@ impl Workbench {
         let Some(path) = path else {
             return false;
         };
-        match self.circuit.save(&path) {
+        match self.circuit().save(&path) {
             Ok(()) => {
                 self.title = file_title(&path);
                 self.path = Some(path);
                 self.example = None;
-                self.saved = self.circuit.clone();
-                self.dirty_cache.set(Some(false));
+                self.document.mark_saved();
                 self.notice = Some("Circuit saved.".into());
                 true
             }
@@ -453,14 +444,14 @@ impl Workbench {
                     "Edit the chip pin layout",
                 )
             {
-                self.chip_editor = Some(ChipEditor::new(&self.circuit));
+                self.chip_editor = Some(ChipEditor::new(self.circuit()));
             }
         });
     }
 
     pub(super) fn document_title(&self, ui: &mut Ui, title_width: f32) {
         let title = &self.title;
-        if self.circuit.analog.is_some() {
+        if self.circuit().analog.is_some() {
             ui.label(RichText::new("Analog").size(11.5).strong().color(MINT))
                 .on_hover_text("CircuitJS1-based analog kernel");
         }

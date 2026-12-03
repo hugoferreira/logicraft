@@ -297,7 +297,7 @@ impl Panel {
 
 impl Workbench {
     pub(super) fn library(&mut self, ui: &mut Ui) {
-        let analog = self.circuit.analog.is_some();
+        let analog = self.circuit().analog.is_some();
         ui.add(
             egui::Label::new(RichText::new("Components").size(17.0).strong()).sense(Sense::click()),
         )

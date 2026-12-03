@@ -177,7 +177,7 @@ struct Edit<'a> {
 
 impl Workbench {
     pub(in crate::workbench) fn node_inspector(&mut self, ui: &mut Ui, index: usize) {
-        let original = self.circuit.nodes[index].clone();
+        let original = self.circuit().nodes[index].clone();
         let mut fields = self.take_property_draft(index);
         let mut edit = Edit {
             index,
@@ -759,7 +759,7 @@ mod tests {
             None,
         );
         let note = |workbench: &Workbench, index| {
-            workbench.definition_note(&workbench.circuit.nodes[index])
+            workbench.definition_note(&workbench.circuit().nodes[index])
         };
         assert_eq!(
             note(&workbench, 0).as_deref(),

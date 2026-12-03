@@ -108,7 +108,7 @@ impl Workbench {
     }
 
     fn solver_settings(&mut self, ui: &mut Ui) {
-        if let Some(mut settings) = self.circuit.analog {
+        if let Some(mut settings) = self.circuit().analog {
             settings_group_title(ui, "Integration method");
             vertical_segments(
                 ui,
@@ -137,7 +137,7 @@ impl Workbench {
             {
                 settings.step_ns = (step * 1_000.0).round() as u32;
             }
-            if Some(settings) != self.circuit.analog {
+            if Some(settings) != self.circuit().analog {
                 self.edit(|circuit| circuit.analog = Some(settings));
             }
         } else {
@@ -165,7 +165,7 @@ impl Workbench {
     }
 
     fn timing_sources(&mut self, ui: &mut Ui) -> bool {
-        let analog = self.circuit.analog.is_some();
+        let analog = self.circuit().analog.is_some();
         let kind = if analog {
             Kind::Analog(AnalogPart::Clock)
         } else {
@@ -187,7 +187,7 @@ impl Workbench {
         }
 
         let indices: Vec<_> = self
-            .circuit
+            .circuit()
             .nodes
             .iter()
             .enumerate()
@@ -220,7 +220,7 @@ impl Workbench {
             .show(ui, |ui| {
                 for index in indices {
                     ui.push_id(index, |ui| {
-                        let mut source = self.circuit.nodes[index].clone();
+                        let mut source = self.circuit().nodes[index].clone();
                         let name = source.display_label().to_owned();
                         let pulse = settings_card(
                             ui,
@@ -283,7 +283,7 @@ impl Workbench {
                                 }
                             },
                         );
-                        if source != self.circuit.nodes[index] {
+                        if source != self.circuit().nodes[index] {
                             self.edit_node(index, source);
                         }
                         if pulse {
@@ -378,7 +378,7 @@ mod tests {
                 locate(&solver, "Time step");
                 click(&mut editor, locate(&solver, "Backward Euler"));
                 assert_eq!(
-                    editor.circuit.analog.unwrap().integration,
+                    editor.circuit().analog.unwrap().integration,
                     Integration::BackwardEuler
                 );
                 (["Trapezoidal", "Backward Euler", "Hybrid"], 1)
