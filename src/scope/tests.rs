@@ -94,12 +94,12 @@ fn zoom_and_pan_keep_the_capture_stable_until_following_live() {
     view.move_window(&live, -3);
     assert_eq!(view.visible_range(12), 3..9);
     assert!(Arc::ptr_eq(view.frame(&newer), &live));
-    view.markers = [Some(5), Some(7)];
+    view.waveform.set_markers([Some(5), Some(7)]);
     view.zoom(12, true);
     assert!(view.visible_range(12).contains(&5));
     view.follow();
     assert!(Arc::ptr_eq(view.frame(&newer), &newer));
-    assert_eq!(view.markers, [None; 2]);
+    assert_eq!(view.markers(), [None; 2]);
     assert_eq!(view.visible_range(12).end, 12);
 }
 

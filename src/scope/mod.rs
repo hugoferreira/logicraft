@@ -11,26 +11,23 @@ use crate::runtime::{
 use crate::widgets::{analysis_toolbar, bar_button_sized, divider, icon_button, menus};
 use acquisition::{Acquisition, Sweep};
 pub(crate) use acquisition::{Edge, Mode, Persistence, Trigger};
-use eframe::egui::{
-    self, Align2, FontId, Painter, Pos2, Rect, Sense, Stroke, Ui, Vec2, pos2, vec2,
-};
+use eframe::egui::{self, Align2, FontId, Painter, Pos2, Rect, Sense, Stroke, Ui, pos2, vec2};
+pub(crate) use logicraft_ui::waveform::paint_cursors;
+use logicraft_ui::waveform::{MIN_VISIBLE_SAMPLES, PlotWindow, Viewport, paint_steps};
 use std::collections::HashSet;
 use std::io::{self, Write};
 use std::ops::Range;
 use std::sync::Arc;
 
-const WHEEL_ZOOM_OCTAVE_POINTS: f32 = 120.0;
-const MAX_WHEEL_ZOOM_OCTAVES: f32 = 2.0;
-
 const CHANNEL_VALUE_WIDTH: f32 = 45.0;
-const MIN_VISIBLE_SAMPLES: usize = 4;
 const MIN_DIGITAL_ROW_HEIGHT: f32 = 27.0;
 const MAX_DIGITAL_ROW_HEIGHT: f32 = 80.0;
 const HOVER_GUIDE: Stroke = Stroke {
     width: 1.0,
     color: MUTED,
 };
-pub(crate) const NO_VISIBLE_SIGNALS: &str = "Choose signals in the scope’s More menu to show waveforms.";
+pub(crate) const NO_VISIBLE_SIGNALS: &str =
+    "Choose signals in the scope’s More menu to show waveforms.";
 pub(crate) const CURSOR_HELP: &str = "Scroll to zoom · drag to pan · double-click to fit\nClick for A · Shift-click for B · Shift-drag to measure";
 
 pub(crate) trait Capture {
@@ -165,23 +162,10 @@ enum ScopeTool {
     Decode,
 }
 
-enum PlotDrag {
-    Pan {
-        origin_x: f32,
-        end: usize,
-        width: usize,
-    },
-    Measure {
-        anchor: usize,
-    },
-}
-
 #[derive(Default)]
 pub(crate) struct ScopeView<T> {
     frozen: Option<Arc<T>>,
-    visible_samples: Option<usize>,
-    end: Option<usize>,
-    markers: [Option<usize>; 2],
+    waveform: Viewport,
     hidden: HashSet<usize>,
     acquisition: Acquisition<T>,
     decoder: decode::Decoder,
@@ -189,8 +173,6 @@ pub(crate) struct ScopeView<T> {
     trigger_open: bool,
     digital_axis: AxisMode,
     tool: ScopeTool,
-    select_range: bool,
-    plot_drag: Option<PlotDrag>,
 }
 
 impl<T: Capture> ScopeView<T> {
@@ -234,7 +216,7 @@ impl<T: Capture> ScopeView<T> {
         }
         self.acquisition.trigger = trigger;
         self.follow();
-        self.visible_samples = None;
+        self.waveform.clear_width_override();
         let arm_after = live
             .sample_count()
             .checked_sub(1)
@@ -274,7 +256,8 @@ impl<T: Capture> ScopeView<T> {
         if self.is_frozen() {
             self.acquisition.expire_persistence(now);
         } else {
-            self.acquisition.advance(live, now, self.visible_samples);
+            self.acquisition
+                .advance(live, now, self.waveform.width_override());
         }
     }
 
@@ -303,22 +286,22 @@ impl<T: Capture> ScopeView<T> {
         self.channels_changed();
     }
 
+    fn plot_window(&self, length: usize) -> PlotWindow {
+        self.sweep().map_or_else(
+            || PlotWindow::trailing(length),
+            |sweep| {
+                PlotWindow::anchored(
+                    length,
+                    sweep.edge,
+                    sweep.range.len(),
+                    self.acquisition.trigger.pretrigger,
+                )
+            },
+        )
+    }
+
     pub(crate) fn visible_range(&self, length: usize) -> Range<usize> {
-        let sweep = self.sweep();
-        let width = self
-            .visible_samples
-            .unwrap_or_else(|| sweep.map_or(length, |s| s.range.len()))
-            .min(length);
-        let end = self
-            .end
-            .unwrap_or_else(|| {
-                sweep.map_or(length, |s| {
-                    let before = width * self.acquisition.trigger.pretrigger / 100;
-                    s.edge + width - before
-                })
-            })
-            .clamp(width, length);
-        end - width..end
+        self.waveform.range(self.plot_window(length))
     }
 
     fn freeze(&mut self, frame: &Arc<T>) {
@@ -329,54 +312,21 @@ impl<T: Capture> ScopeView<T> {
 
     pub(crate) fn follow(&mut self) {
         self.frozen = None;
-        self.end = None;
-        self.markers = [None; 2];
-        self.select_range = false;
-        self.plot_drag = None;
+        self.waveform.follow();
     }
 
     pub(crate) fn move_window(&mut self, frame: &Arc<T>, by: isize) {
-        let length = frame.sample_count();
-        let range = self.visible_range(length);
-        let end = range
-            .end
-            .saturating_add_signed(by)
-            .clamp(range.len(), length);
-        if end != range.end {
+        if self
+            .waveform
+            .pan(self.plot_window(frame.sample_count()), by)
+        {
             self.freeze(frame);
-            self.end = Some(end);
         }
     }
 
     pub(crate) fn zoom(&mut self, length: usize, inward: bool) {
-        let before = self.visible_range(length);
-        let width = if inward {
-            before.len().div_ceil(2).max(MIN_VISIBLE_SAMPLES)
-        } else {
-            before.len() * 2
-        }
-        .min(length);
-        if self.frozen.is_some() {
-            let anchor = self.markers[0]
-                .filter(|marker| before.contains(marker))
-                .unwrap_or(before.start + before.len() / 2);
-            self.end = Some((anchor + width.div_ceil(2)).clamp(width, length));
-        }
-        self.visible_samples = (self.sweep().is_some() || width < length).then_some(width);
-    }
-
-    fn zoom_at(&mut self, frame: &Arc<T>, anchor: usize, fraction: f32, factor: f32) {
-        let length = frame.sample_count();
-        let before = self.visible_range(length);
-        let width = ((before.len() as f32 / factor).round() as usize)
-            .clamp(MIN_VISIBLE_SAMPLES.min(length), length);
-        if width != before.len() {
-            self.freeze(frame);
-            let offset = (fraction * width.saturating_sub(1) as f32).round() as usize;
-            let start = anchor.saturating_sub(offset).min(length - width);
-            self.end = Some(start + width);
-            self.visible_samples = Some(width);
-        }
+        self.waveform
+            .zoom(self.plot_window(length), self.is_frozen(), inward);
     }
 
     fn tool_button(&mut self, ui: &mut Ui, tool: ScopeTool, compact: bool) {
@@ -396,7 +346,7 @@ impl<T: Capture> ScopeView<T> {
             } else {
                 tool
             };
-            self.select_range = false;
+            self.waveform.select_range(false);
         }
     }
 
@@ -415,20 +365,23 @@ impl<T: Capture> ScopeView<T> {
                 crate::widgets::section(ui, "MEASUREMENTS");
                 // A framed button at the right edge, apart from the title.
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    let button = egui::Button::new("Select range").selected(scope.select_range);
+                    let button = egui::Button::new("Select range")
+                        .selected(scope.waveform.selecting_range());
                     if ui
                         .add(button)
                         .on_hover_text("Drag across the waveform to place both cursors")
                         .clicked()
                     {
-                        scope.select_range = !scope.select_range;
+                        scope
+                            .waveform
+                            .select_range(!scope.waveform.selecting_range());
                         ui.ctx().request_repaint();
                     }
                 });
             });
-            let caption = if scope.select_range {
+            let caption = if scope.waveform.selecting_range() {
                 "Drag across the waveform".to_owned()
-            } else if let [Some(a), Some(b)] = scope.markers {
+            } else if let [Some(a), Some(b)] = scope.markers() {
                 let elapsed = (frame.event_time(a) - frame.event_time(b)).abs();
                 format!("A–B · {}", crate::analog::format_quantity(elapsed, "s"))
             } else {
@@ -452,13 +405,7 @@ impl<T: Capture> ScopeView<T> {
     }
 
     pub(crate) fn cursor_range(&self, length: usize) -> Option<Range<usize>> {
-        if let [Some(a), Some(b)] = self.markers
-            && a.max(b) < length
-        {
-            Some(a.min(b)..a.max(b) + 1)
-        } else {
-            None
-        }
+        self.waveform.cursor_range(length)
     }
 
     fn inspection_panel(&mut self, ui: &mut Ui, body: impl FnOnce(&mut Self, &mut Ui)) {
@@ -596,7 +543,10 @@ impl<T: Capture> ScopeView<T> {
                         (AxisMode::Time, "Simulation time"),
                         (AxisMode::Updates, "Updates"),
                     ] {
-                        if ui.selectable_label(self.digital_axis() == mode, name).clicked() {
+                        if ui
+                            .selectable_label(self.digital_axis() == mode, name)
+                            .clicked()
+                        {
                             self.set_digital_axis(mode);
                         }
                     }
@@ -732,8 +682,7 @@ impl<T: Capture> ScopeView<T> {
     }
 
     pub(crate) fn fit_capture(&mut self, length: usize) {
-        self.visible_samples = self.sweep().is_some().then_some(length);
-        self.end = None;
+        self.waveform.fit(self.plot_window(length));
     }
 
     pub(crate) fn is_visible(&self, column: usize) -> bool {
@@ -786,184 +735,35 @@ impl<T: Capture> ScopeView<T> {
         id: egui::Id,
         sample_at: impl Fn(Pos2) -> usize,
     ) -> egui::Response {
-        use egui::PointerButton::Primary;
-        let response = ui.interact(rect, id, Sense::click_and_drag());
-        let length = frame.sample_count();
-        let range = self.visible_range(length);
-        if range.is_empty() || rect.width() <= 0.0 {
-            return response;
+        let interaction = self.waveform.interact(
+            ui,
+            self.plot_window(frame.sample_count()),
+            rect,
+            id,
+            sample_at,
+        );
+        if interaction.hold_capture {
+            self.freeze(frame);
         }
-        if response.drag_started_by(Primary) {
-            let (shift, origin) =
-                ui.input(|input| (input.modifiers.shift, input.pointer.press_origin()));
-            let origin = origin.or(response.interact_pointer_pos());
-            self.plot_drag = Some(if std::mem::take(&mut self.select_range) || shift {
-                let anchor = origin.map_or(range.start, &sample_at);
-                self.place_marker(frame, 0, anchor);
-                self.place_marker(frame, 1, anchor);
-                PlotDrag::Measure { anchor }
-            } else {
-                PlotDrag::Pan {
-                    origin_x: origin.map_or(rect.center().x, |pos| pos.x),
-                    end: range.end,
-                    width: range.len(),
-                }
-            });
+        if interaction.finished_range {
+            self.tool = ScopeTool::Measure;
         }
-        if response.dragged_by(Primary) || response.drag_stopped_by(Primary) {
-            match self.plot_drag {
-                Some(PlotDrag::Pan {
-                    origin_x,
-                    end,
-                    width,
-                }) => {
-                    if let Some(pos) = response.interact_pointer_pos() {
-                        let shift =
-                            ((origin_x - pos.x) * width as f32 / rect.width()).round() as isize;
-                        let target = end.saturating_add_signed(shift).clamp(width, length);
-                        if target != range.end {
-                            self.freeze(frame);
-                            self.end = Some(target);
-                        }
-                    }
-                }
-                Some(PlotDrag::Measure { anchor }) => {
-                    if let Some(pos) = response.interact_pointer_pos() {
-                        self.place_marker(frame, 0, anchor);
-                        self.place_marker(frame, 1, sample_at(pos));
-                    }
-                    if response.drag_stopped_by(Primary) {
-                        self.tool = ScopeTool::Measure;
-                    }
-                }
-                None => {}
-            }
-            if response.drag_stopped_by(Primary) {
-                self.plot_drag = None;
-            }
-            ui.ctx().request_repaint();
-        }
-        if self.select_range || matches!(self.plot_drag, Some(PlotDrag::Measure { .. })) {
-            if response.hovered() || response.dragged() {
-                ui.ctx().set_cursor_icon(egui::CursorIcon::Crosshair);
-            }
-        } else if response.dragged_by(Primary) {
-            ui.ctx().set_cursor_icon(egui::CursorIcon::Grabbing);
-        }
-        if response.hovered()
-            && !response.dragged()
-            && let Some(pos) = response.hover_pos()
-        {
-            let (scroll, pinch, pan) = ui.input(|input| {
-                (
-                    input.smooth_scroll_delta,
-                    input.zoom_delta(),
-                    input.modifiers.shift,
-                )
-            });
-            if pinch != 1.0 || scroll != Vec2::ZERO {
-                let fraction = ((pos.x - rect.left()) / rect.width()).clamp(0.0, 1.0);
-                if pinch != 1.0 {
-                    self.zoom_at(frame, sample_at(pos), fraction, pinch);
-                } else if scroll.x.abs() > scroll.y.abs() || pan {
-                    let delta = if scroll.x.abs() > scroll.y.abs() {
-                        scroll.x
-                    } else {
-                        scroll.y
-                    };
-                    let shift = (-delta * range.len() as f32 / rect.width()).round() as isize;
-                    self.move_window(frame, shift);
-                } else {
-                    self.zoom_at(
-                        frame,
-                        sample_at(pos),
-                        fraction,
-                        (scroll.y / WHEEL_ZOOM_OCTAVE_POINTS)
-                            .clamp(-MAX_WHEEL_ZOOM_OCTAVES, MAX_WHEEL_ZOOM_OCTAVES)
-                            .exp2(),
-                    );
-                }
-                ui.input_mut(|input| input.smooth_scroll_delta = Vec2::ZERO);
-                ui.ctx().request_repaint();
-            }
-        }
-        if response.double_clicked_by(Primary) {
-            self.fit_capture(length);
-            ui.ctx().request_repaint();
-            return response;
-        }
-        if let Some(pos) = response
-            .interact_pointer_pos()
-            .filter(|_| response.clicked())
-        {
-            let marker = usize::from(ui.input(|input| input.modifiers.shift));
-            self.place_marker(frame, marker, sample_at(pos));
-            ui.ctx().request_repaint();
-        }
-        response
+        interaction.response
     }
 
     pub(crate) fn markers(&self) -> [Option<usize>; 2] {
-        self.markers
+        self.waveform.markers()
     }
 
     pub(crate) fn place_marker(&mut self, frame: &Arc<T>, marker: usize, sample: usize) {
         self.freeze(frame);
-        self.markers[marker] = Some(sample);
+        let mut markers = self.markers();
+        markers[marker] = Some(sample);
+        self.waveform.set_markers(markers);
     }
 
     pub(crate) fn clear_markers(&mut self) {
-        self.markers = [None; 2];
-    }
-}
-
-pub(crate) fn paint_cursors(
-    painter: &Painter,
-    plot: Rect,
-    range: &Range<usize>,
-    markers: [Option<usize>; 2],
-    x: impl Fn(usize) -> f32,
-    badges: bool,
-) {
-    if let [Some(a), Some(b)] = markers
-        && !range.is_empty()
-        && a.min(b) < range.end
-        && a.max(b) >= range.start
-    {
-        let left = if a.min(b) < range.start {
-            plot.left()
-        } else {
-            x(a.min(b))
-        };
-        let right = if a.max(b) >= range.end {
-            plot.right()
-        } else {
-            x(a.max(b))
-        };
-        painter.rect_filled(
-            Rect::from_min_max(pos2(left, plot.top()), pos2(right, plot.bottom())).intersect(plot),
-            0.0,
-            BLUE.gamma_multiply(0.13),
-        );
-    }
-    for ((name, color), marker) in [("A", ORANGE), ("B", BLUE)].into_iter().zip(markers) {
-        if let Some(marker) = marker.filter(|marker| range.contains(marker)) {
-            let x = x(marker);
-            if badges {
-                let badge = Rect::from_center_size(pos2(x, plot.center().y), vec2(14.0, 15.0));
-                painter.rect_filled(badge, 3.0, color);
-                paint::mono(
-                    painter,
-                    badge.center(),
-                    Align2::CENTER_CENTER,
-                    name,
-                    10.0,
-                    BG,
-                );
-            } else {
-                painter.vline(x, plot.y_range(), Stroke::new(1.25, color));
-            }
-        }
+        self.waveform.set_markers([None; 2]);
     }
 }
 
@@ -1030,18 +830,14 @@ impl TimingView {
                     &mut scope.decoded,
                 ) {
                     scope.freeze(&frame);
-                    scope.markers = [Some(index), None];
+                    scope.waveform.set_markers([Some(index), None]);
                     ui.ctx().request_repaint();
                 }
             });
         }
     }
 
-    pub(crate) fn show(
-        &mut self,
-        ui: &mut Ui,
-        live: &Arc<SimulationFrame>,
-    ) -> Option<ScopeAction> {
+    pub(crate) fn show(&mut self, ui: &mut Ui, live: &Arc<SimulationFrame>) -> Option<ScopeAction> {
         if self.waiting_for_trigger() {
             ui.label("Waiting for a trigger and a complete sweep…");
             return None;
@@ -1069,8 +865,7 @@ impl TimingView {
         };
         let mut axis_scale = DigitalAxis::new(&frame, &range, use_time);
         if axis_scale.time.is_some()
-            && self.visible_samples.is_none()
-            && self.end.is_none()
+            && self.waveform.is_default_window()
             && let (Some(trigger), Some(span)) = (trigger_time, self.acquisition.digital_time_span)
         {
             let fraction = self.acquisition.trigger.pretrigger as f64 * 0.01;
@@ -1096,7 +891,7 @@ impl TimingView {
             })
             .on_hover_text(CURSOR_HELP);
         let cursor_label = |name, index| format!("{name} #{}", first + index as u64);
-        let [a, b] = self.markers;
+        let [a, b] = self.markers();
         let measurement = match (a, b) {
             (Some(a), Some(b)) => Some((
                 if axis_scale.time.is_some() {
@@ -1249,8 +1044,8 @@ impl TimingView {
                 let hover = response
                     .hover_pos()
                     .map(|pos| axis_scale.index_at(plot, pos));
-                let value_at = self.markers[0]
-                    .or(self.markers[1])
+                let value_at = self.markers()[0]
+                    .or(self.markers()[1])
                     .or(hover_index)
                     .unwrap_or(range.end - 1);
                 let value = frame.trace[value_at][column];
@@ -1585,14 +1380,7 @@ fn draw_trace(
             start = end;
         }
     } else {
-        let mut previous = None;
-        let mut start = range.start;
-        for end in range.start + 1..=range.end {
-            let signal = value(start);
-            if end < range.end && value(end) == signal {
-                continue;
-            }
-            let x = x_at(start);
+        paint_steps(painter, range.clone(), x_at, value, |signal| {
             let y = match signal {
                 Signal::Bits(0, _) => plot.bottom() - 6.0,
                 Signal::Bits(_, _) => plot.top() + 6.0,
@@ -1602,13 +1390,8 @@ fn draw_trace(
                 trace_width,
                 paint::signal_color(signal).gamma_multiply(opacity),
             );
-            if let Some(old_y) = previous {
-                painter.line_segment([pos2(x, old_y), pos2(x, y)], stroke);
-            }
-            painter.hline(x..=x_at(end), y, stroke);
-            previous = Some(y);
-            start = end;
-        }
+            (y, stroke)
+        });
     }
 }
 
