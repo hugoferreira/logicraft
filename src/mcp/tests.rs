@@ -292,7 +292,11 @@ fn stdio_can_edit_and_step_before_constructing_a_workbench() {
         quit_exit_spawned: false,
     };
     let ctx = Context::default();
-    let env = crate::workbench::mcp::Env { ctx: &ctx, gpu: None, headless: true };
+    let env = crate::workbench::mcp::Env {
+        ctx: &ctx,
+        gpu: None,
+        headless: true,
+    };
     let mut workbench = Workbench::headless(&ctx, None);
     let body = |reply: Value| {
         assert_ne!(reply["isError"], true, "{reply}");
@@ -322,12 +326,18 @@ fn stdio_can_edit_and_step_before_constructing_a_workbench() {
     let mut replacement: Value =
         serde_json::from_str(original["document"].as_str().unwrap()).unwrap();
     replacement["components"][4]["label"] = json!("Checked sum");
-    assert_eq!(call("replace_circuit", json!({"document": replacement}))["components"], 6);
+    assert_eq!(
+        call("replace_circuit", json!({"document": replacement}))["components"],
+        6
+    );
     assert_eq!(call("step", json!({"count": 1}))["sample_current"], true);
     assert_eq!(call("undo", json!({}))["steps"], 1);
     assert_eq!(call("get_circuit", json!({"document": true})), original);
     assert_eq!(call("redo", json!({}))["steps"], 1);
-    assert_eq!(call("get_circuit", json!({}))["components"][4]["label"], "Checked sum");
+    assert_eq!(
+        call("get_circuit", json!({}))["components"][4]["label"],
+        "Checked sum"
+    );
     assert!(transport.presentation.is_none());
 
     let status = transport.call("get_status", &json!({}));

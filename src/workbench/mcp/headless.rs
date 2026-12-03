@@ -5,7 +5,7 @@ use super::{
     Args, Reply, SETTLE_TIMEOUT, confirm_dirty, get_circuit, index_or, json_result, required_text,
 };
 use crate::examples::Example;
-use crate::import::{Format, Report};
+use crate::import::Format;
 use crate::runtime::DEFAULT_DIGITAL_KERNEL;
 use crate::workbench::{Workbench, document::file_title};
 use eframe::egui::Context;
@@ -19,6 +19,7 @@ pub(crate) struct HeadlessSession {
     title: String,
     path: Option<PathBuf>,
     notice: Option<String>,
+    import_report: Option<(&'static str, Vec<String>)>,
     running: bool,
     clear_selection: bool,
     opened_document: bool,
@@ -32,6 +33,7 @@ impl HeadlessSession {
             title: example.title().into(),
             path: None,
             notice: None,
+            import_report: None,
             running: true,
             clear_selection: false,
             opened_document: false,
@@ -44,12 +46,15 @@ impl HeadlessSession {
         headless
     }
 
-    fn open(&mut self, path: PathBuf) -> Result<(Format, Report), String> {
+    fn open(&mut self, path: PathBuf) -> Result<Format, String> {
         let (format, report) = self.session.open(&path)?;
         self.title = file_title(&path);
         self.path = (format == Format::Native).then_some(path);
         self.opened_document = true;
         self.clear_selection = true;
+        let lines = report.lines();
+        self.import_report =
+            (format != Format::Native && !lines.is_empty()).then_some((format.name(), lines));
         let unsupported = self.session.circuit().unsupported();
         self.notice = if format != Format::Native {
             Some(format!(
@@ -61,7 +66,7 @@ impl HeadlessSession {
                 format!("{unsupported} unsupported part(s) or settings. Results may be incomplete.")
             })
         };
-        Ok((format, report))
+        Ok(format)
     }
 
     pub(crate) fn document(&self) -> String {
@@ -73,6 +78,7 @@ impl HeadlessSession {
         editor.title = self.title;
         editor.path = self.path;
         editor.notice = self.notice;
+        editor.import_report = self.import_report;
         editor.running = self.running;
         if self.opened_document {
             editor.example = None;
@@ -114,8 +120,13 @@ impl HeadlessSession {
     fn open_tool(&mut self, a: &Args) -> Reply {
         confirm_dirty(self.session.document().dirty(), &self.title, a)?;
         let path = PathBuf::from(required_text(a, "path")?);
-        let (format, report) = self.open(path)?;
+        let format = self.open(path)?;
         let circuit = self.session.circuit();
+        let report = self
+            .import_report
+            .as_ref()
+            .map(|(_, lines)| lines.as_slice())
+            .unwrap_or_default();
         Ok(json!({
             "title": self.title,
             "format": format.name(),
@@ -123,7 +134,7 @@ impl HeadlessSession {
             "components": circuit.nodes.len(),
             "wires": circuit.wires.len(),
             "sample_current": self.session.current_frame(SETTLE_TIMEOUT).is_some(),
-            "import_report": if format == Format::Native { Vec::new() } else { report.lines() },
+            "import_report": report,
             "notice": self.notice,
         }))
     }
@@ -161,5 +172,30 @@ impl HeadlessSession {
         );
         result["steps"] = json!(count);
         Ok(result)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Context, HeadlessSession, json};
+    use logicraft_test_support::TestFiles;
+
+    #[test]
+    fn import_report_survives_attaching_a_presentation() {
+        let files = TestFiles::default();
+        let path = files.write(
+            "diac.txt",
+            "$ 1 5.0E-6 10 50 5.0\n203 0 0 64 0 0 500 1e8 30 0.01\n",
+        );
+        let mut session = HeadlessSession::new(None);
+        let args = json!({"path": path});
+        let reply = session.open_tool(args.as_object().unwrap()).unwrap();
+        let lines = reply["import_report"].as_array().unwrap();
+        assert_eq!(lines.len(), 1);
+
+        let editor = session.present(&Context::default());
+        let (format, report) = editor.import_report.unwrap();
+        assert_eq!(format, "CircuitJS1");
+        assert_eq!(json!(report), reply["import_report"]);
     }
 }

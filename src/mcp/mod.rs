@@ -1,7 +1,9 @@
 //! Model Context Protocol transports for the workbench tools: a session
 //! without a window over stdio, and the open window over loopback HTTP.
 use crate::workbench::Workbench;
-use crate::workbench::mcp::{Env, Gpu, HeadlessSession, INSTRUCTIONS, MAX_WAIT_MS, QUIT_DELAY, definitions, tool_definition};
+use crate::workbench::mcp::{
+    Env, Gpu, HeadlessSession, INSTRUCTIONS, MAX_WAIT_MS, QUIT_DELAY, definitions, tool_definition,
+};
 use eframe::egui::Context;
 use eframe::egui_wgpu::wgpu;
 use serde_json::{Value, json};
@@ -146,10 +148,18 @@ impl Tools for Headless {
         };
         let (editor, ctx) = self.presentation.get_or_insert_with(|| {
             let ctx = Context::default();
-            let editor = self.core.take().expect("headless session is initialized").present(&ctx);
+            let editor = self
+                .core
+                .take()
+                .expect("headless session is initialized")
+                .present(&ctx);
             (editor, ctx)
         });
-        let env = Env { ctx, gpu, headless: true };
+        let env = Env {
+            ctx,
+            gpu,
+            headless: true,
+        };
         let result = editor.mcp_call_with_content(&env, name, args, structured);
         if editor.mcp_quit_armed() && !self.quit_exit_spawned {
             // The transport writes the reply after this returns. Give it
