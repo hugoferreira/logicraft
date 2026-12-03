@@ -1,17 +1,13 @@
 //! Author a digital schematic from a named terminal graph.
 
-mod placement;
-mod search;
-mod wiring;
-
 use super::{Args, Reply, index_or, point, text};
 use crate::circuit::{Circuit, GRID, Node};
 use crate::workbench::{Workbench, lint};
-use placement::{Gaps, LayoutPart};
-use search::{Blocked, Draft};
+use logicraft_schematic::author::{
+    self, Blocked, Draft, Gaps, LayoutPart, NetIntent, PinChoice, TerminalIntent,
+};
 use serde_json::{Value, json};
 use std::collections::HashMap;
-use wiring::NetGraph;
 
 struct Parts {
     nodes: Vec<Node>,
@@ -48,7 +44,11 @@ impl Workbench {
             .get("nets")
             .and_then(Value::as_array)
             .ok_or("Provide an array of named nets.")?;
-        let graph = NetGraph::read(&draft, entries, &ids, declared)?;
+        let nets = read_nets(&draft, &ids, declared)?;
+        let component_ids: Vec<_> = entries
+            .iter()
+            .map(|entry| entry["id"].as_str().unwrap())
+            .collect();
         let gaps = Gaps {
             column: spacing(args, "column_gap", 5)?,
             row: spacing(args, "row_gap", 5)?,
@@ -58,7 +58,8 @@ impl Workbench {
         } else {
             10 * GRID
         };
-        let Draft { circuit, review } = search::build(draft, &layout, &graph, gaps, fallback_gap)?;
+        let Draft { circuit, review } =
+            author::plan(draft, &layout, &component_ids, &nets, gaps, fallback_gap)?;
         let positions: Vec<_> = entries.iter().zip(&circuit.nodes).enumerate()
             .map(|(index, (entry, node))| {
                 json!({"id":entry["id"],"index":index,"at":[node.pos.0,node.pos.1]})
@@ -136,6 +137,56 @@ impl Workbench {
         }
         Ok(Parts { nodes, layout, ids })
     }
+}
+
+fn read_nets(
+    circuit: &Circuit,
+    ids: &HashMap<String, usize>,
+    declared: &[Value],
+) -> Result<Vec<NetIntent>, String> {
+    declared
+        .iter()
+        .map(|entry| {
+            let id = entry
+                .get("id")
+                .and_then(Value::as_str)
+                .filter(|id| !id.trim().is_empty())
+                .ok_or("Each net needs a nonempty id.")?;
+            let pins = entry
+                .get("pins")
+                .and_then(Value::as_array)
+                .filter(|pins| pins.len() >= 2)
+                .ok_or_else(|| format!("Net `{id}` needs at least two terminals."))?;
+            let pins = pins
+                .iter()
+                .map(|pin| {
+                    let name = pin
+                        .get("component")
+                        .and_then(Value::as_str)
+                        .ok_or("A terminal needs a component id.")?;
+                    let &component = ids
+                        .get(name)
+                        .ok_or_else(|| format!("No declared component `{name}`."))?;
+                    let pin = if pin.get("pin").and_then(Value::as_str) == Some("auto")
+                        && circuit.nodes[component].kind.has_interchangeable_inputs()
+                    {
+                        PinChoice::Interchangeable
+                    } else {
+                        PinChoice::Fixed(super::netlist::pin_number(
+                            circuit,
+                            component,
+                            pin.get("pin"),
+                        )?)
+                    };
+                    Ok(TerminalIntent { component, pin })
+                })
+                .collect::<Result<_, String>>()?;
+            Ok(NetIntent {
+                id: id.to_owned(),
+                pins,
+            })
+        })
+        .collect()
 }
 
 /// Blocked drafts predate the severity field in routed-draft findings.

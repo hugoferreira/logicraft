@@ -1,10 +1,10 @@
 //! Pin allocation, wire routing, and terminal partition validation.
 
-use crate::circuit::topology::{Connectivity, ExpandedCircuit, ROOT_SCOPE};
-use crate::circuit::{Circuit, GRID, Kind, Node, Point, Wire};
-use crate::workbench::routing;
+use super::{NetIntent, PinChoice};
+use crate::routing;
+use logicraft_circuit::circuit::topology::{Connectivity, ExpandedCircuit, ROOT_SCOPE};
+use logicraft_circuit::circuit::{Circuit, GRID, Kind, Node, Point, Wire};
 use logicraft_circuit::connections::NetGroups;
-use serde_json::Value;
 use std::collections::{BTreeSet, HashMap};
 
 pub(super) type Terminal = (usize, usize);
@@ -45,52 +45,60 @@ pub(super) struct NetGraph {
 }
 
 impl NetGraph {
-    pub(super) fn read(
+    pub(super) fn new(
         circuit: &Circuit,
-        components: &[Value],
-        ids: &HashMap<String, usize>,
-        declared: &[Value],
+        components: &[&str],
+        declared: &[NetIntent],
     ) -> Result<Self, String> {
         let mut names = BTreeSet::new();
         let mut assignments = HashMap::new();
         let mut pending = Vec::with_capacity(declared.len());
         let mut automatic = vec![Vec::new(); circuit.nodes.len()];
+        let pin_counts: Vec<_> = circuit
+            .nodes
+            .iter()
+            .map(|node| node.positioned_pins().count())
+            .collect();
         for (index, entry) in declared.iter().enumerate() {
-            let id = entry
-                .get("id")
-                .and_then(Value::as_str)
-                .filter(|id| !id.trim().is_empty())
-                .ok_or("Each net needs a nonempty id.")?;
+            let id = entry.id.as_str();
+            if id.trim().is_empty() {
+                return Err("Each net needs a nonempty id.".into());
+            }
             if !names.insert(id) {
                 return Err(format!("Duplicate net id `{id}`."));
             }
-            let pins = entry
-                .get("pins")
-                .and_then(Value::as_array)
-                .filter(|pins| pins.len() >= 2)
-                .ok_or_else(|| format!("Net `{id}` needs at least two terminals."))?;
-            let terminals = pins
+            if entry.pins.len() < 2 {
+                return Err(format!("Net `{id}` needs at least two terminals."));
+            }
+            let terminals = entry
+                .pins
                 .iter()
                 .enumerate()
-                .map(|(slot, pin)| {
-                    let name = pin
-                        .get("component")
-                        .and_then(Value::as_str)
-                        .ok_or("A terminal needs a component id.")?;
-                    let &component = ids
-                        .get(name)
-                        .ok_or_else(|| format!("No declared component `{name}`."))?;
-                    if pin.get("pin").and_then(Value::as_str) == Some("auto")
-                        && circuit.nodes[component].kind.has_interchangeable_inputs()
-                    {
-                        automatic[component].push((index, slot));
-                        return Ok(RequestedTerminal {
-                            component,
-                            pin: None,
-                        });
-                    }
-                    let pin =
-                        super::super::netlist::pin_number(circuit, component, pin.get("pin"))?;
+                .map(|(slot, terminal)| {
+                    let component = terminal.component;
+                    let node = circuit
+                        .nodes
+                        .get(component)
+                        .ok_or_else(|| format!("No declared component {component}."))?;
+                    let name = components[component];
+                    let pin = match terminal.pin {
+                        PinChoice::Interchangeable if node.kind.has_interchangeable_inputs() => {
+                            automatic[component].push((index, slot));
+                            return Ok(RequestedTerminal {
+                                component,
+                                pin: None,
+                            });
+                        }
+                        PinChoice::Interchangeable => {
+                            return Err(format!(
+                                "Component {name:?} has no interchangeable inputs."
+                            ));
+                        }
+                        PinChoice::Fixed(pin) if pin < pin_counts[component] => pin,
+                        PinChoice::Fixed(pin) => {
+                            return Err(format!("Component {name:?} has no pin {pin}."));
+                        }
+                    };
                     if assignments.insert((component, pin), index).is_some() {
                         return Err(format!(
                             "Terminal {pin} of `{name}` appears more than once."
@@ -118,9 +126,9 @@ impl NetGraph {
                 .map(|(index, _)| index)
                 .collect();
             if requested.len() > available.len() {
-                let name = &components[component]["id"];
+                let name = components[component];
                 return Err(format!(
-                    "Component {name} has too few free interchangeable inputs."
+                    "Component {name:?} has too few free interchangeable inputs."
                 ));
             }
             for (&(net, slot), pin) in requested.iter().zip(available) {
@@ -320,7 +328,7 @@ pub(super) fn verify_nets(circuit: &Circuit, assignments: &Assignments) -> Resul
 #[cfg(test)]
 mod tests {
     use super::{Assignments, verify_nets};
-    use crate::circuit::{Circuit, Kind, Node, Point, Wire};
+    use logicraft_circuit::circuit::{Circuit, Kind, Node, Point, Wire};
 
     #[test]
     fn tunnel_aliases_compose_without_masking_a_short_or_disconnect() {

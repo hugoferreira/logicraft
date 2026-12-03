@@ -1,14 +1,14 @@
 //! Column placement and connector alignment for authored schematics.
 
 use super::wiring::{Net, output, terminal};
-use crate::circuit::{Circuit, GRID, Kind, Node, Point};
-use crate::workbench::{lint, routing};
+use crate::{lint, routing};
+use logicraft_circuit::circuit::{Circuit, GRID, Kind, Node, Point};
 use std::collections::{BTreeMap, BTreeSet, HashMap, VecDeque};
 
-pub(super) struct LayoutPart {
-    pub(super) exact: Option<Point>,
-    pub(super) column: Option<usize>,
-    pub(super) row: Option<usize>,
+pub struct LayoutPart {
+    pub exact: Option<Point>,
+    pub column: Option<usize>,
+    pub row: Option<usize>,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -19,9 +19,9 @@ pub(super) enum Placement {
 }
 
 #[derive(Clone, Copy)]
-pub(super) struct Gaps {
-    pub(super) column: i32,
-    pub(super) row: i32,
+pub struct Gaps {
+    pub column: i32,
+    pub row: i32,
 }
 
 /// Layer the acyclic part of the graph by signal flow. Cycles retain their

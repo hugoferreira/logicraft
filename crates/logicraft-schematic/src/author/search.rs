@@ -2,24 +2,24 @@
 
 use super::placement::{Gaps, LayoutPart, Placement, place};
 use super::wiring::{Net, NetGraph, route_nets, terminal, verify_nets};
-use crate::circuit::{Circuit, GRID};
-use crate::workbench::{lint, routing};
+use crate::{lint, routing};
+use logicraft_circuit::circuit::{Circuit, GRID};
 use routing::RoutePriority;
 
-pub(super) struct Draft {
-    pub(super) circuit: Circuit,
-    pub(super) review: Result<Review, Blocked>,
+pub struct Draft {
+    pub circuit: Circuit,
+    pub review: Result<Review, Blocked>,
 }
 
-pub(super) enum Blocked {
+pub enum Blocked {
     Placement(lint::Finding),
     Net(String),
 }
 
-pub(super) struct Review {
-    pub(super) net_mismatch: Option<String>,
-    pub(super) findings: Vec<lint::Finding>,
-    pub(super) metrics: lint::Metrics,
+pub struct Review {
+    pub net_mismatch: Option<String>,
+    pub findings: Vec<lint::Finding>,
+    pub metrics: lint::Metrics,
 }
 
 pub(super) fn build(
