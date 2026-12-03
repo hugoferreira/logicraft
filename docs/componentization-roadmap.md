@@ -1,11 +1,20 @@
 # Componentization roadmap
 
 Extract reusable UI, schematic planning, and document and session operations
-in six reviewable milestones. Start with the UI controls and document state
-on `developer`. The schematic milestones can stack on
+in six reviewable milestones. The UI stack starts on `developer`, and the
+schematic stack starts on
 [PR #155](https://github.com/hugoferreira/logicraft/pull/155) while it is open.
 Each milestone has its own commit and PR. A dependent PR targets the branch
 that supplies its prerequisite until that prerequisite reaches `developer`.
+
+| Milestone | Pull request | Review base |
+| --- | --- | --- |
+| 1. Reusable UI controls | [#157](https://github.com/hugoferreira/logicraft/pull/157) | `developer` |
+| 2. Reusable waveform viewer | [#159](https://github.com/hugoferreira/logicraft/pull/159) | Milestone 1 |
+| 3. Headless schematic geometry and routing | [#158](https://github.com/hugoferreira/logicraft/pull/158) | PR #155 |
+| 4. Arrangement and authoring planners | [#160](https://github.com/hugoferreira/logicraft/pull/160) | Milestone 3 |
+| 5. Document state and transactions | [#161](https://github.com/hugoferreira/logicraft/pull/161) | Milestone 4 |
+| 6. Headless session | [#162](https://github.com/hugoferreira/logicraft/pull/162) | Milestone 5 |
 
 ## 1. Reusable UI controls
 
@@ -59,7 +68,8 @@ timings. A validated apply has one undo step.
 
 ## 5. Document state and transactions
 
-Start as an application module based on `developer`. Give one object
+Start as an application module, stacked on milestone 4 to exercise its
+checked drafts against document state. Give one object
 ownership of the current circuit, saved baseline, revision, edit history,
 and definition replacement records. Return typed edit effects for tab
 reconciliation and runtime rebuilds. Move callers without changing file
