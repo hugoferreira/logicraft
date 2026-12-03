@@ -339,7 +339,7 @@ fn build_catalog() -> Vec<Value> {
                         "pin":{"description":"Pin name or index. Omit for a one-pin component."},
                     }), &["component"])),
                 }), &["id","pins"])),
-                "column_gap":integer("Gap between columns in grid steps, default 10"),
+                "column_gap":integer("Minimum gap between columns in grid steps, default 5"),
                 "row_gap":integer("Gap between rows in grid steps, default 5"),
                 "discard_changes":boolean(DISCARD),
                 "expected_revision":string("Apply the verified draft only if previewed at this revision"),
