@@ -302,7 +302,7 @@ fn requested_previews_reveal_and_persist_in_the_inspector_without_editing() {
     );
     assert!(matches!(session.editor.selected, Some(Selected::Node(1))));
     assert_eq!(session.editor.mcp_document(), original);
-    assert_eq!(session.editor.document.undo_len(), 0);
+    assert_eq!(session.editor.session.document().undo_len(), 0);
     assert!(!session.editor.dirty());
 }
 

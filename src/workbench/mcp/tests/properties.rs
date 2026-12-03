@@ -676,9 +676,9 @@ proptest! {
         let mut session = Session::new();
         let original = session.editor.circuit().clone();
         for edit in &edits {
-            let before = session.editor.document.undo_len();
+            let before = session.editor.session.document().undo_len();
             let result = apply(&mut session, edit);
-            let steps = session.editor.document.undo_len() - before;
+            let steps = session.editor.session.document().undo_len() - before;
             prop_assert!(steps <= 1, "{edit:?} took {steps} history steps: {result}");
             if result["isError"] == true {
                 prop_assert_eq!(steps, 0, "{:?} failed after editing: {}", edit, result);

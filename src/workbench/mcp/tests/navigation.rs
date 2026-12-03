@@ -60,7 +60,7 @@ fn select_all_uses_the_resulting_view_and_preserves_its_tool_and_document() {
         root_selection["selection"]
     );
     assert!(!session.editor.dirty());
-    assert_eq!(session.editor.document.undo_len(), 0);
+    assert_eq!(session.editor.session.document().undo_len(), 0);
 }
 
 #[test]
@@ -92,7 +92,7 @@ fn finder_matches_labels_and_types_and_focuses_the_window_result() {
     assert_eq!(empty["count"], 0);
     assert_eq!(empty["matches"], json!([]));
 
-    let history = agent.editor.document.undo_len();
+    let history = agent.editor.session.document().undo_len();
     person.editor.center_node(4);
     agent.editor.open_finder();
     let focused = agent.call("set_view", json!({"focus_component":4}));
@@ -102,7 +102,7 @@ fn finder_matches_labels_and_types_and_focuses_the_window_result() {
     assert_eq!(agent.editor.fit, person.editor.fit);
     assert_eq!(agent.editor.signals_tab, person.editor.signals_tab);
     assert!(agent.editor.finder.is_none());
-    assert_eq!(agent.editor.document.undo_len(), history);
+    assert_eq!(agent.editor.session.document().undo_len(), history);
 
     let before = agent.editor.pan;
     let error = agent.error("set_view", json!({"focus_component":80}));
@@ -308,7 +308,7 @@ fn list_issues_reports_the_active_nested_instances_components_and_nets() {
     session.call("set_view", json!({"tab": 0}));
     assert_eq!(session.call("list_issues", json!({})), parent);
     assert_eq!(session.editor.mcp_document(), before);
-    assert_eq!(session.editor.document.undo_len(), 0);
+    assert_eq!(session.editor.session.document().undo_len(), 0);
 }
 
 #[test]
@@ -451,7 +451,7 @@ fn tabs_can_duplicate_and_close_background_views_like_the_window() {
         );
     }
     let circuit = agent.editor.circuit().clone();
-    let history = agent.editor.document.undo_len();
+    let history = agent.editor.session.document().undo_len();
     let source_pan = agent.editor.pan;
     let initial = agent.call("view_tabs", json!({}));
     assert_eq!(initial, json!({"active": 0, "titles": ["Circuit"]}));
@@ -509,7 +509,7 @@ fn tabs_can_duplicate_and_close_background_views_like_the_window() {
         person.call("set_view", json!({}))
     );
     assert_eq!(*agent.editor.circuit(), circuit);
-    assert_eq!(agent.editor.document.undo_len(), history);
+    assert_eq!(agent.editor.session.document().undo_len(), history);
 }
 
 #[test]

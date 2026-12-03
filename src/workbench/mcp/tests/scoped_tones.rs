@@ -109,7 +109,7 @@ fn mcp_hold_release_and_tap_play_pwm_only_in_the_active_instance() {
     session.editor.advance_clocks(0.060);
     assert_eq!(output(&mut session), 1);
     assert_eq!(session.editor.mcp_document(), document);
-    assert_eq!(session.editor.document.undo_len(), 0);
+    assert_eq!(session.editor.session.document().undo_len(), 0);
     assert!(!session.editor.dirty());
 }
 

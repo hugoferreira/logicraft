@@ -102,7 +102,7 @@ fn mcp_pulses_internal_clocks_without_taking_over_public_inputs() {
     let stepped_back = session.call("press", json!({"component": 0}));
     assert_eq!(stepped_back["value"]["value"], 0);
     assert_eq!(session.editor.mcp_document(), document);
-    assert_eq!(session.editor.document.undo_len(), 0);
+    assert_eq!(session.editor.session.document().undo_len(), 0);
     assert!(!session.editor.dirty());
 }
 
@@ -225,7 +225,7 @@ fn selected_clock_edges_get_separate_scope_timestamps() {
     session.call("add_components", json!({"components": [
         {"kind": "clock", "at": [0, 0], "realtime": false},
     ]}));
-    session.editor.runtime = crate::runtime::Runtime::spawn(
+    *session.editor.session.runtime_mut() = crate::runtime::Runtime::spawn(
         session.editor.circuit().clone(), false, || {},
     );
     session.call("scope_configure", json!({"open": true}));

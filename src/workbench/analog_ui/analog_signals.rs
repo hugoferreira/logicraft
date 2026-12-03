@@ -173,7 +173,7 @@ impl Workbench {
     }
 
     pub(super) fn analog_signal_list(&mut self, ui: &mut Ui) {
-        let revision = self.runtime.revision();
+        let revision = self.session.runtime().revision();
         let live = self.sample.analog.clone();
         let nets = live.as_ref().map(|sample| sample.voltage_nodes());
         if !self

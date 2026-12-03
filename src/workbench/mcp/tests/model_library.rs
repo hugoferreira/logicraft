@@ -43,7 +43,7 @@ fn snapshots_revisions_and_undo_preserve_effective_model_settings() {
         ]}),
     );
     let initial = session.editor.circuit().clone();
-    let history = session.editor.document.undo_len();
+    let history = session.editor.session.document().undo_len();
     session.call(TOOL, json!({"action":"create", "library":"Bench"}));
     let saved = session.call(
         TOOL,
@@ -53,7 +53,7 @@ fn snapshots_revisions_and_undo_preserve_effective_model_settings() {
     assert!(id >= 256);
     assert_eq!(saved["preset"]["revision"], 1);
     assert_eq!(*session.editor.circuit(), initial);
-    assert_eq!(session.editor.document.undo_len(), history);
+    assert_eq!(session.editor.session.document().undo_len(), history);
 
     let apply = json!({"action":"apply_preset", "library":"Bench", "family":"opAmp", "preset_id":id, "component":0});
     let applied = session.call(TOOL, apply.clone());
@@ -63,7 +63,7 @@ fn snapshots_revisions_and_undo_preserve_effective_model_settings() {
     let settings = Model::OpAmp(from_first_revision.nodes[0].analog.op_amp());
     assert_eq!(settings.write("From part"), saved["preset"]);
     assert_eq!(session.call(TOOL, apply.clone())["changed"], false);
-    assert_eq!(session.editor.document.undo_len(), history + 1);
+    assert_eq!(session.editor.session.document().undo_len(), history + 1);
 
     let revised = session.call(
         TOOL,
@@ -88,7 +88,7 @@ fn snapshots_revisions_and_undo_preserve_effective_model_settings() {
     incompatible["component"] = json!(1);
     assert!(session.error(TOOL, incompatible).contains("family"));
     assert_eq!(*session.editor.circuit(), applied_revision);
-    assert_eq!(session.editor.document.undo_len(), history + 2);
+    assert_eq!(session.editor.session.document().undo_len(), history + 2);
     session.call("undo", json!({"steps":2}));
     assert_eq!(*session.editor.circuit(), initial);
     session.call("redo", json!({"steps":2}));

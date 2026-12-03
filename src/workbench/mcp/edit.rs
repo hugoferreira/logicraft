@@ -21,7 +21,6 @@ use crate::workbench::{
 };
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, HashSet};
-use std::hash::{DefaultHasher, Hash, Hasher};
 use std::path::Path;
 use std::sync::Arc;
 
@@ -207,7 +206,7 @@ impl Workbench {
                 let (circuit, index) = draft.finish(name, &names)?;
                 self.publish_extraction(circuit, index);
                 self.settle();
-                Ok(self.component_value(self.circuit(), index, false))
+                Ok(super::component_value(self.circuit(), index, false))
             }
             "edit" => {
                 let module = match (
@@ -252,7 +251,7 @@ impl Workbench {
                     self.circuit().nodes.len(),
                 )?;
                 self.make_definition_unique(index)?;
-                Ok(self.component_value(self.circuit(), index, false))
+                Ok(super::component_value(self.circuit(), index, false))
             }
             "remove_definition" => {
                 self.root_editable()?;
@@ -308,7 +307,7 @@ impl Workbench {
         Ok(json!({
             "definition": name,
             "ports": module_ports(&module),
-            "instance": index.map(|index| self.component_value(self.circuit(), index, false)),
+            "instance": index.map(|index| super::component_value(self.circuit(), index, false)),
         }))
     }
 
@@ -373,7 +372,7 @@ impl Workbench {
         self.edit_node(index, replacement);
         self.property = None;
         self.settle();
-        let mut value = self.component_value(&self.circuit().clone(), index, false);
+        let mut value = super::component_value(self.circuit(), index, false);
         value["changed"] = json!(changed);
         Ok(value)
     }
@@ -636,7 +635,7 @@ impl Workbench {
         }
         let applied = safe && !preview && changed != 0;
         if applied {
-            self.apply_arrangement(draft);
+            self.apply_arrangement(draft, text(a, "expected_revision")?)?;
             self.settle();
         }
         reply["safe_to_apply"] = json!(safe);
@@ -685,7 +684,7 @@ impl Workbench {
             self.apply_wiring_preset(a, action)?
         };
         self.settle();
-        Ok(self.component_value(self.circuit(), component, true))
+        Ok(super::component_value(self.circuit(), component, true))
     }
 
     fn apply_wiring_preset(&mut self, a: &Args, action: &str) -> Result<usize, String> {
@@ -1009,10 +1008,7 @@ impl Workbench {
     }
 
     pub(super) fn document_revision(&self) -> String {
-        let mut hash = DefaultHasher::new();
-        self.runtime.revision().hash(&mut hash);
-        self.circuit().to_json().hash(&mut hash);
-        format!("{:016x}", hash.finish())
+        self.session.preview_revision()
     }
 
     pub(super) fn tool_reroute(&mut self, a: &Args) -> Reply {
@@ -1099,22 +1095,11 @@ impl Workbench {
 
     pub(super) fn tool_replace_circuit(&mut self, a: &Args) -> Reply {
         self.root_editable()?;
-        let document = native_document(a)?;
-        let replacement =
-            crate::format::decode_replacement(&document, self.path.as_deref(), self.circuit())?;
-        if replacement.analog.is_some() != self.circuit().analog.is_some() {
-            return Err(
-                "The document has the other simulation domain. Use new_circuit first.".into(),
-            );
-        }
+        let replacement = replacement_circuit(a, self.path.as_deref(), self.circuit())?;
         self.select(None);
-        self.edit(|circuit| *circuit = replacement);
+        self.apply_document_draft(replacement, None)?;
         self.settle();
-        Ok(json!({
-            "components": self.circuit().nodes.len(),
-            "wires": self.circuit().wires.len(),
-            "unsupported_parts": self.circuit().unsupported(),
-        }))
+        Ok(replacement_reply(self.circuit()))
     }
 
     pub(super) fn tool_chip_layout(&mut self, a: &Args) -> Reply {
@@ -1204,9 +1189,9 @@ impl Workbench {
         let mut done = 0;
         for _ in 0..steps {
             let available = if redo {
-                self.document.can_redo()
+                self.session.document().can_redo()
             } else {
-                self.document.can_undo()
+                self.session.document().can_undo()
             };
             if !available {
                 break;
@@ -1215,14 +1200,7 @@ impl Workbench {
             done += 1;
         }
         self.settle();
-        Ok(json!({
-            "steps": done,
-            "components": self.circuit().nodes.len(),
-            "wires": self.circuit().wires.len(),
-            "can_undo": self.document.can_undo(),
-            "can_redo": self.document.can_redo(),
-            "unsaved_changes": self.dirty(),
-        }))
+        Ok(history_reply(self.session.document(), done))
     }
 }
 
@@ -1545,4 +1523,36 @@ fn route_diagnostics(
         "pins": finding.pins, "wires": finding.wires, "message": finding.issue.message(),
     })));
     diagnostics
+}
+
+pub(super) fn history_reply(document: &logicraft_session::Document, done: usize) -> Value {
+    json!({
+        "steps": done,
+        "components": document.circuit().nodes.len(),
+        "wires": document.circuit().wires.len(),
+        "can_undo": document.can_undo(),
+        "can_redo": document.can_redo(),
+        "unsaved_changes": document.dirty(),
+    })
+}
+
+pub(super) fn replacement_circuit(
+    a: &Args,
+    path: Option<&std::path::Path>,
+    current: &Circuit,
+) -> Result<Circuit, String> {
+    let document = native_document(a)?;
+    let replacement = crate::format::decode_replacement(&document, path, current)?;
+    if replacement.analog.is_some() != current.analog.is_some() {
+        return Err("The document has the other simulation domain. Use new_circuit first.".into());
+    }
+    Ok(replacement)
+}
+
+pub(super) fn replacement_reply(circuit: &Circuit) -> Value {
+    json!({
+        "components": circuit.nodes.len(),
+        "wires": circuit.wires.len(),
+        "unsupported_parts": circuit.unsupported(),
+    })
 }

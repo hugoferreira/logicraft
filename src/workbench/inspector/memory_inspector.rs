@@ -129,7 +129,7 @@ impl Workbench {
         let path = self
             .module_view()
             .map_or_else(Vec::new, |view| view.path.clone());
-        self.instruction_window = Some((self.runtime.revision(), node.display_label().to_owned()));
+        self.instruction_window = Some((self.session.runtime().revision(), node.display_label().to_owned()));
         self.command(Command::TraceCpu(Some((path, index))));
     }
 
@@ -140,7 +140,7 @@ impl Workbench {
         self.memory_viewer = Some(memory::Viewer::new(
             tab,
             index,
-            self.runtime.revision(),
+            self.session.runtime().revision(),
             node.address_bits,
         ));
     }
@@ -149,7 +149,7 @@ impl Workbench {
         let Some((revision, label)) = &self.instruction_window else {
             return;
         };
-        if *revision != self.runtime.revision() {
+        if *revision != self.session.runtime().revision() {
             self.instruction_window = None;
             self.command(Command::TraceCpu(None));
             return;
@@ -239,7 +239,7 @@ impl Workbench {
         let Some(mut viewer) = self.memory_viewer.take() else {
             return;
         };
-        if self.active_view_id() != viewer.tab || self.runtime.revision() != viewer.revision {
+        if self.active_view_id() != viewer.tab || self.session.runtime().revision() != viewer.revision {
             return;
         }
         let Some(node) = self.visible_circuit().nodes.get(viewer.index) else {
@@ -268,7 +268,7 @@ impl Workbench {
                     *stored = Some(Arc::new(patched));
                     self.edit_node(viewer.index, draft);
                     self.property = None;
-                    viewer.revision = self.runtime.revision();
+                    viewer.revision = self.session.runtime().revision();
                 } else if let Err(error) = self.patch_live_memory(viewer.index, start, image) {
                     self.notice = Some(error);
                 }

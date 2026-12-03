@@ -129,24 +129,9 @@ impl Workbench {
     }
 
     fn simulation_summary(&mut self) -> Value {
-        let sample_current = self.settle();
-        let mut summary = json!({"running": self.running, "sample_current": sample_current});
-        if let Some(settings) = self.circuit().analog {
-            summary["step_ns"] = json!(settings.step_ns);
-            summary["integration"] = json!(integration_id(settings.integration));
-        } else {
-            summary["kernel"] = json!(kernel_id(self.kernel));
-        }
-        if sample_current {
-            summary["updates"] = json!(self.sample.updates);
-            if let Some(sample) = &self.sample.analog {
-                summary["time_s"] = json!(sample.time);
-                summary["solver_error"] = json!(sample.error);
-            } else {
-                summary["oscillating"] = json!(self.sample.signals.oscillating);
-            }
-        }
-        summary
+        let current = self.settle();
+        let sample = current.then_some(self.sample.as_ref());
+        simulation_values(self.circuit(), self.running, self.kernel, sample)
     }
 
     pub(super) fn tool_set_simulation(&mut self, a: &Args) -> Reply {
@@ -243,7 +228,7 @@ impl Workbench {
     }
 
     pub(super) fn tool_step(&mut self, a: &Args) -> Reply {
-        let count = index_or(a, "count", 1)?.clamp(1, MAX_STEPS);
+        let count = step_count(a)?;
         let probes = self.observation(a)?;
         let clock = self.step_clock(a)?;
         let temporary_flow = probes
@@ -1301,4 +1286,34 @@ fn key_for(character: char) -> Option<(egui::Key, egui::Modifiers)> {
         _ => return None,
     };
     Some((key, Modifiers::NONE))
+}
+
+pub(super) fn simulation_values(
+    circuit: &crate::circuit::Circuit,
+    running: bool,
+    kernel: crate::sim::Kernel,
+    sample: Option<&crate::runtime::SimulationFrame>,
+) -> Value {
+    let sample_current = sample.is_some();
+    let mut summary = json!({"running": running, "sample_current": sample_current});
+    if let Some(settings) = circuit.analog {
+        summary["step_ns"] = json!(settings.step_ns);
+        summary["integration"] = json!(integration_id(settings.integration));
+    } else {
+        summary["kernel"] = json!(kernel_id(kernel));
+    }
+    if let Some(frame) = sample {
+        summary["updates"] = json!(frame.updates);
+        if let Some(sample) = &frame.analog {
+            summary["time_s"] = json!(sample.time);
+            summary["solver_error"] = json!(sample.error);
+        } else {
+            summary["oscillating"] = json!(frame.signals.oscillating);
+        }
+    }
+    summary
+}
+
+pub(super) fn step_count(a: &Args) -> Result<usize, String> {
+    Ok(index_or(a, "count", 1)?.clamp(1, MAX_STEPS))
 }

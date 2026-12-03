@@ -195,7 +195,7 @@ fn rotated_rectangle_resizes_from_a_corner_and_keeps_its_style() {
     editor.fit = false;
     editor.zoom = 1.0;
     editor.select(Some(Selected::Node(0)));
-    let revision = editor.runtime.revision();
+    let revision = editor.session.runtime().revision();
     let screen = Rect::from_min_size(Pos2::ZERO, vec2(800.0, 600.0));
     let press = screen.center() + vec2(60.0, -60.0);
     let moved = press + vec2(40.0, -20.0);
@@ -232,8 +232,8 @@ fn rotated_rectangle_resizes_from_a_corner_and_keeps_its_style() {
     assert_eq!(editor.circuit().nodes[0].dimensions, Point(4, 5));
     assert_eq!(editor.circuit().nodes[0].pos, rectangle.pos);
     assert_eq!(editor.circuit().nodes[0].rectangle, rectangle.rectangle);
-    assert_eq!(editor.runtime.revision(), revision);
-    assert_eq!(editor.document.undo_len(), 1);
+    assert_eq!(editor.session.runtime().revision(), revision);
+    assert_eq!(editor.session.document().undo_len(), 1);
     editor.undo(false);
     assert_eq!(editor.circuit().nodes[0], rectangle);
 }
@@ -348,7 +348,7 @@ fn canvas_marquee_moves_connected_parts_and_supports_clipboard_edits() {
     assert_eq!(editor.circuit().nodes[1].pos, Point(0, 80));
     assert_eq!(editor.circuit().nodes[2], circuit.nodes[2]);
     assert_eq!(editor.signal(2), Signal::Bits(1, 1));
-    assert_eq!(editor.document.undo_len(), 1);
+    assert_eq!(editor.session.document().undo_len(), 1);
 
     let moved = editor.circuit().clone();
     let command = egui::Modifiers::COMMAND;
@@ -434,7 +434,7 @@ fn a_part_or_wire_that_an_edit_puts_on_a_wire_is_connected_to_it() {
             "the resting wire end stays as it was"
         );
         assert_eq!(editor.scene.junctions, [(Point(100, 0), 3)]);
-        assert_eq!(editor.document.undo_len(), 1);
+        assert_eq!(editor.session.document().undo_len(), 1);
 
         // Moving a part so that its pin lands on a wire connects it as well.
         editor.edit(|circuit| circuit.nodes.push(Node::new(kind, Point(200, 200), "")));

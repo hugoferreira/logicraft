@@ -19,14 +19,14 @@ fn opening_an_embedded_copy_matches_the_inspector_and_respects_document_guards()
     let instance = extract(&mut person);
     assert_eq!(instance, extract(&mut agent));
     let parent = agent.editor.circuit().clone();
-    let history = agent.editor.document.undo_len();
+    let history = agent.editor.session.document().undo_len();
     let rejected = agent.error(
         "subcircuit",
         json!({"action": "open_document", "component": instance}),
     );
     assert!(rejected.contains("unsaved edits"), "{rejected}");
     assert_eq!(*agent.editor.circuit(), parent);
-    assert_eq!(agent.editor.document.undo_len(), history);
+    assert_eq!(agent.editor.session.document().undo_len(), history);
 
     let opening =
         json!({"action": "open_document", "component": instance, "discard_changes": true});
@@ -162,5 +162,5 @@ fn define_rejects_unresolved_links_without_creating_an_edit() {
     }));
     assert!(error.contains("self-contained"), "{error}");
     assert!(session.editor.circuit().subcircuits.is_empty());
-    assert_eq!(session.editor.document.undo_len(), 0);
+    assert_eq!(session.editor.session.document().undo_len(), 0);
 }

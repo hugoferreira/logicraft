@@ -96,7 +96,7 @@ impl Workbench {
         if applied {
             self.confirm_discard(args)?;
             self.select(None);
-            self.edit(|current| *current = circuit);
+            self.apply_document_draft(circuit, expected)?;
             self.settle();
         }
         let metrics = review.metrics;

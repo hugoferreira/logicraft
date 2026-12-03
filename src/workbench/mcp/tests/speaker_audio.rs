@@ -31,7 +31,7 @@ fn headless_digital_capture_exports_the_running_speaker_and_preserves_history() 
     let path = folder.path().join("speaker.wav");
     std::fs::write(&path, b"previous contents").unwrap();
     let circuit = session.editor.circuit().clone();
-    let history = session.editor.document.undo_len();
+    let history = session.editor.session.document().undo_len();
 
     let absent = session.error("export_audio", json!({"path": path}));
     assert!(absent.contains("No recent speaker audio"), "{absent}");
@@ -56,7 +56,7 @@ fn headless_digital_capture_exports_the_running_speaker_and_preserves_history() 
     );
     assert_eq!(
         wav,
-        session.editor.runtime.audio_monitor().recent_wav().unwrap()
+        session.editor.session.runtime().audio_monitor().recent_wav().unwrap()
     );
     let pcm = samples(&wav);
     assert!(pcm.len().abs_diff(2_400) <= 1);
@@ -72,7 +72,7 @@ fn headless_digital_capture_exports_the_running_speaker_and_preserves_history() 
     session.call("export_audio", json!({"path": path}));
     assert_eq!(std::fs::read(&path).unwrap(), wav);
     assert_eq!(*session.editor.circuit(), circuit);
-    assert_eq!(session.editor.document.undo_len(), history);
+    assert_eq!(session.editor.session.document().undo_len(), history);
     assert!(!session.editor.dirty());
 }
 

@@ -14,7 +14,7 @@ mod workspace;
 #[cfg(test)]
 mod tests;
 
-pub(super) use super::document_state::DefinitionRevision;
+pub(super) use logicraft_session::DefinitionRevision;
 pub(super) use definitions::DefinitionUse;
 use definitions::{definition_usage, embedded_definitions, instance_count};
 pub(super) use workspace::{

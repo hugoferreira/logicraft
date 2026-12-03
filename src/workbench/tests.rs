@@ -120,11 +120,11 @@ fn automatic_counter_keeps_its_clock_phase_through_pause_and_resume(
     assert_eq!(editor.advance_clocks(0.5), Some(0.5));
     assert_eq!(editor.signal(output), Signal::Bits(1, 4));
 
-    editor.runtime.set_time(0.75);
+    editor.session.runtime_mut().set_time(0.75);
     editor.toggle_run();
     assert_eq!(editor.advance_clocks(10.0), None);
     assert_eq!(editor.signal(output), Signal::Bits(1, 4));
-    editor.runtime.set_time(10.0);
+    editor.session.runtime_mut().set_time(10.0);
     editor.toggle_run();
     assert_eq!(editor.advance_clocks(10.0), Some(0.25));
     assert_eq!(editor.advance_clocks(10.25), Some(0.5));
@@ -281,11 +281,11 @@ fn status_samples_completed_updates_and_resets_when_paused(workbench: (Context, 
     assert!(!frame(&mut editor, 0.0));
     assert!(frame(&mut editor, 2.0));
     assert_eq!(editor.rate.hz, 2.0);
-    editor.runtime.set_time(2.1);
+    editor.session.runtime_mut().set_time(2.1);
     editor.toggle_run();
     assert!(!frame(&mut editor, 4.1));
     assert_eq!(editor.rate.hz, 0.0);
-    editor.runtime.set_time(5.0);
+    editor.session.runtime_mut().set_time(5.0);
     editor.toggle_run();
     assert!(!frame(&mut editor, 5.0));
     assert!(frame(&mut editor, 7.0));
@@ -380,7 +380,7 @@ fn double_clicking_subcircuits_opens_and_reuses_instance_tabs(
             editor.circuit().nodes[0].module.as_ref().unwrap().circuit.nodes[2].label.clone()
         };
         assert_eq!(label(&editor), "Renamed gate");
-        assert_eq!(editor.document.undo_len(), 1);
+        assert_eq!(editor.session.document().undo_len(), 1);
         assert!(Arc::ptr_eq(
             editor.circuit().nodes[0].module.as_ref().unwrap(),
             editor.circuit().nodes[1].module.as_ref().unwrap(),
@@ -443,7 +443,7 @@ fn memory_viewer_displays_ram_outside_the_live_read_port(workbench: (Context, Wo
         })
         .collect();
     assert!(labels.iter().any(|label| label == "Browse memory…"));
-    editor.memory_viewer = Some(memory::Viewer::new(1, 0, editor.runtime.revision(), 2));
+    editor.memory_viewer = Some(memory::Viewer::new(1, 0, editor.session.runtime().revision(), 2));
     let mut labels = Vec::new();
     for _ in 0..2 {
         let mut frame = ctx.run_ui(
@@ -706,9 +706,9 @@ fn independent_clocks_respect_mode_frequency_and_single_edge_steps(
     assert_eq!(editor.signal(1), Signal::Bits(0, 1));
     assert_eq!(editor.signal(2), Signal::Bits(0, 1));
 
-    editor.runtime.set_time(0.5);
+    editor.session.runtime_mut().set_time(0.5);
     editor.toggle_run();
-    editor.runtime.set_time(1.0);
+    editor.session.runtime_mut().set_time(1.0);
     editor.pulse_clock(2);
     assert_eq!(editor.advance_clocks(50.0), None);
     assert_eq!(editor.signal(0), Signal::Bits(1, 1));
@@ -725,7 +725,7 @@ fn clocks_with_expensive_catch_up_stay_running(workbench: (Context, Workbench)) 
     assert!(editor.running);
     assert!(editor.sample.clock_limited);
     assert_eq!(editor.sample.updates, 512);
-    let next = editor.runtime.next_edge();
+    let next = editor.session.runtime_mut().next_edge();
     editor.advance_clocks(next);
     assert_eq!(editor.sample.updates, 513);
 }
@@ -1389,7 +1389,7 @@ fn button_face_presses_immediately_and_releases_after_dragging_outside(
     frame(&mut editor, vec![button(outside, false)]);
     assert_eq!(editor.signal(0), Signal::Bits(0, 1));
     assert_eq!(editor.circuit().nodes[0].pos, Point(0, 0));
-    assert!(!editor.document.can_undo());
+    assert!(!editor.session.document().can_undo());
 }
 
 #[rstest]

@@ -36,7 +36,7 @@ fn digital_folder_matches_the_window_and_open_requires_discard_consent() {
     let window_catalog = session.editor.example_browser.catalog().unwrap();
     assert_eq!(window_catalog.entries[0].display_title, "Half adder");
     assert_eq!(*session.editor.circuit(), initial);
-    assert_eq!(session.editor.document.undo_len(), 0);
+    assert_eq!(session.editor.session.document().undo_len(), 0);
 
     let results = session.call(
         "list_examples",
@@ -61,7 +61,7 @@ fn digital_folder_matches_the_window_and_open_requires_discard_consent() {
     assert_eq!(opened["domain"], "digital");
     assert_eq!(opened["unsaved_changes"], false);
     assert!(opened["path"].is_null());
-    assert_eq!(session.editor.document.undo_len(), 0);
+    assert_eq!(session.editor.session.document().undo_len(), 0);
 }
 
 #[test]
@@ -184,7 +184,7 @@ fn switching_folders_during_save_confirmation_does_not_replace_the_document() {
     session.editor.perform(pending, &session.ctx);
     assert_eq!(*session.editor.circuit(), dirty_circuit);
     assert!(session.editor.dirty());
-    assert_eq!(session.editor.document.undo_len(), 1);
+    assert_eq!(session.editor.session.document().undo_len(), 1);
     assert!(
         session
             .editor

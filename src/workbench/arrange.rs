@@ -12,13 +12,14 @@ impl Workbench {
         arrange::plan(self.circuit(), groups, arrangement)
     }
 
-    pub(super) fn apply_arrangement(&mut self, draft: ArrangementDraft) {
+    pub(super) fn apply_arrangement(&mut self, draft: ArrangementDraft, revision: Option<&str>) -> Result<(), &'static str> {
         if draft.changed != 0 {
-            self.edit(|circuit| *circuit = draft.circuit);
+            self.apply_document_draft(draft.circuit, revision)?;
             // The edit may rebuild the wire vector. Retain component selection.
             let mut selection = self.selection();
             selection.wires.clear();
             self.select_region(selection);
         }
+        Ok(())
     }
 }

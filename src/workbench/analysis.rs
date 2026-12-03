@@ -127,16 +127,16 @@ impl Workbench {
 
     pub(super) fn truth_panel(&mut self, ui: &mut Ui) {
         if self.table.is_none() {
-            let revision = self.runtime.revision();
+            let revision = self.session.runtime().revision();
             let tab = self.active_view_id();
             self.table = match self.module_view().cloned() {
                 Some(view) => self.truth_task.poll_module(
                     revision,
                     tab,
                     &view.module,
-                    view.parameter_overrides(self.document.circuit()),
+                    view.parameter_overrides(self.session.document().circuit()),
                 ),
-                None => self.truth_task.poll(revision, self.document.circuit()),
+                None => self.truth_task.poll(revision, self.session.document().circuit()),
             };
             if self.table.is_none() {
                 ui.ctx().request_repaint_after(SAMPLE_INTERVAL);

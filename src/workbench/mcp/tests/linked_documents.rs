@@ -27,7 +27,7 @@ fn replacing_an_exported_document_keeps_links_with_the_same_basename_distinct() 
             {"kind": "subcircuit", "at": [200, 0], "file": second}
         ]}),
     );
-    let history = session.editor.document.undo_len();
+    let history = session.editor.session.document().undo_len();
     let document = session.call("get_circuit", json!({"document": true}));
     assert_eq!(document["document"], session.editor.mcp_document());
     session.call("replace_circuit", json!({"document": document["document"]}));
@@ -40,7 +40,7 @@ fn replacing_an_exported_document_keeps_links_with_the_same_basename_distinct() 
         links[1].module.as_ref().unwrap().path,
         second.canonicalize().unwrap()
     );
-    assert_eq!(session.editor.document.undo_len(), history);
+    assert_eq!(session.editor.session.document().undo_len(), history);
 
     let mut destination = Session::new();
     let reply = destination.call("replace_circuit", json!({"document": document["document"]}));
@@ -83,7 +83,7 @@ fn new_relative_links_resolve_from_the_saved_document_and_undo_as_one_edit() {
     let leaf_module = module.circuit.nodes[0].module.as_ref().unwrap();
     assert_eq!(leaf_module.path, leaf.canonicalize().unwrap());
     assert_eq!(session.editor.path.as_deref(), Some(root.as_path()));
-    assert_eq!(session.editor.document.undo_len(), 1);
+    assert_eq!(session.editor.session.document().undo_len(), 1);
     session.call("undo", json!({}));
     assert_eq!(*session.editor.circuit(), before);
     assert_eq!(
@@ -117,7 +117,7 @@ fn an_already_loaded_link_survives_a_missing_file_and_a_unique_legacy_name() {
         );
         assert_eq!(*session.editor.circuit(), before);
     }
-    assert_eq!(session.editor.document.undo_len(), 1);
+    assert_eq!(session.editor.session.document().undo_len(), 1);
 }
 
 #[test]

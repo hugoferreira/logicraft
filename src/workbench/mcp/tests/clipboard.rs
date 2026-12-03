@@ -33,11 +33,11 @@ fn clipboard_copy_and_paste_match_window_events_across_circuits() {
         json!({"select": {"components": nodes, "wires": wires}}),
     );
     let original = source.editor.circuit().clone();
-    let history = source.editor.document.undo_len();
+    let history = source.editor.session.document().undo_len();
     let copy = source.call("clipboard", json!({"action": "copy"}));
     let fragment = copy["fragment"].as_str().unwrap();
     assert_eq!(*source.editor.circuit(), original);
-    assert_eq!(source.editor.document.undo_len(), history);
+    assert_eq!(source.editor.session.document().undo_len(), history);
     let window_copy = draw_clipboard_event(&mut source, Event::Copy)
         .platform_output
         .commands
@@ -56,7 +56,7 @@ fn clipboard_copy_and_paste_match_window_events_across_circuits() {
     assert_eq!(cut, copy);
     assert!(source.editor.circuit().nodes.is_empty());
     assert!(source.editor.circuit().wires.is_empty());
-    assert_eq!(source.editor.document.undo_len(), history + 1);
+    assert_eq!(source.editor.session.document().undo_len(), history + 1);
     source.call("undo", json!({}));
     assert_eq!(*source.editor.circuit(), original);
     source.call("redo", json!({}));
@@ -78,7 +78,7 @@ fn clipboard_copy_and_paste_match_window_events_across_circuits() {
     );
     draw_clipboard_event(&mut person, Event::Paste(window_copy));
     assert_eq!(agent.editor.circuit(), person.editor.circuit());
-    assert_eq!(agent.editor.document.undo_len(), 2);
+    assert_eq!(agent.editor.session.document().undo_len(), 2);
     assert_eq!(pasted["components"], json!([1, 2, 3, 4, 5, 6]));
     assert_eq!(agent.editor.circuit().nodes[1].pos, Point(20, 20));
     assert_eq!(agent.editor.circuit().nodes[0], before.nodes[0]);
@@ -226,7 +226,7 @@ fn clipboard_rejects_invalid_pastes_without_changing_the_destination() {
 
     let mut destination = Session::new();
     let before = destination.editor.circuit().clone();
-    let history = destination.editor.document.undo_len();
+    let history = destination.editor.session.document().undo_len();
     let out_of_bounds = format!(
         "{CLIPBOARD_PREFIX}{}",
         json!({
@@ -243,7 +243,7 @@ fn clipboard_rejects_invalid_pastes_without_changing_the_destination() {
         let error = destination.error("clipboard", json!({"action":"paste","fragment":fragment}));
         assert!(error.contains(reason), "{error}");
         assert_eq!(*destination.editor.circuit(), before);
-        assert_eq!(destination.editor.document.undo_len(), history);
+        assert_eq!(destination.editor.session.document().undo_len(), history);
     }
     destination.call(
         "new_circuit",

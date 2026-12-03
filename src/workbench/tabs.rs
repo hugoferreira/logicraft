@@ -410,7 +410,7 @@ impl Workbench {
         wires_changed: bool,
         revisions: &[DefinitionRevision],
     ) {
-        let after = self.document.circuit();
+        let after = self.session.document().circuit();
         let active_id = self.tabs.entries[self.tabs.active].view.id;
         let mut active_revised = false;
         let mut scenes = BTreeMap::new();

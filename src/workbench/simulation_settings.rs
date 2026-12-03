@@ -278,7 +278,7 @@ impl Workbench {
                                         &mut source,
                                         self.signal(index),
                                         self.running,
-                                        (index, self.runtime.revision()),
+                                        (index, self.session.runtime().revision()),
                                     )
                                 }
                             },

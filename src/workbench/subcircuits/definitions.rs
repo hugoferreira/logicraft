@@ -5,7 +5,7 @@ use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Weak};
 
 /// Retains revision identities while the draft and undo history own the definitions.
-use crate::workbench::document_state::DefinitionRevision;
+use logicraft_session::DefinitionRevision;
 
 /// An embedded definition and how the document uses it.
 pub(in crate::workbench) struct DefinitionUse {

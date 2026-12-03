@@ -26,7 +26,7 @@ fn converts_an_ideal_segment_like_the_inspector_and_saves_the_model() {
     );
     assert_eq!(agent.editor.circuit(), window.editor.circuit());
     assert!(matches!(agent.editor.selected, Some(Selected::Node(selected)) if selected == index));
-    assert_eq!(agent.editor.document.undo_len(), 1);
+    assert_eq!(agent.editor.session.document().undo_len(), 1);
 
     let pins = &converted["pins"];
     for (pin, point) in [(0, original_wire.0), (1, original_wire.1)] {
@@ -41,7 +41,7 @@ fn converts_an_ideal_segment_like_the_inspector_and_saves_the_model() {
     assert_eq!(model.value(), before_preset.nodes[index].analog.value());
     assert_eq!(changed["pins"], *pins);
     agent.call("wiring", preset);
-    assert_eq!(agent.editor.document.undo_len(), 2);
+    assert_eq!(agent.editor.session.document().undo_len(), 2);
     let edited = agent.editor.circuit().clone();
 
     agent.call("undo", json!({}));
@@ -146,7 +146,7 @@ fn rejects_invalid_wiring_requests_without_editing_or_changing_selection() {
         let error = session.error("wiring", arguments);
         assert!(error.contains(message), "{error}");
         assert!(matches!(session.editor.selected, Some(Selected::Wire(0))));
-        assert_eq!(session.editor.document.undo_len(), 0);
+        assert_eq!(session.editor.session.document().undo_len(), 0);
         assert_eq!(*session.editor.circuit(), circuit);
     }
 }
@@ -167,7 +167,7 @@ fn reroute_previews_preserves_branch_connectivity_and_applies_once() {
         {"from": {"component": 0}, "to": {"component": 3}, "via": [[0, 160]]},
     ]}));
     let before = session.editor.circuit().clone();
-    let edits = session.editor.document.undo_len();
+    let edits = session.editor.session.document().undo_len();
     let request = json!({
         "nets": [{"component": 0}],
         "links": [
@@ -184,7 +184,7 @@ fn reroute_previews_preserves_branch_connectivity_and_applies_once() {
             && diagnostic["pins"].as_array().unwrap().len() == 4
     }));
     assert_eq!(*session.editor.circuit(), before);
-    assert_eq!(session.editor.document.undo_len(), edits);
+    assert_eq!(session.editor.session.document().undo_len(), edits);
 
     let mut guarded = request.clone();
     guarded["expected_revision"] = preview["revision"].clone();
@@ -205,7 +205,7 @@ fn reroute_previews_preserves_branch_connectivity_and_applies_once() {
     let mut apply = request;
     apply["expected_revision"] = preview["revision"].clone();
     assert_eq!(session.call("reroute", apply.clone())["applied"], true);
-    assert_eq!(session.editor.document.undo_len(), edits + 1);
+    assert_eq!(session.editor.session.document().undo_len(), edits + 1);
     assert_ne!(session.editor.circuit(), &before);
     assert!(session.error("reroute", apply).contains("revision"));
     session.call("undo", json!({}));
@@ -227,7 +227,7 @@ fn checked_connect_rejects_a_draft_and_applies_the_fixed_batch_once() {
         {"from": {"component": 0}, "to": {"component": 1}},
     ]});
     let before = session.editor.circuit().clone();
-    let edits = session.editor.document.undo_len();
+    let edits = session.editor.session.document().undo_len();
     let mut malformed = request.clone();
     malformed["links"][0]["via"] = json!(42);
     assert!(
@@ -242,7 +242,7 @@ fn checked_connect_rejects_a_draft_and_applies_the_fixed_batch_once() {
         "{rejected}"
     );
     assert_eq!(*session.editor.circuit(), before);
-    assert_eq!(session.editor.document.undo_len(), edits);
+    assert_eq!(session.editor.session.document().undo_len(), edits);
 
     session.call(
         "update_component",
@@ -252,7 +252,7 @@ fn checked_connect_rejects_a_draft_and_applies_the_fixed_batch_once() {
     let applied = session.call("connect", request);
     assert_eq!(applied["applied"], true, "{applied}");
     assert_eq!(applied["diagnostics"], json!([]));
-    assert_eq!(session.editor.document.undo_len(), edits + 2);
+    assert_eq!(session.editor.session.document().undo_len(), edits + 2);
     session.call("undo", json!({}));
     assert_eq!(*session.editor.circuit(), fixed);
 }

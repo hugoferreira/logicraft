@@ -37,7 +37,7 @@ pub(super) const IMPORTED_CIRCUITS: (&str, &[&str]) = (
 
 impl Workbench {
     pub(super) fn dirty(&self) -> bool {
-        self.document.dirty()
+        self.session.document().dirty()
     }
 
     pub(super) fn load(&mut self, circuit: Circuit, title: String, path: Option<PathBuf>) {
@@ -50,7 +50,7 @@ impl Workbench {
         self.analog_signals = analog_ui::SignalList::default();
         self.signals_tab = false;
         self.simulation_settings = simulation_settings::Panel::default();
-        self.document.load(circuit);
+        self.session.load(circuit);
         self.title = title;
         self.example = None;
         self.path = path;
@@ -67,7 +67,7 @@ impl Workbench {
         self.canvas_bounds = None;
         self.change_tool(Tool::Select);
         self.fit = true;
-        self.rebuild(false, None);
+        self.reset_after_rebuild(false, None);
         self.update_analog_flow_sampling(false);
         self.observe_active_scope();
         let unsupported = self.circuit().unsupported();
@@ -305,7 +305,7 @@ impl Workbench {
                 self.title = file_title(&path);
                 self.path = Some(path);
                 self.example = None;
-                self.document.mark_saved();
+                self.session.mark_saved();
                 self.notice = Some("Circuit saved.".into());
                 true
             }

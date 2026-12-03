@@ -84,7 +84,7 @@ fn wire_probes_measure_the_signed_load_split_without_enabling_flow_display(
         assert_eq!(reading["voltage"], reply["points"][0]["voltage"]);
     }
     assert_eq!(*session.editor.circuit(), circuit);
-    assert_eq!(session.editor.document.undo_len(), 0);
+    assert_eq!(session.editor.session.document().undo_len(), 0);
     assert!(!session.editor.analog_flow_sampling);
     assert!(session.editor.sample.analog.as_ref().unwrap().wire_flow.is_empty());
 }
@@ -412,7 +412,7 @@ fn bad_chip_package_dimensions_leave_the_layout_and_history_intact() {
         let error = session.error("set_chip_layout", arguments);
         assert!(error.contains(message), "{error}");
         assert_eq!(session.editor.mcp_document(), original);
-        assert_eq!(session.editor.document.undo_len(), 0);
+        assert_eq!(session.editor.session.document().undo_len(), 0);
     }
 }
 
@@ -429,7 +429,7 @@ fn chip_layout_auto_number_and_disabling_follow_the_window() {
     let before = session.editor.mcp_document();
     assert_eq!(session.call("set_chip_layout", json!({})), setup);
     assert_eq!(session.editor.mcp_document(), before);
-    assert_eq!(session.editor.document.undo_len(), 1);
+    assert_eq!(session.editor.session.document().undo_len(), 1);
 
     let rejected = session.error(
         "set_chip_layout",
@@ -437,7 +437,7 @@ fn chip_layout_auto_number_and_disabling_follow_the_window() {
     );
     assert!(rejected.contains("Enable the chip package"), "{rejected}");
     assert_eq!(session.editor.mcp_document(), before);
-    assert_eq!(session.editor.document.undo_len(), 1);
+    assert_eq!(session.editor.session.document().undo_len(), 1);
 
     let disabled = session.call("set_chip_layout", json!({"enabled": false}));
     assert_eq!(disabled["enabled"], false);
@@ -456,7 +456,7 @@ fn chip_layout_auto_number_and_disabling_follow_the_window() {
         .collect();
     assert_eq!(numbers, [8, 2, 3, 4]);
     assert_eq!(numbered["pin_count"], 8);
-    assert_eq!(session.editor.document.undo_len(), 3);
+    assert_eq!(session.editor.session.document().undo_len(), 3);
     session.call("undo", json!({}));
     assert_eq!(session.call("set_chip_layout", json!({})), disabled);
 }
@@ -472,7 +472,7 @@ fn a_replacement_document_is_one_edit_of_the_same_domain() {
         .push(json!({"kind": "not", "at": [200, 300]}));
     let replaced = session.call("replace_circuit", json!({"document": document}));
     assert_eq!(replaced["components"], 7);
-    assert_eq!(session.editor.document.undo_len(), 1);
+    assert_eq!(session.editor.session.document().undo_len(), 1);
 
     let analog = json!({"format": "logicraft", "version": 2, "domain": "analog"});
     assert!(
@@ -700,13 +700,13 @@ fn an_spi_command_and_its_reply_decode_from_the_scope() {
     let folder = tempfile::tempdir().unwrap();
     let image = folder.path().join("card.img");
     let mut session = sd_card_with_spi(&image);
-    let history = session.editor.document.undo_len();
+    let history = session.editor.session.document().undo_len();
     let insert = json!({"component": 0});
     let mounted = session.call("mount_sd_image", insert.clone());
     assert_eq!(mounted["inserted"], true);
     assert_eq!(mounted["path_changed"], false);
     assert_eq!(session.call("mount_sd_image", insert.clone()), mounted);
-    assert_eq!(session.editor.document.undo_len(), history);
+    assert_eq!(session.editor.session.document().undo_len(), history);
     assert!(!image.exists());
     let scope = session.call(
         "scope_configure",
@@ -800,17 +800,17 @@ fn sd_image_path_selection_is_undoable_and_live_subcircuits_keep_their_path() {
         {"kind": "sdCard", "at": [200, 0], "sdSizeMiB": 1},
         {"kind": "input", "at": [0, 0]},
     ]}));
-    let history = session.editor.document.undo_len();
+    let history = session.editor.session.document().undo_len();
     for arguments in [json!({"component": 0}), json!({"component": 0, "path": "relative.img"})] {
         assert!(session.error("mount_sd_image", arguments).contains("absolute"));
     }
     assert!(session.error("mount_sd_image", json!({"component": 1, "path": image})).contains("not an SD card"));
-    assert_eq!(session.editor.document.undo_len(), history);
+    assert_eq!(session.editor.session.document().undo_len(), history);
 
     let mounted = session.call("mount_sd_image", json!({"component": 0, "path": image}));
     assert_eq!(mounted["capacity_mib"], 1);
     assert_eq!(mounted["path_changed"], true);
-    assert_eq!(session.editor.document.undo_len(), history + 1);
+    assert_eq!(session.editor.session.document().undo_len(), history + 1);
     session.call("undo", json!({}));
     assert!(session.editor.circuit().nodes[0].sd_card.image.is_empty());
     session.call("redo", json!({}));
@@ -1216,7 +1216,7 @@ fn exporting_truth_tables_writes_the_desktop_csv_and_keeps_the_previous_file_on_
         json!({"component": 0, "set": {"label": "A,\"left\""}}),
     );
     let circuit = session.editor.circuit().clone();
-    let history = session.editor.document.undo_len();
+    let history = session.editor.session.document().undo_len();
     let reply = session.call("export_truth_table", json!({"path": path}));
     assert_eq!(reply["saved"], json!(path));
     assert_eq!(reply["row_count"], 4);
@@ -1226,7 +1226,7 @@ fn exporting_truth_tables_writes_the_desktop_csv_and_keeps_the_previous_file_on_
     );
     assert_eq!(std::fs::read_to_string(&path).unwrap(), expected);
     assert_eq!(*session.editor.circuit(), circuit);
-    assert_eq!(session.editor.document.undo_len(), history);
+    assert_eq!(session.editor.session.document().undo_len(), history);
     assert!(session.editor.analysis.is_none());
 
     assert!(
@@ -1259,7 +1259,7 @@ fn exporting_memory_streams_a_live_byte_range_beyond_the_json_read_limit() {
         ]}),
     );
     let circuit = session.editor.circuit().clone();
-    let history = session.editor.document.undo_len();
+    let history = session.editor.session.document().undo_len();
     session.call(
         "memory_write",
         json!({"component": 0, "start": 4095, "words": [254, 1, 169]}),
@@ -1276,7 +1276,7 @@ fn exporting_memory_streams_a_live_byte_range_beyond_the_json_read_limit() {
     assert!(bytes[..4094].iter().all(|&byte| byte == 0));
     assert_eq!(&bytes[4094..], [254, 1, 169]);
     assert_eq!(*session.editor.circuit(), circuit);
-    assert_eq!(session.editor.document.undo_len(), history);
+    assert_eq!(session.editor.session.document().undo_len(), history);
     let error = session.error(
         "export_memory",
         json!({"component": 0, "start": 8191, "count": 2, "path": path}),

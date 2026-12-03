@@ -1,14 +1,14 @@
 //! Editable circuit, saved state, and transactions independent of the views.
-use super::history::{History, Step};
-use crate::circuit::{Circuit, CircuitEdit, Kind, Node, Signal};
-use crate::subcircuit::Module;
+use crate::history::{EditEffects, History};
+use logicraft_circuit::circuit::{Circuit, CircuitEdit, Kind, Node, Signal};
+use logicraft_circuit::subcircuit::Module;
 use std::cell::Cell;
 use std::collections::HashMap;
 use std::sync::Weak;
 
-pub(super) type DefinitionRevision = (Weak<Module>, Weak<Module>);
+pub type DefinitionRevision = (Weak<Module>, Weak<Module>);
 
-pub(super) struct Document {
+pub struct Document {
     circuit: Circuit,
     saved: Circuit,
     dirty: Cell<Option<bool>>,
@@ -29,8 +29,13 @@ impl Document {
         }
     }
 
-    pub(super) fn circuit(&self) -> &Circuit {
+    pub fn circuit(&self) -> &Circuit {
         &self.circuit
+    }
+
+    /// Advances on changes, history transitions, and document replacement.
+    pub fn revision(&self) -> u64 {
+        self.revision
     }
 
     pub(super) fn load(&mut self, circuit: Circuit) -> Circuit {
@@ -47,7 +52,7 @@ impl Document {
         self.dirty.set(Some(false));
     }
 
-    pub(super) fn dirty(&self) -> bool {
+    pub fn dirty(&self) -> bool {
         if let Some(dirty) = self.dirty.get() {
             return dirty;
         }
@@ -56,20 +61,19 @@ impl Document {
         dirty
     }
 
-    pub(super) fn can_undo(&self) -> bool {
+    pub fn can_undo(&self) -> bool {
         self.history.can_undo()
     }
 
-    pub(super) fn can_redo(&self) -> bool {
+    pub fn can_redo(&self) -> bool {
         self.history.can_redo()
     }
 
-    #[cfg(test)]
-    pub(super) fn undo_len(&self) -> usize {
+    pub fn undo_len(&self) -> usize {
         self.history.undo_len()
     }
 
-    pub(super) fn definition_revisions(&self) -> &[DefinitionRevision] {
+    pub fn definition_revisions(&self) -> &[DefinitionRevision] {
         &self.definition_revisions
     }
 
@@ -90,7 +94,7 @@ impl Document {
         change: impl FnOnce(&mut Circuit),
         appended_at: Option<&mut usize>,
         revisions: Vec<DefinitionRevision>,
-    ) -> Option<Step> {
+    ) -> Option<EditEffects> {
         let previous = self.circuit.clone();
         change(&mut self.circuit);
         self.circuit
@@ -100,14 +104,14 @@ impl Document {
         let wires_changed = edit.changes_wires();
         let revisions = self.history.record(edit, revisions);
         self.changed();
-        Some(Step {
+        Some(EditEffects {
             positions,
             wires_changed,
             revisions,
         })
     }
 
-    pub(super) fn step(&mut self, redo: bool, editing_definition: bool) -> Option<Step> {
+    pub(super) fn step(&mut self, redo: bool, editing_definition: bool) -> Option<EditEffects> {
         let effects = self.history.step(&mut self.circuit, redo)?;
         if editing_definition && let Some(revisions) = &effects.revisions {
             self.record_definition_revisions(revisions.iter().map(|(before, after)| {
@@ -172,7 +176,7 @@ impl Document {
 #[cfg(test)]
 mod tests {
     use super::Document;
-    use crate::circuit::{Circuit, Point};
+    use logicraft_circuit::circuit::{Circuit, Point};
 
     #[test]
     fn no_op_save_undo_redo_and_load_keep_document_state_in_sync() {

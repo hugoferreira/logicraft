@@ -15,6 +15,7 @@ members = [
     "crates/logicraft-formats",
     "crates/logicraft-runtime",
     "crates/logicraft-schematic",
+    "crates/logicraft-session",
     "crates/logicraft-test-support",
     "crates/logicraft-trace",
     "crates/mcp-server",
@@ -73,6 +74,7 @@ logicraft-digital = { path = "crates/logicraft-digital" }
 logicraft-formats = { path = "crates/logicraft-formats" }
 logicraft-circuit = { path = "crates/logicraft-circuit" }
 logicraft-schematic = { path = "crates/logicraft-schematic" }
+logicraft-session = { path = "crates/logicraft-session" }
 solidcraft-mcp-server = { path = "crates/mcp-server" }
 serde_json.workspace = true
 csv = "1.4"
@@ -87,6 +89,7 @@ rfd = "0.17"
 winit = { version = "0.30", default-features = false }
 
 [dev-dependencies]
+logicraft-session = { path = "crates/logicraft-session", features = ["manual"] }
 logicraft-runtime = { path = "crates/logicraft-runtime", features = ["manual"] }
 logicraft-test-support.workspace = true
 proptest.workspace = true

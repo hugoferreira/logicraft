@@ -1,0 +1,21 @@
+[package]
+name = "logicraft-session"
+version = "0.1.0"
+edition = "2024"
+license = "MIT AND GPL-2.0-or-later"
+description = "Headless document transactions and simulation sessions"
+
+[features]
+manual = ["logicraft-runtime/manual"]
+
+[dependencies]
+logicraft-circuit = { path = "../logicraft-circuit" }
+logicraft-formats = { path = "../logicraft-formats" }
+logicraft-runtime = { path = "../logicraft-runtime" }
+
+[dev-dependencies]
+logicraft-runtime = { path = "../logicraft-runtime", features = ["manual"] }
+logicraft-schematic = { path = "../logicraft-schematic" }
+
+[lints]
+workspace = true

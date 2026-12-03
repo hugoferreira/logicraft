@@ -208,7 +208,7 @@ impl Workbench {
                 self.property_group(ui, group, &mut edit);
             }
         }
-        let has_audio = original.kind == Kind::Speaker && self.runtime.audio_monitor().has_audio();
+        let has_audio = original.kind == Kind::Speaker && self.session.runtime().audio_monitor().has_audio();
         let action = action_row(ui, &actions(&original, true, has_audio));
         let pulse = self.live_value(ui, index, &original);
 
@@ -308,7 +308,7 @@ impl Workbench {
                 ui,
                 Form::Inspector,
                 draft,
-                (edit.index, self.runtime.revision()),
+                (edit.index, self.session.runtime().revision()),
             ),
             Row::Button => button(ui, draft),
             Row::Display => display(ui, draft),
@@ -565,7 +565,7 @@ impl Workbench {
             Request::TraceInstructions => self.trace_instructions(index, node),
             Request::BrowseMemory => self.browse_memory(index, node),
             Request::SaveAudio => {
-                if let Some(wav) = self.runtime.audio_monitor().recent_wav() {
+                if let Some(wav) = self.session.runtime().audio_monitor().recent_wav() {
                     self.save_analysis_file("speaker audio", "WAV audio", "wav", |_, output| {
                         output.write_all(&wav)
                     });

@@ -72,7 +72,11 @@ impl Workbench {
         };
         if tunnels { attach_tunnels(self.circuit(), &mut groups); }
         match self.plan_arrangement(&groups, action) {
-            Ok(draft) => self.apply_arrangement(draft),
+            Ok(draft) => {
+                if let Err(error) = self.apply_arrangement(draft, None) {
+                    self.notice = Some(error.into());
+                }
+            }
             Err(error) => self.notice = Some(error.message),
         }
     }

@@ -293,7 +293,7 @@ impl Workbench {
                 "",
                 32.0,
                 false,
-                self.document.can_undo(),
+                self.session.document().can_undo(),
                 "Undo last edit",
             )
             .clicked()
@@ -306,7 +306,7 @@ impl Workbench {
                 "",
                 32.0,
                 false,
-                self.document.can_redo(),
+                self.session.document().can_redo(),
                 "Redo last edit",
             )
             .clicked()
@@ -460,7 +460,7 @@ impl Workbench {
         let target = self.module_view().cloned();
         let circuit = target
             .as_ref()
-            .map_or(self.document.circuit(), |target| &target.module.circuit);
+            .map_or(self.session.document().circuit(), |target| &target.module.circuit);
         let Some(finder) = &mut self.finder else {
             return;
         };

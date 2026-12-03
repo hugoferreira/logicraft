@@ -279,3 +279,61 @@ fn a_quit_request_is_acknowledged_before_the_window_closes() {
         std::thread::sleep(Duration::from_millis(1));
     }
 }
+
+#[test]
+fn stdio_can_edit_and_step_before_constructing_a_workbench() {
+    use super::{Headless, HeadlessSession};
+    use solidcraft_mcp_server::Tools as _;
+
+    let mut transport = Headless {
+        core: Some(HeadlessSession::new(None)),
+        presentation: None,
+        gpu: None,
+        quit_exit_spawned: false,
+    };
+    let ctx = Context::default();
+    let env = crate::workbench::mcp::Env { ctx: &ctx, gpu: None, headless: true };
+    let mut workbench = Workbench::headless(&ctx, None);
+    let body = |reply: Value| {
+        assert_ne!(reply["isError"], true, "{reply}");
+        reply.get("structuredContent").cloned().unwrap_or_else(|| {
+            serde_json::from_str(reply["content"][0]["text"].as_str().unwrap()).unwrap()
+        })
+    };
+    let mut call = |name, args| {
+        let without_window = body(transport.call(name, &args));
+        let with_workbench = body(workbench.mcp_call(&env, name, &args));
+        if name == "step" {
+            // The threaded session may have recorded idle updates before the step.
+            for key in ["steps", "kernel", "sample_current", "oscillating"] {
+                assert_eq!(without_window[key], with_workbench[key], "{key}");
+            }
+        } else {
+            assert_eq!(without_window, with_workbench, "{name}");
+        }
+        without_window
+    };
+
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("evals/fixtures/broken-half-adder.logicraft");
+    let opened = call("open_circuit", json!({"path": path}));
+    assert_eq!(opened["components"], 6);
+    let original = call("get_circuit", json!({"document": true}));
+    let mut replacement: Value =
+        serde_json::from_str(original["document"].as_str().unwrap()).unwrap();
+    replacement["components"][4]["label"] = json!("Checked sum");
+    assert_eq!(call("replace_circuit", json!({"document": replacement}))["components"], 6);
+    assert_eq!(call("step", json!({"count": 1}))["sample_current"], true);
+    assert_eq!(call("undo", json!({}))["steps"], 1);
+    assert_eq!(call("get_circuit", json!({"document": true})), original);
+    assert_eq!(call("redo", json!({}))["steps"], 1);
+    assert_eq!(call("get_circuit", json!({}))["components"][4]["label"], "Checked sum");
+    assert!(transport.presentation.is_none());
+
+    let status = transport.call("get_status", &json!({}));
+    assert_ne!(status["isError"], true, "{status}");
+    assert!(transport.core.is_none());
+    let presented = transport.presentation.as_ref().unwrap().0.mcp_document();
+    let presented: Value = serde_json::from_str(&presented).unwrap();
+    assert_eq!(presented["components"][4]["label"], "Checked sum");
+}

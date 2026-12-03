@@ -31,7 +31,7 @@ fn a_combined_move_and_rotation_does_not_join_a_temporary_contact() {
     assert_eq!(moved["components"][0]["at"], json!([200, 200]));
     assert_eq!(moved["components"][0]["rotation"], 1);
     assert_eq!(session.editor.circuit().wires, [wire]);
-    assert_eq!(session.editor.document.undo_len(), 1);
+    assert_eq!(session.editor.session.document().undo_len(), 1);
     let after = session.editor.circuit().clone();
     session.call("undo", json!({}));
     assert_eq!(*session.editor.circuit(), original);
@@ -70,7 +70,7 @@ fn a_combined_group_transform_keeps_its_live_connections_through_undo_and_redo()
         moved.nodes[2].pos - moved.nodes[1].pos,
         Point(-separation.1, separation.0)
     );
-    assert_eq!(session.editor.document.undo_len(), 1);
+    assert_eq!(session.editor.session.document().undo_len(), 1);
     let after = moved.clone();
     assert_eq!(session.call("truth_table", json!({})), table);
     session.call("undo", json!({}));
@@ -85,14 +85,14 @@ fn an_extreme_negative_offset_is_rejected_before_editing() {
     let mut session = Session::new();
     session.half_adder();
     let before = session.editor.circuit().clone();
-    let history = session.editor.document.undo_len();
+    let history = session.editor.session.document().undo_len();
     let error = session.error(
         "move_items",
         json!({"components": [2], "dx": i32::MIN, "rotate": "clockwise"}),
     );
     assert!(error.contains("coordinates must be within"), "{error}");
     assert_eq!(*session.editor.circuit(), before);
-    assert_eq!(session.editor.document.undo_len(), history);
+    assert_eq!(session.editor.session.document().undo_len(), history);
 }
 
 #[test]
@@ -123,10 +123,10 @@ fn arrange_vertical_alignment_reuses_the_router_and_retains_a_branch() {
     assert_eq!(after.nodes[..2], original.nodes[..2]);
     assert_eq!(session.call("truth_table", json!({})), table);
     assert_eq!(session.call("list_issues", json!({}))["layout"], json!([]));
-    assert_eq!(session.editor.document.undo_len(), 1);
+    assert_eq!(session.editor.session.document().undo_len(), 1);
 
     assert_eq!(session.call("arrange", args)["changed"], 0);
-    assert_eq!(session.editor.document.undo_len(), 1);
+    assert_eq!(session.editor.session.document().undo_len(), 1);
     session.call("undo", json!({}));
     assert_eq!(session.editor.circuit(), &original);
     session.call("redo", json!({}));
@@ -152,7 +152,7 @@ fn arrange_rejects_an_accidental_short_without_an_edit() {
     );
     assert!(error.contains("join previously separate nets"), "{error}");
     assert_eq!(session.editor.circuit(), &circuit);
-    assert_eq!(session.editor.document.undo_len(), 0);
+    assert_eq!(session.editor.session.document().undo_len(), 0);
 }
 
 #[test]
@@ -197,7 +197,7 @@ fn arrange_allows_the_same_body_overlap_to_move() {
         json!({"components": [2], "action": "move", "direction": "left", "steps": 7}),
     );
     assert!(error.contains("introduce G1"), "{error}");
-    assert_eq!(session.editor.document.undo_len(), 1);
+    assert_eq!(session.editor.session.document().undo_len(), 1);
 }
 
 #[test]

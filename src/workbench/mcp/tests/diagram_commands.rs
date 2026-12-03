@@ -90,21 +90,21 @@ fn arrangement_quality_preview_can_block_wire_growth_without_an_edit() {
         json!({"links":[{"from":{"component":"A"},"to":{"component":"Y"},"bend":"auto"}]}),
     );
     let initial = s.editor.circuit().clone();
-    let history = s.editor.document.undo_len();
+    let history = s.editor.session.document().undo_len();
     let mut edit = json!({"action":"move","components":["Y"],"direction":"right","steps":2,
                          "preview":true,"quality":{"max_added_wire_length":0}});
     let preview = s.call("arrange", edit.clone());
     assert_eq!(preview["safe_to_apply"], false);
     assert_eq!(preview["diagnostics"][0]["added"], 40);
     assert_eq!(s.editor.circuit(), &initial);
-    assert_eq!(s.editor.document.undo_len(), history);
+    assert_eq!(s.editor.session.document().undo_len(), history);
 
     edit["preview"] = json!(false);
     edit["expected_revision"] = preview["revision"].clone();
     edit["quality"]["max_added_wire_length"] = json!(40);
     let applied = s.call("arrange", edit);
     assert_eq!(applied["applied"], true);
-    assert_eq!(s.editor.document.undo_len(), history + 1);
+    assert_eq!(s.editor.session.document().undo_len(), history + 1);
 }
 
 #[test]
