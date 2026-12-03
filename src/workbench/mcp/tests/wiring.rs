@@ -78,8 +78,8 @@ fn cable_presets_reuse_inspector_settings_and_keep_custom_geometry_and_length() 
     }
     let mut session = Session::new();
     session.editor.load(circuit.clone(), "Cables".into(), None);
-    for index in 0..circuit.nodes.len() {
-        let mut expected = circuit.nodes[index].clone();
+    for (index, node) in circuit.nodes.iter().enumerate() {
+        let mut expected = node.clone();
         let Kind::Analog(part) = expected.kind else {
             unreachable!()
         };
@@ -93,10 +93,7 @@ fn cable_presets_reuse_inspector_settings_and_keep_custom_geometry_and_length() 
             );
             assert_eq!(reply["index"], index);
             assert_eq!(session.editor.circuit().nodes[index], expected);
-            assert_eq!(
-                expected.analog.geometry(),
-                circuit.nodes[index].analog.geometry()
-            );
+            assert_eq!(expected.analog.geometry(), node.analog.geometry());
             assert_eq!(expected.analog.value(), 2.75);
         }
     }
