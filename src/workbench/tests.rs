@@ -249,7 +249,7 @@ fn library_examples_use_the_existing_save_confirmation(workbench: (Context, Work
         index: 0,
         revision: editor.example_browser.revision(),
     };
-    editor.action(example, &ctx);
+    editor.action(example.clone(), &ctx);
     assert!(matches!(
         editor.pending,
         Some(Action::InstalledExample { library: ExampleLibrary::Digital, index: 0, .. })
@@ -292,16 +292,24 @@ fn status_samples_completed_updates_and_resets_when_paused(workbench: (Context, 
 }
 
 #[rstest]
-fn double_clicking_subcircuits_opens_and_reuses_instance_tabs(workbench: (Context, Workbench)) {
+#[case(false)]
+#[case(true)]
+fn double_clicking_subcircuits_opens_and_reuses_instance_tabs(
+    workbench: (Context, Workbench),
+    #[case] embedded: bool,
+) {
     let (ctx, mut editor) = workbench;
     let assembly = Example::InverterChip.circuit();
-    let wrapper =
+    let mut wrapper =
         subcircuit::Module::from_circuit(PathBuf::from("Wrapper.logicraft"), assembly.clone())
             .unwrap();
+    wrapper.embedded = embedded;
+    let wrapper = Arc::new(wrapper);
     let mut circuit = Circuit::default();
-    circuit
-        .nodes
-        .push(subcircuit::component(Arc::new(wrapper), Point(0, 0)));
+    circuit.nodes.push(subcircuit::component(wrapper.clone(), Point(0, 0)));
+    if embedded {
+        circuit.nodes.push(subcircuit::component(wrapper, Point(200, 0)));
+    }
     editor.load(circuit, "Nested instances".into(), None);
     editor.panels.controls = false;
     editor.panels.map = false;
@@ -348,7 +356,51 @@ fn double_clicking_subcircuits_opens_and_reuses_instance_tabs(workbench: (Contex
         frame(editor, vec![click(false)], start_time + 0.14);
     };
     double_click(&mut editor, 0, 0.0);
+    if embedded {
+        let view = editor.active_view_id();
+        assert!(editor.module_view().is_none());
+        let draft = &mut *editor.definition_tabs.active_mut().unwrap().editor;
+        assert!(draft.module_view().is_none());
+        let mut changed = draft.circuit.nodes[2].clone();
+        changed.label = "Renamed gate".into();
+        draft.edit_node(2, changed);
+        draft.zoom = 1.5;
+        draft.duplicate_active_view();
+        editor.activate_workspace_group(&[]);
+        assert!(editor.has_dirty_subcircuit_tabs());
+        assert_eq!(editor.active_view_id(), view);
+        double_click(&mut editor, 0, 1.0);
+        let draft = editor.innermost_editor();
+        assert_eq!(draft.tab_count(), 2);
+        assert_eq!(draft.zoom, 1.5);
+        assert_eq!(draft.circuit.nodes[2].label, "Renamed gate");
+        editor.close_definition_editor(true).unwrap();
+        assert_eq!(editor.active_view_id(), view);
+        let label = |editor: &Workbench| {
+            editor.circuit.nodes[0].module.as_ref().unwrap().circuit.nodes[2].label.clone()
+        };
+        assert_eq!(label(&editor), "Renamed gate");
+        assert_eq!(editor.history.undo_len(), 1);
+        assert!(Arc::ptr_eq(
+            editor.circuit.nodes[0].module.as_ref().unwrap(),
+            editor.circuit.nodes[1].module.as_ref().unwrap(),
+        ));
+        editor.undo(false);
+        assert_eq!(editor.active_view_id(), view);
+        assert_eq!(label(&editor), assembly.nodes[2].label);
+        editor.undo(true);
+        assert_eq!(editor.active_view_id(), view);
+        assert_eq!(label(&editor), "Renamed gate");
+        double_click(&mut editor, 0, 2.0);
+        assert_eq!(editor.active_view_id(), view);
+        assert!(editor.definition_tabs.active().is_some());
+        editor.close_definition_editor(false).unwrap();
+        assert_eq!(editor.active_view_id(), view);
+        assert_eq!(editor.tab_count(), 1);
+        return;
+    }
     assert_eq!(editor.module_view().unwrap().path, [0]);
+    assert!(editor.definition_tabs.active().is_none());
     double_click(&mut editor, 2, 1.0);
     assert_eq!(editor.module_view().unwrap().path, [0, 2]);
     editor.switch_tab(0);
@@ -766,8 +818,15 @@ fn chip_inspector_opens_the_datasheet_and_links_a_row_to_its_pin(workbench: (Con
             })
             .unwrap_or_else(|| panic!("Inspector did not render {content}"))
     };
-    assert!(locate("DIR").y < locate("A1").y);
-    assert!((locate("INOUT").y - locate("A1").y).abs() < 3.0);
+    let a1 = locate("2 · A1");
+    assert!(locate("1 · DIR").y < a1.y);
+    assert!(output.shapes.iter().any(|entry| matches!(
+        &entry.shape,
+        egui::Shape::Rect(shape)
+            if shape.rect.height() == 19.0
+                && shape.rect.left() > a1.x
+                && (shape.rect.center().y - a1.y).abs() < 3.0
+    )));
     let link = locate("Open datasheet ↗");
     let click = |pressed| egui::Event::PointerButton {
         pos: link,
@@ -781,7 +840,7 @@ fn chip_inspector_opens_the_datasheet_and_links_a_row_to_its_pin(workbench: (Con
         matches!(command, egui::OutputCommand::OpenUrl(url)
             if url.url == "https://www.ti.com/lit/ds/symlink/sn74ls245.pdf")
     }));
-    frame(vec![egui::Event::PointerMoved(locate("A1"))]);
+    frame(vec![egui::Event::PointerMoved(a1)]);
     assert_eq!(editor.inspector_pin, Some(point));
 }
 

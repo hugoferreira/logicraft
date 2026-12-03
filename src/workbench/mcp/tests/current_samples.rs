@@ -103,3 +103,16 @@ fn status_reports_new_document_metadata_while_the_worker_is_still_updating() {
     assert!(current["updates"].is_number());
     assert!(current["time_s"].is_number());
 }
+
+#[test]
+fn a_queued_step_does_not_report_observations_from_an_earlier_frame() {
+    let mut session = Session::new();
+    let resume = stall_worker(&mut session);
+    let pending = session.call("step", json!({"observe": {"components": [0]}}));
+    assert_eq!(pending["steps"], 1);
+    assert_eq!(pending["sample_current"], false);
+    assert_eq!(pending["observation"], Value::Null);
+    resume.send(()).unwrap();
+    let latest = session.call("read_signals", json!({"components": [0]}));
+    assert!(latest["updates"].is_number());
+}

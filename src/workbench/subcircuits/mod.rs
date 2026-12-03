@@ -1,20 +1,25 @@
 //! Definition edits and extraction shared by the editor and MCP.
 use super::{
-    Align, Arc, Circuit, Color32, Context, DIM, FontId, Frame, Key, Kind, Layout, MINT, MINT_BG,
-    MUTED, Margin, Module, Node, ORANGE, PathBuf, RichText, Selected, TEXT, Tool, Ui, Workbench,
-    egui, section, text,
+    Align, Arc, Circuit, Context, Key, Kind, Layout, MUTED, Module, Node,
+    PathBuf, Selected, Tool, Ui, Workbench, egui, section, text,
 };
 use crate::subcircuit::ModuleSetting;
+use crate::widgets::buttons::primary_button;
 use crate::widgets::{hint, warning};
 use std::collections::BTreeSet;
 
 mod definitions;
 mod extraction;
+mod workspace;
 #[cfg(test)]
 mod tests;
 
 pub(super) use definitions::{DefinitionRevision, DefinitionUse};
-use definitions::{definition_usage, embedded_definitions, instance_count, revise_definition};
+use definitions::{definition_usage, embedded_definitions, instance_count};
+pub(super) use workspace::{
+    DefinitionAction, DefinitionControls, DefinitionDocument, DefinitionSave, DefinitionTabs,
+    WorkspaceGroups,
+};
 use extraction::InvalidName;
 pub(super) use extraction::{Extraction, PortDirection};
 
@@ -93,15 +98,6 @@ pub(super) struct ExtractionDialog {
     error: Option<String>,
 }
 
-pub(super) struct DefinitionEdit {
-    target: Arc<Module>,
-    pub(super) editor: Box<Workbench>,
-    instances: usize,
-    /// The discard button was clicked with unapplied changes.
-    confirm_discard: bool,
-    error: Option<String>,
-}
-
 /// `count` followed by `noun`, pluralized with an s.
 pub(super) fn counted(count: usize, noun: &str) -> String {
     format!("{count} {noun}{}", if count == 1 { "" } else { "s" })
@@ -113,14 +109,6 @@ pub(super) fn elided(name: &str, limit: usize) -> std::borrow::Cow<'_, str> {
         Some((end, _)) => format!("{}…", &name[..end]).into(),
         None => name.into(),
     }
-}
-
-/// A button for the action that completes a dialog or an edit.
-fn primary_button(ui: &mut Ui, enabled: bool, title: &str) -> egui::Response {
-    ui.add_enabled(
-        enabled,
-        egui::Button::new(RichText::new(title).color(MINT)).fill(MINT_BG),
-    )
 }
 
 fn unique_name(names: &mut BTreeSet<String>, base: &str) -> String {
@@ -199,102 +187,6 @@ impl Workbench {
         Ok(module)
     }
 
-    pub(super) fn open_definition_editor(
-        &mut self,
-        ctx: &Context,
-        target: Arc<Module>,
-    ) -> Result<(), String> {
-        let instances = instance_count(&self.circuit, &target);
-        if !target.embedded
-            || (instances == 0
-                && !self
-                    .embedded_modules()
-                    .iter()
-                    .any(|module| Arc::ptr_eq(module, &target)))
-        {
-            return Err("Edit a definition embedded in this document. Use Make unique to copy a file-backed definition here.".into());
-        }
-        let mut circuit = target.circuit.clone();
-        let mut id = circuit
-            .nodes
-            .iter()
-            .filter_map(|node| node.port_id().or_else(|| node.parameter_id()))
-            .max()
-            .unwrap_or(0);
-        if !circuit.symbol.explicit_ports {
-            for port in &target.ports {
-                let node = &mut circuit.nodes[port.node];
-                if node.port_id().is_none() {
-                    let port_id = port.id.unwrap();
-                    id = id.max(port_id);
-                    node.module_setting = Some(Arc::new(ModuleSetting::Port(port_id)));
-                }
-            }
-            circuit.symbol.explicit_ports = true;
-        }
-        self.release_control();
-        self.release_keyboard();
-        // A definition being placed would be the revision this edit replaces.
-        self.change_tool(Tool::Select);
-        let mut editor = Box::new(Self::headless(ctx, None));
-        editor.load(circuit, target.path.to_string_lossy().into_owned(), None);
-        editor.panels.thick_bus_wires = self.panels.thick_bus_wires;
-        editor.panels.show_bus_widths = self.panels.show_bus_widths;
-        editor.editing_definition = true;
-        editor.last_definition_id = id;
-        self.definition_edit = Some(DefinitionEdit {
-            target,
-            editor,
-            instances,
-            confirm_discard: false,
-            error: None,
-        });
-        Ok(())
-    }
-
-    /// The editor whose canvas is drawn: the deepest open definition edit,
-    /// or the workbench itself.
-    pub(super) fn innermost_editor(&mut self) -> &mut Self {
-        match self.definition_edit {
-            Some(ref mut edit) => edit.editor.innermost_editor(),
-            None => self,
-        }
-    }
-
-    pub(super) fn close_definition_editor(&mut self, apply: bool) -> Result<(), String> {
-        let Some(edit) = self.definition_edit.as_mut() else {
-            return Err("No subcircuit definition is open for editing.".into());
-        };
-        if edit.editor.definition_edit.is_some() {
-            return edit.editor.close_definition_editor(apply);
-        }
-        if apply && edit.editor.dirty() {
-            let target = edit.target.clone();
-            let draft = edit.editor.circuit.clone();
-            let nested = edit.editor.definition_revisions.clone();
-            self.publish_definition(&target, draft, nested)?;
-        }
-        self.definition_edit = None;
-        Ok(())
-    }
-
-    fn publish_definition(
-        &mut self,
-        target: &Arc<Module>,
-        draft: Circuit,
-        nested: Vec<DefinitionRevision>,
-    ) -> Result<(), String> {
-        let (circuit, changes) = revise_definition(&self.circuit, target, draft, nested)?;
-        self.edit(|parent| *parent = circuit);
-        self.property = None;
-        if self.editing_definition {
-            // The enclosing draft may be undone partway before it is applied.
-            // Keep the individual transitions, including rebuilt definitions.
-            self.definition_revisions.extend(changes.into_revisions());
-        }
-        Ok(())
-    }
-
     pub(super) fn make_definition_unique(&mut self, index: usize) -> Result<(), String> {
         let mut instance = self.circuit.nodes[index].clone();
         let source = instance
@@ -362,132 +254,23 @@ impl Workbench {
         }
     }
 
-    pub(super) fn draw_definition_editor(&mut self, ui: &mut Ui) {
-        let mut trail = vec![self.title.clone()];
-        self.draw_definition_level(ui, &mut trail);
-    }
-
-    /// Draw the innermost open definition under a bar that names the
-    /// documents it is nested in. `trail` holds the titles above this level.
-    fn draw_definition_level(&mut self, ui: &mut Ui, trail: &mut Vec<String>) {
-        let Some(edit) = self.definition_edit.as_mut() else {
-            return;
-        };
-        if edit.editor.definition_edit.is_some() {
-            trail.push(edit.editor.title.clone());
-            edit.editor.draw_definition_level(ui, trail);
-            return;
-        }
-        let ctx = ui.ctx().clone();
-        if edit.error.is_some() && ctx.input(|input| input.pointer.any_click()) {
-            edit.error = None;
-        }
-        if ctx.input(|input| input.viewport().close_requested()) {
-            ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
-            edit.error =
-                Some("Apply or discard this definition edit before closing the window.".into());
-        }
-        let changed = edit.editor.dirty();
-        if !changed {
-            edit.confirm_discard = false;
-        }
-        // Inside another definition edit the count covers that definition.
-        let scope = if trail.len() > 1 {
-            format!(" in {}", elided(trail.last().unwrap(), 24))
-        } else {
-            String::new()
-        };
-        let usage = match edit.instances {
-            0 => "not placed in this circuit".to_owned(),
-            1 => format!("used by 1 instance{scope}"),
-            count => format!("shared by {count} instances{scope}"),
-        };
-        let apply = if edit.instances > 1 {
-            format!("Apply to {} instances", edit.instances)
-        } else {
-            "Apply".to_owned()
-        };
-        let mut close = None;
-        egui::Panel::top("definition edit")
-            .resizable(false)
-            .frame(
-                Frame::NONE
-                    .fill(MINT_BG)
-                    .inner_margin(Margin::symmetric(13, 6)),
-            )
-            .show(ui, |ui| {
-                ui.horizontal(|ui| {
-                    ui.spacing_mut().item_spacing.x = 6.0;
-                    // The buttons are laid out first, so a long path is cut
-                    // short and never pushes them out of the bar.
-                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                        if edit.confirm_discard {
-                            if ui.button("Keep editing").clicked() {
-                                edit.confirm_discard = false;
-                            }
-                            if ui.button("Discard changes").clicked() {
-                                close = Some(false);
-                            }
-                            text(ui, "Discard the changes?", 12.0, ORANGE);
-                        } else if changed {
-                            if primary_button(ui, true, &apply)
-                                .on_hover_text(
-                                    "Update every instance of this definition in one undo step.",
-                                )
-                                .clicked()
-                            {
-                                close = Some(true);
-                            }
-                            if ui.button("Discard…").clicked() {
-                                edit.confirm_discard = true;
-                            }
-                        } else {
-                            if ui.button("Close").clicked() {
-                                close = Some(false);
-                            }
-                            text(ui, "No changes", 12.0, MUTED);
-                        }
-                        ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
-                            let mut path = egui::text::LayoutJob::default();
-                            let mut add = |value: &str, size: f32, color: Color32| {
-                                path.append(
-                                    value,
-                                    0.0,
-                                    egui::TextFormat::simple(FontId::proportional(size), color),
-                                );
-                            };
-                            for ancestor in trail.iter() {
-                                add(&elided(ancestor, 24), 13.0, MUTED);
-                                add("  ›  ", 13.0, DIM);
-                            }
-                            add(&elided(&edit.editor.title, 40), 13.0, TEXT);
-                            add(&format!("    Editing definition · {usage}"), 12.0, MUTED);
-                            ui.add(egui::Label::new(path).truncate());
-                        });
-                    });
-                });
-                if let Some(error) = &edit.error {
-                    warning(ui, error);
-                }
-            });
-        if let Some(apply) = close {
-            match self.close_definition_editor(apply) {
-                Ok(()) if self.definition_edit.is_none() => {
-                    ctx.request_repaint();
-                    return;
-                }
-                Ok(()) => {}
-                Err(error) => {
-                    let edit = self.definition_edit.as_mut().unwrap();
-                    edit.error = Some(error);
-                    edit.confirm_discard = false;
-                }
-            }
-        }
-        self.definition_edit.as_mut().unwrap().editor.draw(ui);
+    // O(N) time and O(1) auxiliary space for N selected components.
+    pub(super) fn can_extract_selection(&self) -> bool {
+        self.region.nodes.len() >= 2
+            && self.module_view().is_none()
+            && self.circuit.analog.is_none()
+            // Public pins and exposed parameters stay in their definition.
+            && self.region.nodes.iter().all(|&index| {
+                self.circuit.nodes.get(index).is_some_and(|node| {
+                    node.port_id().is_none() && node.parameter_id().is_none()
+                })
+            })
     }
 
     pub(super) fn start_extraction(&mut self) {
+        if !self.can_extract_selection() {
+            return;
+        }
         let region = self.selection();
         match Extraction::prepare(&self.circuit, &region) {
             Ok(draft) => {

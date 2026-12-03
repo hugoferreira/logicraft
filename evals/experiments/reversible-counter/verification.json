@@ -1,0 +1,265 @@
+{
+  "truth_table_rows_checked": 32,
+  "clock_cycles": [
+    {
+      "phase": "count up",
+      "expected": 1,
+      "observed": 1
+    },
+    {
+      "phase": "count up",
+      "expected": 2,
+      "observed": 2
+    },
+    {
+      "phase": "count up",
+      "expected": 3,
+      "observed": 3
+    },
+    {
+      "phase": "load preset",
+      "expected": 14,
+      "observed": 14
+    },
+    {
+      "phase": "wrap up",
+      "expected": 15,
+      "observed": 15
+    },
+    {
+      "phase": "wrap up",
+      "expected": 0,
+      "observed": 0
+    },
+    {
+      "phase": "wrap up",
+      "expected": 1,
+      "observed": 1
+    },
+    {
+      "phase": "hold with enable low",
+      "expected": 1,
+      "observed": 1
+    },
+    {
+      "phase": "hold with enable low",
+      "expected": 1,
+      "observed": 1
+    },
+    {
+      "phase": "reverse and wrap down",
+      "expected": 0,
+      "observed": 0
+    },
+    {
+      "phase": "reverse and wrap down",
+      "expected": 15,
+      "observed": 15
+    },
+    {
+      "phase": "reverse and wrap down",
+      "expected": 14,
+      "observed": 14
+    },
+    {
+      "phase": "reverse and wrap down",
+      "expected": 13,
+      "observed": 13
+    }
+  ],
+  "initial_q": 0,
+  "final_q": 13,
+  "scope_rows": 36,
+  "trigger_sample": 11,
+  "rising_counts_from_scope": [
+    1,
+    2,
+    3,
+    14,
+    15,
+    0,
+    1,
+    1,
+    1,
+    0,
+    15,
+    14,
+    13
+  ],
+  "lint_passes": {
+    "arithmetic block with unused carry": {
+      "count": 0,
+      "issues": [],
+      "layout": [
+        {
+          "at": [
+            480,
+            -100
+          ],
+          "components": [
+            6
+          ],
+          "issue": "pin Carry out of Adder Add delta is open; connect it or mark it as unused",
+          "level": "warning",
+          "rule": "C2",
+          "wire": null
+        }
+      ],
+      "layout_metrics": {
+        "bends": 4,
+        "crossings": 0,
+        "wire_length": 1540
+      }
+    },
+    "arithmetic block after no-connect marker": {
+      "count": 0,
+      "issues": [],
+      "layout": [],
+      "layout_metrics": {
+        "bends": 4,
+        "crossings": 0,
+        "wire_length": 1540
+      }
+    },
+    "counter with width mismatch and wire through clock": {
+      "count": 1,
+      "issues": [
+        {
+          "at": [
+            -140,
+            -180
+          ],
+          "issue": "Pins with different bit widths share this wire."
+        }
+      ],
+      "layout": [
+        {
+          "at": [
+            500,
+            160
+          ],
+          "components": [
+            4
+          ],
+          "issue": "a wire runs through Clock CLK",
+          "level": "error",
+          "rule": "G2",
+          "wire": 4
+        }
+      ],
+      "layout_metrics": {
+        "bends": 8,
+        "crossings": 0,
+        "wire_length": 3960
+      }
+    },
+    "counter after moving controls": {
+      "count": 0,
+      "issues": [],
+      "layout": [
+        {
+          "at": [
+            640,
+            120
+          ],
+          "components": [
+            4
+          ],
+          "issue": "Clock CLK could be level with the pin it joins",
+          "level": "warning",
+          "rule": "A1",
+          "wire": null
+        }
+      ],
+      "layout_metrics": {
+        "bends": 8,
+        "crossings": 0,
+        "wire_length": 3720
+      }
+    },
+    "counter after aligning clock": {
+      "count": 0,
+      "issues": [],
+      "layout": [
+        {
+          "at": [
+            640,
+            40
+          ],
+          "components": [],
+          "issue": "a wire meets a pin from the side",
+          "level": "warning",
+          "rule": "R5",
+          "wire": 7
+        },
+        {
+          "at": [
+            520,
+            20
+          ],
+          "components": [
+            4
+          ],
+          "issue": "a wire runs closer than one grid step to Clock CLK",
+          "level": "warning",
+          "rule": "S7",
+          "wire": 5
+        }
+      ],
+      "layout_metrics": {
+        "bends": 9,
+        "crossings": 0,
+        "wire_length": 3800
+      }
+    },
+    "finished counter": {
+      "count": 0,
+      "issues": [],
+      "layout": [],
+      "layout_metrics": {
+        "bends": 10,
+        "crossings": 0,
+        "wire_length": 3840
+      }
+    },
+    "finished arithmetic block in live view": {
+      "count": 0,
+      "issues": [],
+      "layout": [],
+      "layout_metrics": {
+        "bends": 4,
+        "crossings": 0,
+        "wire_length": 1540
+      },
+      "subcircuit_path": [
+        0
+      ]
+    }
+  },
+  "mcp_actions": 76,
+  "by_tool": {
+    "describe_component": 4,
+    "new_circuit": 2,
+    "add_components": 4,
+    "connect": 3,
+    "list_issues": 7,
+    "truth_table": 1,
+    "save_circuit": 2,
+    "subcircuit": 1,
+    "update_component": 1,
+    "move_items": 2,
+    "get_circuit": 1,
+    "remove_items": 1,
+    "set_view": 3,
+    "read_signals": 15,
+    "view_tabs": 2,
+    "set_simulation": 1,
+    "scope_configure": 1,
+    "scope_control": 2,
+    "set_inputs": 5,
+    "step": 13,
+    "scope_read": 3,
+    "scope_view": 1,
+    "screenshot": 1
+  }
+}

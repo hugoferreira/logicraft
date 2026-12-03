@@ -1,17 +1,20 @@
 //! The Inspector panel: its tabs, the dispatch on the selection, and the
 //! pieces that the digital and analog Inspectors share.
 use super::{
-    Action, Align, Align2, Analysis, Arc, AudioStatus, BLUE, BORDER, ButtonMode, Circuit, Color32,
+    Align, Align2, Analysis, Arc, AudioStatus, BLUE, BORDER, ButtonMode, Circuit, Color32,
     Command, Context, FontId, Frame, HashMap, Icon, Key, KeyboardMode, KeypadMode, Kind, Layout,
     MINT, MINT_BG, MUTED, Margin, Module, Node, NumberFormat, ORANGE, Point, PropertyDraft,
     RECTANGLE_SIZE, RED, Rect, Response, RichText, RomImage, SURFACE, Selected, Sense, Signal,
-    SignalView, Splitter, Stroke, TEXT, TOP, Ui, Workbench, bar_button_sized, card_frame, chips,
-    egui, format_quantity, keycapture, label, mask, memory, mono, number, paint, panel_rows, pos2,
+    SignalView, Splitter, TEXT, TOP, Ui, Workbench, bar_button_sized, card_frame, chips,
+    egui, format_quantity, keycapture, mask, memory, mono, number, paint, panel_rows, pos2,
     section, segments, signal_color, terminal, text, vec2,
 };
 use crate::widgets::{
-    Property, SignalMarker, SignalRow, SignalValue, hint, inspector_card, signal_list, warning,
+    Property, SignalMarker, SignalRow, SignalValue, hint, inspector_card,
+    signal_list, warning,
 };
+
+use crate::widgets::tabs::sidebar_tab;
 
 mod chip_inspector;
 mod clock_inspector;
@@ -20,8 +23,9 @@ mod node_inspector;
 mod signal_inspector;
 
 pub(super) use clock_inspector::{clock_controls, fast_clock, toggling_label};
+pub(super) use node_inspector::Row;
 #[cfg(test)]
-pub(super) use node_inspector::{Row, actions, live_value_title};
+pub(super) use node_inspector::{actions, live_value_title};
 
 /// Title of the section that holds the editable rows of a component.
 pub(super) const PROPERTIES: &str = "PROPERTIES";
@@ -224,28 +228,7 @@ impl Workbench {
         ui.horizontal(|ui| {
             for (title, signals) in [("Inspector", false), ("Signals", true)] {
                 let active = self.signals_tab == signals;
-                let (rect, res) = ui.allocate_exact_size(
-                    vec2(if signals { 70.0 } else { 83.0 }, 28.0),
-                    Sense::click(),
-                );
-                label(
-                    ui.painter(),
-                    rect.left_center() + vec2(2.0, -2.0),
-                    Align2::LEFT_CENTER,
-                    title,
-                    15.0,
-                    if active { TEXT } else { MUTED },
-                );
-                if active {
-                    ui.painter().hline(
-                        rect.left()..=rect.right() - 10.0,
-                        rect.bottom(),
-                        Stroke::new(2.0, MINT),
-                    );
-                }
-                res.widget_info(|| {
-                    egui::WidgetInfo::labeled(egui::WidgetType::Button, true, title)
-                });
+                let res = sidebar_tab(ui, title, active);
                 if res.clicked() {
                     self.signals_tab = signals;
                 }
@@ -427,7 +410,7 @@ impl Workbench {
         row.on_hover_text(format!("{name} · {value}"));
     }
 
-    /// The read-only Inspector of a subcircuit view.
+    /// The Inspector of a live instance view.
     pub(super) fn module_inspector(&mut self, ui: &mut Ui) {
         let view = self.module_view().unwrap().clone();
         let name = view
@@ -449,37 +432,18 @@ impl Workbench {
             }
         });
         text(ui, "Subcircuit · live signals of one instance", 12.0, MUTED);
-        if view.module.built_in {
-            hint(ui, "This view is read-only.");
-        } else if view.module.embedded {
+        if !view.module.built_in && !view.module.embedded {
             hint(
                 ui,
-                "This view is read-only. Edit the definition to change every instance.",
-            );
-        } else {
-            hint(
-                ui,
-                format!(
-                    "This view is read-only. The definition is the file {}.",
-                    view.module.path.display()
-                ),
+                format!("Definition file · {}", view.module.path.display()),
             );
         }
-        let mut show_parent = false;
-        ui.horizontal_wrapped(|ui| {
-            if view.module.embedded
-                && ui.button("Edit definition").clicked()
-                && let Err(error) = self.open_definition_editor(ui.ctx(), view.module.clone())
-            {
-                self.notice = Some(error);
-            }
-            show_parent = self.parent_view().is_some()
-                && ui
-                    .button("Show in parent")
-                    .on_hover_text("Switch to the view that contains this instance and select it.")
-                    .clicked();
-        });
-        if show_parent {
+        if self.parent_view().is_some()
+            && ui
+                .button("Show in parent")
+                .on_hover_text("Switch to the view that contains this instance and select it.")
+                .clicked()
+        {
             // The selection now indexes the parent, not the circuit of `view`.
             self.show_in_parent();
             ui.ctx().request_repaint();

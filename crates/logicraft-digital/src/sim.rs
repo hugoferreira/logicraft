@@ -97,13 +97,39 @@ impl NetBias {
         !self.width_conflict && self.pull == Signal::Z
     }
 
-    fn issue(self) -> Option<&'static str> {
+    fn issue(self) -> Option<NetIssue> {
         if self.width_conflict {
-            Some("Pins with different bit widths share this wire.")
+            Some(NetIssue::WidthMismatch)
         } else if self.pull == Signal::Conflict {
-            Some("Pull-up and pull-down resistors share this bus.")
+            Some(NetIssue::ConflictingPulls)
         } else {
             None
+        }
+    }
+}
+
+/// Electrical diagnostics for a digital net.
+#[derive(Clone, Copy)]
+pub enum NetIssue {
+    WidthMismatch,
+    ConflictingPulls,
+    ConflictingDrivers,
+}
+
+impl NetIssue {
+    pub fn code(self) -> &'static str {
+        match self {
+            Self::WidthMismatch => "widthMismatch",
+            Self::ConflictingPulls => "conflictingPulls",
+            Self::ConflictingDrivers => "conflictingDrivers",
+        }
+    }
+
+    pub fn message(self) -> &'static str {
+        match self {
+            Self::WidthMismatch => "Pins with different bit widths share this wire.",
+            Self::ConflictingPulls => "Pull-up and pull-down resistors share this bus.",
+            Self::ConflictingDrivers => "Connected or upstream outputs drive different values.",
         }
     }
 }
@@ -699,9 +725,12 @@ impl NetReading<'_> {
     }
 
     pub fn issue(&self) -> Option<&'static str> {
+        self.diagnostic().map(NetIssue::message)
+    }
+
+    pub fn diagnostic(&self) -> Option<NetIssue> {
         self.view.connections.bias(self.index).issue().or_else(|| {
-            (self.signal() == Signal::Conflict)
-                .then_some("Connected or upstream outputs drive different values.")
+            (self.signal() == Signal::Conflict).then_some(NetIssue::ConflictingDrivers)
         })
     }
 }
@@ -1313,11 +1342,21 @@ impl Simulator {
         instance: &[usize],
         node: usize,
     ) -> Option<(usize, Signal)> {
-        let scope = self.scope(instance)?;
+        let index = self.instance_clock_index(instance, node)?;
+        Some((index, self.toggle_clock(index)))
+    }
+
+    /// Resolves a locally driven one-bit clock, including at the root.
+    pub fn instance_clock_index(&self, instance: &[usize], node: usize) -> Option<usize> {
+        let scope = if instance.is_empty() {
+            ROOT_SCOPE
+        } else {
+            self.scope(instance)?
+        };
         let index = self.runtime_index((scope, node))?;
         let entry = &self.nodes[index];
         (entry.node.kind == Kind::Clock && entry.node.bits == 1 && !entry.driven_in_parent())
-            .then(|| (index, self.toggle_clock(index)))
+            .then_some(index)
     }
 
     pub fn previous_clock_indices<'a>(

@@ -1,9 +1,13 @@
 //! Shared signal rows and measurement tables.
 
-use super::focus_outline;
+use super::{CONTROL_RADIUS, focus_outline};
 use crate::analog::quantity_parts;
 use crate::render::paint::{DIM, MUTED, SURFACE, TEXT, one_line};
-use eframe::egui::{Align2, Color32, FontId, Painter, Rect, Response, Sense, Ui, pos2, vec2};
+use eframe::egui::emath::GuiRounding;
+use eframe::egui::{
+    Color32, CursorIcon, FontId, Galley, Painter, Rect, Response, Sense, Ui, pos2, vec2,
+};
+use std::sync::Arc;
 
 /// Height of one row in every signal list and measurement table.
 pub(crate) const SIGNAL_ROW_HEIGHT: f32 = 25.0;
@@ -103,8 +107,10 @@ impl SignalRow<'_> {
         } = SignalColumns::of(rect);
         let painter = ui.painter().with_clip_rect(rect.intersect(ui.clip_rect()));
         let center = rect.center().y;
+        let baseline = row_baseline(&painter, center);
         if self.sense.senses_click() && response.hovered() {
-            painter.rect_filled(rect, 4.0, SURFACE);
+            ui.ctx().set_cursor_icon(CursorIcon::PointingHand);
+            painter.rect_filled(rect, CONTROL_RADIUS, SURFACE);
         }
         let marker = pos2(rect.left() + 6.0, center);
         match self.marker {
@@ -121,19 +127,20 @@ impl SignalRow<'_> {
                 &painter,
                 value_right,
                 center,
+                baseline,
                 value,
                 tint,
                 rect.width() * 0.6,
             ),
             SignalValue::Quantity(value, unit) => {
                 let reading = value.and_then(|value| quantity_parts(value, unit));
-                paint_reading(&painter, unit_left, center, reading.as_ref())
+                paint_reading(&painter, unit_left, baseline, reading.as_ref())
             }
         };
         paint_name(
             &painter,
             left,
-            center,
+            baseline,
             self.name,
             MUTED,
             value_left - 8.0 - left,
@@ -143,7 +150,40 @@ impl SignalRow<'_> {
     }
 }
 
-fn paint_name(painter: &Painter, left: f32, center: f32, name: &str, color: Color32, width: f32) {
+fn baseline_offset(galley: &Galley) -> f32 {
+    galley.rows.first().map_or(0.0, |row| {
+        row.glyphs
+            .first()
+            .map_or(row.pos.y, |glyph| row.pos.y + glyph.pos.y)
+    })
+}
+
+/// Center a line in the name font and snap its shared baseline to a physical pixel.
+fn row_baseline(painter: &Painter, center: f32) -> f32 {
+    let reference = painter.layout_no_wrap(
+        "H".into(),
+        FontId::proportional(SIGNAL_NAME_SIZE),
+        Color32::PLACEHOLDER,
+    );
+    (center - reference.size().y / 2.0 + baseline_offset(&reference))
+        .round_to_pixels(painter.pixels_per_point())
+}
+
+fn paint_on_baseline(
+    painter: &Painter,
+    left: f32,
+    baseline: f32,
+    galley: Arc<Galley>,
+    color: Color32,
+) {
+    painter.galley(
+        pos2(left, baseline - baseline_offset(&galley)),
+        galley,
+        color,
+    );
+}
+
+fn paint_name(painter: &Painter, left: f32, baseline: f32, name: &str, color: Color32, width: f32) {
     let galley = one_line(
         painter,
         name,
@@ -151,7 +191,7 @@ fn paint_name(painter: &Painter, left: f32, center: f32, name: &str, color: Colo
         color,
         width,
     );
-    painter.galley(pos2(left, center - galley.size().y / 2.0), galley, color);
+    paint_on_baseline(painter, left, baseline, galley, color);
 }
 
 /// Paint a digital value badge ending at `right` and return its left edge.
@@ -159,6 +199,7 @@ fn level_badge(
     painter: &Painter,
     right: f32,
     center: f32,
+    baseline: f32,
     value: &str,
     tint: Color32,
     max_width: f32,
@@ -173,7 +214,8 @@ fn level_badge(
     let width = (galley.size().x + 12.0).max(21.0);
     let rect = Rect::from_min_max(pos2(right - width, center - 9.5), pos2(right, center + 9.5));
     painter.rect_filled(rect, 4.0, tint.gamma_multiply(0.16));
-    painter.galley(rect.center() - galley.size() / 2.0, galley, tint);
+    let left = rect.center().x - galley.size().x / 2.0;
+    paint_on_baseline(painter, left, baseline, galley, tint);
     rect.left()
 }
 
@@ -182,26 +224,21 @@ fn level_badge(
 fn paint_reading(
     painter: &Painter,
     unit_left: f32,
-    center: f32,
+    baseline: f32,
     reading: Option<&(String, String)>,
 ) -> f32 {
     let font = FontId::monospace(SIGNAL_VALUE_SIZE);
-    let edge = pos2(unit_left - UNIT_GAP, center);
-    let Some((number, unit)) = reading else {
-        return painter
-            .text(edge, Align2::RIGHT_CENTER, "—", font, DIM)
-            .left();
+    let (value, color) = if let Some((number, unit)) = reading {
+        let unit = painter.layout_no_wrap(unit.clone(), font.clone(), MUTED);
+        paint_on_baseline(painter, unit_left, baseline, unit, MUTED);
+        (number.as_str(), TEXT)
+    } else {
+        ("—", DIM)
     };
-    painter.text(
-        pos2(unit_left, center),
-        Align2::LEFT_CENTER,
-        unit,
-        font.clone(),
-        MUTED,
-    );
-    painter
-        .text(edge, Align2::RIGHT_CENTER, number, font, TEXT)
-        .left()
+    let value = painter.layout_no_wrap(value.into(), font, color);
+    let left = unit_left - UNIT_GAP - value.size().x;
+    paint_on_baseline(painter, left, baseline, value, color);
+    left
 }
 
 /// Title of one signal's block in a measurement table.
@@ -214,7 +251,7 @@ pub(crate) fn reading_title(ui: &mut Ui, title: &str) -> Response {
     paint_name(
         &painter,
         rect.left(),
-        rect.center().y,
+        row_baseline(&painter, rect.center().y),
         title,
         TEXT,
         rect.width(),
@@ -233,17 +270,96 @@ pub(crate) fn reading_row(ui: &mut Ui, readings: [(&str, Option<(String, String)
     );
     let painter = ui.painter().with_clip_rect(rect.intersect(ui.clip_rect()));
     let width = (rect.width() - GAP) / 2.0;
+    let baseline = row_baseline(&painter, rect.center().y);
     for (index, (name, reading)) in readings.iter().enumerate() {
         let left = rect.left() + (width + GAP) * index as f32;
         let unit_left = left + width - UNIT_WIDTH;
-        let value_left = paint_reading(&painter, unit_left, rect.center().y, reading.as_ref());
+        let value_left = paint_reading(&painter, unit_left, baseline, reading.as_ref());
         paint_name(
             &painter,
             left,
-            rect.center().y,
+            baseline,
             name,
             MUTED,
             value_left - 6.0 - left,
         );
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{SignalMarker, SignalRow, SignalValue, reading_row};
+    use eframe::egui::{self, Color32, Context, Pos2, RawInput, Rect, Sense, ViewportId, vec2};
+
+    #[test]
+    fn readings_and_badges_share_their_labels_baseline_at_each_scale() {
+        for scale in [1.0, 1.25, 2.0] {
+            let ctx = Context::default();
+            let mut raw = RawInput {
+                screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(420.0, 200.0))),
+                ..Default::default()
+            };
+            raw.viewports
+                .get_mut(&ViewportId::ROOT)
+                .unwrap()
+                .native_pixels_per_point = Some(scale);
+            let mut output = ctx.run_ui(raw, |ui| {
+                reading_row(
+                    ui,
+                    [
+                        ("Frequency", Some(("1.25".into(), "kHz".into()))),
+                        ("Period", None),
+                    ],
+                );
+                SignalRow {
+                    name: "Voltage",
+                    marker: SignalMarker::None,
+                    value: SignalValue::Quantity(Some(0.012), "V"),
+                    sense: Sense::hover(),
+                }
+                .show(ui);
+                SignalRow {
+                    name: "High",
+                    marker: SignalMarker::None,
+                    value: SignalValue::Level("1", Color32::GREEN),
+                    sense: Sense::hover(),
+                }
+                .show(ui);
+            });
+            output.textures_delta.clear();
+            assert_eq!(output.pixels_per_point, scale);
+
+            let baseline = |label| {
+                output
+                    .shapes
+                    .iter()
+                    .find_map(|entry| {
+                        let egui::Shape::Text(text) = &entry.shape else {
+                            return None;
+                        };
+                        if text.galley.text() != label {
+                            return None;
+                        }
+                        let row = &text.galley.rows[0];
+                        // Epaint snaps the galley origin to a physical pixel.
+                        let origin = (text.pos.y * scale).round() / scale;
+                        Some(origin + row.pos.y + row.glyphs[0].pos.y)
+                    })
+                    .unwrap_or_else(|| panic!("missing {label} at {scale}"))
+            };
+            for labels in [
+                &["Frequency", "1.25", "kHz", "Period", "—"][..],
+                &["Voltage", "12.00", "mV"],
+                &["High", "1"],
+            ] {
+                let first = baseline(labels[0]);
+                for &label in &labels[1..] {
+                    assert!(
+                        (first - baseline(label)).abs() < 0.001,
+                        "{label} at {scale}"
+                    );
+                }
+            }
+        }
     }
 }

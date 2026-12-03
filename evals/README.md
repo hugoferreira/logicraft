@@ -28,6 +28,10 @@ A run starts one `claude -p` session per trial. The session has the Logicraft MC
 
 Results go to `evals/results/<time>-<model>/`, which Git ignores. Each trial folder holds the transcript, the saved circuit, and `result.json`. `summary.md` holds the table.
 
+## Recorded experiments
+
+[Reversible counter](experiments/reversible-counter/README.md) records a full MCP build, lint and repair passes, a triggered scope capture, and a review of the tool schema and bus labels.
+
 ## Replay a trial and make a GIF
 
 Build the app with `cargo build --release`, then start the companion. Use Python 3.10 or newer. Install Pillow in your Python environment to export GIFs.

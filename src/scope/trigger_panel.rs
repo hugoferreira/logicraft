@@ -5,7 +5,10 @@ use super::{
 use crate::{
     render::paint::{MINT, MINT_BG, MUTED},
     runtime::MAX_HISTORY_LENGTH,
-    widgets::{CONTROL_NUMBER, CONTROL_PADDING, Property, segments, settings_group, settings_window},
+    widgets::{
+        CONTROL_NUMBER, CONTROL_PADDING, Property, SettingsWindow, segments, settings_group,
+        settings_window,
+    },
 };
 use eframe::egui::{self, Align, Context, Id, Layout, Rect, RichText, Stroke, Ui, pos2};
 
@@ -28,10 +31,12 @@ pub(super) fn show<T: Capture>(
     let y = (anchor.top() - 400.0).max(bounds.top() + 40.0);
     settings_window(
         ctx,
-        id,
-        "Trigger settings",
-        pos2(x, y),
-        WIDTH,
+        SettingsWindow {
+            id,
+            title: "Trigger settings",
+            default_pos: pos2(x, y),
+            width: WIDTH,
+        },
         open,
         |_| (),
         |ui| form(ui, trigger, live, armed),

@@ -3,6 +3,180 @@ use crate::format::CircuitDocument as _;
 use eframe::egui::{Frame, Key};
 
 #[test]
+fn subcircuit_commands_live_in_the_canvas_context_menu() {
+    let ctx = Context::default();
+    let mut editor = Workbench::headless(&ctx, None);
+    let mut module = Module::from_circuit("Adder".into(), Circuit::half_adder()).unwrap();
+    module.embedded = true;
+    let block = subcircuit::component(Arc::new(module), Point(0, 0));
+    editor.load(
+        Circuit {
+            nodes: vec![block],
+            ..Default::default()
+        },
+        "Context actions".into(),
+        None,
+    );
+    editor.fit = false;
+    editor.zoom = 1.0;
+    editor.pan = Vec2::ZERO;
+    let bounds = Rect::from_min_size(Pos2::ZERO, vec2(800.0, 600.0));
+    let view = View {
+        origin: bounds.center(),
+        zoom: 1.0,
+    };
+    let node = paint::node_rect(&view, &editor.circuit.nodes[0]).center();
+    let mut render = |events| {
+        let mut output = ctx.run_ui(
+            egui::RawInput {
+                screen_rect: Some(bounds),
+                events,
+                ..Default::default()
+            },
+            |ui| {
+                egui::CentralPanel::default()
+                    .frame(Frame::NONE)
+                    .show(ui, |ui| editor.canvas(ui));
+            },
+        );
+        output.textures_delta.clear();
+        output
+    };
+    render(vec![]);
+    let button = |pressed| egui::Event::PointerButton {
+        pos: node,
+        button: PointerButton::Secondary,
+        pressed,
+        modifiers: egui::Modifiers::NONE,
+    };
+    render(vec![egui::Event::PointerMoved(node), button(true)]);
+    render(vec![button(false)]);
+    let menu = render(vec![]);
+    for title in [
+        "Inspect in new view",
+        "Edit definition",
+        "Open a copy",
+        "Make unique",
+    ] {
+        assert!(
+            menu.shapes.iter().any(|entry| matches!(
+                &entry.shape,
+                egui::Shape::Text(text) if text.galley.text() == title
+            )),
+            "Missing {title}"
+        );
+    }
+}
+
+#[test]
+fn canvas_paste_checks_clipboard_on_open_and_again_on_click() {
+    use std::cell::RefCell;
+    use std::rc::Rc;
+
+    let ctx = Context::default();
+    let mut editor = Workbench::headless(&ctx, None);
+    editor.load(Circuit::half_adder(), "Clipboard test".into(), None);
+    editor.fit = false;
+    editor.zoom = 1.0;
+    let clipboard = Rc::new(RefCell::new(None::<String>));
+    editor.read_clipboard = Some(Rc::new({
+        let clipboard = clipboard.clone();
+        move || clipboard.borrow().clone()
+    }));
+    let screen = Rect::from_min_size(Pos2::ZERO, vec2(800.0, 600.0));
+    let render = |editor: &mut Workbench, events| {
+        let mut frame = ctx.run_ui(
+            egui::RawInput {
+                screen_rect: Some(screen),
+                events,
+                ..Default::default()
+            },
+            |ui| {
+                egui::CentralPanel::default()
+                    .frame(Frame::NONE)
+                    .show(ui, |ui| editor.canvas(ui));
+            },
+        );
+        frame.textures_delta.clear();
+        frame
+    };
+    let click = |editor: &mut Workbench, pos, button| {
+        for pressed in [true, false] {
+            render(
+                editor,
+                vec![
+                    egui::Event::PointerMoved(pos),
+                    egui::Event::PointerButton {
+                        pos,
+                        button,
+                        pressed,
+                        modifiers: egui::Modifiers::NONE,
+                    },
+                ],
+            );
+        }
+    };
+    let anchor = pos2(177.0, 428.0);
+    let open = |editor: &mut Workbench| {
+        egui::Popup::close_all(&ctx);
+        render(editor, vec![]);
+        click(editor, anchor, PointerButton::Secondary);
+        let menu = render(editor, vec![]);
+        let label = |caption| {
+            menu.shapes.iter().find_map(|entry| match &entry.shape {
+                egui::Shape::Text(text) if text.galley.text() == caption => Some((
+                    text.visual_bounding_rect().center(),
+                    text.override_text_color.unwrap_or(text.fallback_color).a(),
+                )),
+                _ => None,
+            })
+        };
+        let (position, alpha) = label("Paste").expect("Paste row");
+        let (_, enabled_alpha) = label("Select all").expect("Select all row");
+        (position, alpha == enabled_alpha)
+    };
+
+    for text in [
+        None,
+        Some("text from another app".into()),
+        Some(format!("{}invalid JSON", region::CLIPBOARD_PREFIX)),
+        Some(format!(
+            "{}{}",
+            region::CLIPBOARD_PREFIX,
+            Circuit::analog_circuit().to_json()
+        )),
+    ] {
+        *clipboard.borrow_mut() = text;
+        assert!(!open(&mut editor).1);
+    }
+
+    let text = editor
+        .copy_fragment(&Region::single(Selected::Node(2)))
+        .unwrap()
+        .replacen('\n', "\r\n", 1);
+    let at = View {
+        origin: screen.center(),
+        zoom: 1.0,
+    }.world(anchor);
+    let (fragment, delta) = editor.prepare_paste(&text, Some(at)).unwrap();
+    let before = editor.circuit.nodes.len();
+    *clipboard.borrow_mut() = Some(text.clone());
+    let (paste, enabled) = open(&mut editor);
+    assert!(enabled);
+    *clipboard.borrow_mut() = None;
+    click(&mut editor, paste, PointerButton::Primary);
+    assert_eq!(editor.circuit.nodes.len(), before);
+    assert!(editor.notice.as_deref().unwrap().contains("clipboard"));
+
+    *clipboard.borrow_mut() = Some(text);
+    let (paste, enabled) = open(&mut editor);
+    assert!(enabled);
+    click(&mut editor, paste, PointerButton::Primary);
+    assert_eq!(editor.circuit.nodes.len(), before + 1);
+    assert_eq!(editor.circuit.nodes[before].pos, fragment.nodes[0].pos + delta);
+}
+
+#[test]
 fn rotated_rectangle_resizes_from_a_corner_and_keeps_its_style() {
     let ctx = Context::default();
     let mut editor = Workbench::new(&ctx, None, None);
@@ -204,17 +378,20 @@ fn canvas_marquee_moves_connected_parts_and_supports_clipboard_edits() {
             _ => None,
         })
         .expect("selection copied to the clipboard");
-    render(
-        &mut editor,
-        vec![egui::Event::PointerGone, egui::Event::Paste(text)],
-        command,
-    );
-    assert_eq!(editor.region.nodes, [3, 4, 5]);
-    assert_eq!(editor.region.wires, [2, 3]);
-    assert_eq!(editor.circuit.nodes[3].pos, Point(-160 + GRID, GRID));
-    render(&mut editor, vec![egui::Event::Cut], command);
-    assert_eq!(editor.circuit, circuit);
-    assert!(!editor.has_selection());
+    let crlf = text.replacen('\n', "\r\n", 1);
+    for text in [text, crlf] {
+        render(
+            &mut editor,
+            vec![egui::Event::PointerGone, egui::Event::Paste(text)],
+            command,
+        );
+        assert_eq!(editor.region.nodes, [3, 4, 5]);
+        assert_eq!(editor.region.wires, [2, 3]);
+        assert_eq!(editor.circuit.nodes[3].pos, Point(-160 + GRID, GRID));
+        render(&mut editor, vec![egui::Event::Cut], command);
+        assert_eq!(editor.circuit, circuit);
+        assert!(!editor.has_selection());
+    }
 }
 
 #[test]
@@ -304,6 +481,81 @@ fn the_crossing_outline_of_a_wire_stops_short_of_its_ends() {
 }
 
 #[test]
+fn signal_hover_rounds_wire_elbows_without_covering_the_wire() {
+    use crate::circuit::Wire;
+
+    let ctx = Context::default();
+    let mut editor = Workbench::new(&ctx, None, None);
+    let start = Point(0, 100);
+    let elbow = Point(0, 0);
+    let end = Point(160, 0);
+    let mut input = Node::new(Kind::Input, start, "Bus");
+    let mut output = Node::new(Kind::Output, end, "Output");
+    input.bits = 3;
+    output.bits = 3;
+    editor.load(
+        Circuit {
+            nodes: vec![input, output],
+            wires: vec![Wire(start, elbow), Wire(elbow, end)],
+            ..Circuit::default()
+        },
+        "Hovered elbow".into(),
+        None,
+    );
+    editor.sample_simulation();
+    editor.inspector_pin = Some(start);
+    let view = View {
+        origin: pos2(200.0, 160.0),
+        zoom: 1.0,
+    };
+    for thick in [false, true] {
+        editor.panels.thick_bus_wires = thick;
+        let mut frame = ctx.run_ui(egui::RawInput::default(), |ui| {
+            editor.paint_circuit(ui.painter(), &view, None);
+        });
+        frame.textures_delta.clear();
+        let width = if thick { 2.0 * BUS_WIRE_WEIGHT } else { 2.0 };
+        let halo_width = width + WIRE_HIGHLIGHT_PADDING;
+        let legs = [
+            [view.at(start), view.at(elbow)],
+            [view.at(elbow), view.at(end)],
+        ];
+        let last_halo = frame
+            .shapes
+            .iter()
+            .rposition(|entry| match &entry.shape {
+                egui::Shape::Path(path) => path.stroke.width == halo_width,
+                egui::Shape::Circle(circle) => circle.fill == MINT_BG,
+                _ => false,
+            })
+            .expect("highlight behind the wire");
+        for leg in legs {
+            let ink = frame
+                .shapes
+                .iter()
+                .position(|entry| match &entry.shape {
+                    egui::Shape::Path(path) if thick => {
+                        path.points == leg && path.stroke.width == width
+                    }
+                    egui::Shape::LineSegment { points, stroke } if !thick => {
+                        *points == leg && stroke.width == width
+                    }
+                    _ => false,
+                })
+                .expect("signal stroke");
+            assert!(ink > last_halo);
+        }
+        assert!(frame.shapes.iter().any(|entry| matches!(
+            &entry.shape,
+            egui::Shape::Circle(circle)
+                if circle.center == view.at(elbow)
+                    && circle.radius == halo_width / 2.0
+                    && circle.fill == MINT_BG
+        )));
+    }
+}
+
+#[test]
 fn bus_wire_weight_and_markers_are_independent() {
     use crate::circuit::Wire;
 
@@ -389,5 +641,38 @@ fn bus_wire_weight_and_markers_are_independent() {
             }),
             use_markers
         );
+    }
+}
+
+#[test]
+fn separate_tunnel_runs_each_show_the_width_of_the_shared_net() {
+    let ctx = Context::default();
+    let mut editor = Workbench::new(&ctx, None, None);
+    editor.load(
+        crate::examples::Example::TunnelDisplay.circuit(),
+        "Bus through a tunnel".into(),
+        None,
+    );
+    editor.sample_simulation();
+    editor.panels.show_bus_widths = true;
+    let scope = editor.view_scope().unwrap();
+    let net_at = |point| editor.sample.signals.scoped_net(scope, point).unwrap();
+    assert_eq!(net_at(Point(100, 40)), net_at(Point(340, 100)));
+
+    let view = View {
+        origin: pos2(200.0, 160.0),
+        zoom: 1.0,
+    };
+    let mut output = ctx.run_ui(egui::RawInput::default(), |ui| {
+        editor.paint_circuit(ui.painter(), &view, None);
+    });
+    output.textures_delta.clear();
+    for center in [Point(50, 40), Point(340, 70)].map(|point| view.at(point)) {
+        let slash = vec2(5.0, -6.0);
+        assert!(output.shapes.iter().any(|entry| matches!(
+            &entry.shape,
+            egui::Shape::LineSegment { points, .. }
+                if *points == [center - slash, center + slash]
+        )));
     }
 }

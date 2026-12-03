@@ -135,8 +135,16 @@ fn every_digital_kind_shows_its_sections_and_rows_in_the_canonical_order() {
         }
         if let Some(live) = live {
             assert!(card_end < live, "{kind:?}");
-            if node.module.is_some() {
-                assert!(live < at("SIGNAL").unwrap(), "{kind:?}");
+            if let Some(module) = &node.module {
+                for port in &module.ports {
+                    let name = if node.module_chip() {
+                        format!("{} · {}", port.number, port.name)
+                    } else {
+                        port.name.clone()
+                    };
+                    assert!(live < at(&name).unwrap(), "{kind:?} lacks {name}");
+                }
+                assert!(at("SIGNAL").is_none(), "{kind:?}");
                 continue;
             }
             // The live section is the last one: a row per pin, and one

@@ -153,3 +153,109 @@ fn rejects_invalid_wiring_requests_without_editing_or_changing_selection() {
         assert_eq!(session.editor.circuit, circuit);
     }
 }
+
+#[test]
+fn reroute_previews_preserves_branch_connectivity_and_applies_once() {
+    let mut session = Session::new();
+    session.call("new_circuit", json!({}));
+    session.call("add_components", json!({"components": [
+        {"kind": "input", "at": [0, 0], "bits": 4},
+        {"kind": "output", "at": [160, 0], "bits": 4},
+        {"kind": "output", "at": [160, 80], "bits": 4},
+        {"kind": "output", "at": [160, 160], "bits": 1},
+    ]}));
+    session.call("connect", json!({"links": [
+        {"from": {"component": 0}, "to": {"component": 1}},
+        {"from": {"component": 0}, "to": {"component": 2}, "bend": "verticalFirst"},
+        {"from": {"component": 0}, "to": {"component": 3}, "via": [[0, 160]]},
+    ]}));
+    let before = session.editor.circuit.clone();
+    let edits = session.editor.history.undo_len();
+    let request = json!({
+        "nets": [{"component": 0}],
+        "links": [
+            {"from": {"component": 0}, "to": {"component": 1}},
+            {"from": {"component": 0}, "to": {"component": 2}, "via": [[80, 0], [80, 80]]},
+            {"from": {"component": 0}, "to": {"component": 3}, "via": [[0, 160]]},
+        ],
+    });
+    let preview = session.call("reroute", request.clone());
+    assert_eq!(preview["safe_to_apply"], true, "{preview}");
+    assert_eq!(preview["applied"], false);
+    assert!(preview["diagnostics"].as_array().unwrap().iter().any(|diagnostic| {
+        diagnostic["code"] == "widthMismatch"
+            && diagnostic["pins"].as_array().unwrap().len() == 4
+    }));
+    assert_eq!(session.editor.circuit, before);
+    assert_eq!(session.editor.history.undo_len(), edits);
+
+    let mut guarded = request.clone();
+    guarded["expected_revision"] = preview["revision"].clone();
+    guarded["require_clean"] = json!(true);
+    let blocked = session.call("reroute", guarded);
+    assert_eq!(blocked["safe_to_apply"], false);
+    assert_eq!(blocked["applied"], false);
+    assert_eq!(session.editor.circuit, before);
+
+    let mut omitted = request.clone();
+    omitted["links"].as_array_mut().unwrap().remove(1);
+    omitted["expected_revision"] = preview["revision"].clone();
+    let unsafe_route = session.call("reroute", omitted);
+    assert_eq!(unsafe_route["safe_to_apply"], false, "{unsafe_route}");
+    assert_eq!(unsafe_route["applied"], false);
+    assert_eq!(session.editor.circuit, before);
+
+    let mut apply = request;
+    apply["expected_revision"] = preview["revision"].clone();
+    assert_eq!(session.call("reroute", apply.clone())["applied"], true);
+    assert_eq!(session.editor.history.undo_len(), edits + 1);
+    assert_ne!(session.editor.circuit, before);
+    assert!(session.error("reroute", apply).contains("revision"));
+    session.call("undo", json!({}));
+    assert_eq!(session.editor.circuit, before);
+}
+
+#[test]
+fn checked_connect_rejects_a_draft_and_applies_the_fixed_batch_once() {
+    let mut session = Session::new();
+    session.call("new_circuit", json!({}));
+    session.call(
+        "add_components",
+        json!({"components": [
+            {"kind": "input", "at": [0, 0], "bits": 4},
+            {"kind": "output", "at": [160, 0], "bits": 3},
+        ]}),
+    );
+    let request = json!({"require_clean": true, "links": [
+        {"from": {"component": 0}, "to": {"component": 1}},
+    ]});
+    let before = session.editor.circuit.clone();
+    let edits = session.editor.history.undo_len();
+    let mut malformed = request.clone();
+    malformed["links"][0]["via"] = json!(42);
+    assert!(
+        session
+            .error("connect", malformed)
+            .contains("must be an array")
+    );
+    let rejected = session.call("connect", request.clone());
+    assert_eq!(rejected["applied"], false);
+    assert_eq!(
+        rejected["diagnostics"][0]["code"], "widthMismatch",
+        "{rejected}"
+    );
+    assert_eq!(session.editor.circuit, before);
+    assert_eq!(session.editor.history.undo_len(), edits);
+
+    session.call(
+        "update_component",
+        json!({"component": 1, "set": {"bits": 4}}),
+    );
+    let fixed = session.editor.circuit.clone();
+    let applied = session.call("connect", request);
+    assert_eq!(applied["applied"], true, "{applied}");
+    assert_eq!(applied["diagnostics"], json!([]));
+    assert_eq!(session.editor.history.undo_len(), edits + 2);
+    session.call("undo", json!({}));
+    assert_eq!(session.editor.circuit, fixed);
+}

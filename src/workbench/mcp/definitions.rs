@@ -4,6 +4,21 @@ use crate::render::paint::CanvasBackground;
 use crate::workbench::analog_ui::ELECTRON_SPEED;
 use serde_json::{Value, json};
 use solidcraft_mcp_server::{Effect, object, string, tool};
+use std::sync::OnceLock;
+
+fn signal_probe_schema() -> Value {
+    object(
+        json!({
+            "components": indices("Component indices"),
+            "points": list(&format!("Points to probe; each is {ENDPOINT}"), json!({})),
+            "wire_currents": list("Analog wire-current probes. Choose a wire index from get_circuit and a point on that wire.",
+                object(json!({"wire": integer("Wire index"),
+                    "at": list("Integer circuit coordinates [x, y]", json!({"type": "integer"}))}),
+                    &["wire", "at"])),
+        }),
+        &[],
+    )
+}
 
 pub const INSTRUCTIONS: &str = "Logicraft is a schematic editor and simulator for digital and analog circuits, and these \
 tools drive it: with its window open the person watches each change, otherwise a session without a window runs the same \
@@ -15,7 +30,7 @@ connect only at their ends: to a pin at the same point, or to another wire that 
 separate. The editor makes every contact a junction: when an edit puts a pin or a wire end on the middle of a wire, it \
 splits that wire there, so a new wire or a part that touches a wire is connected to it. `connect` and `add_wires` return \
 `warnings` when a route joins a net other than the ones it starts and ends on.\n\n\
-Build: `list_components` gives the kinds, `describe_component` every property and pin of one kind. Place parts with \
+Build: `list_components` gives the kinds, `describe_component` the applicable properties and pins of one or more kinds. Place parts with \
 `add_components` (the reply gives each pin position), then join pins with `connect`, which accepts \
 {\"component\": index, \"pin\": name} endpoints, or with `add_wires` for an exact route. Component properties use the native file \
 format's names; `update_component` changes them. `move_items` moves or rotates parts and stretches their wires.\n\n\
@@ -73,9 +88,45 @@ fn endpoint(description: &str) -> Value {
     })
 }
 
+fn links_schema() -> Value {
+    list(
+        "Links to draw",
+        json!({
+            "type": "object",
+            "properties": {
+                "from": endpoint("Start"),
+                "to": endpoint("End"),
+                "bend": choice("Which leg comes first (default horizontalFirst)", &["horizontalFirst", "verticalFirst"]),
+                "via": list("Corner points to pass through instead of one bend", json!({"type": "array"})),
+            },
+            "required": ["from", "to"],
+        }),
+    )
+}
+
 /// Every tool, as `tools/list` serves it.
 pub fn definitions() -> Vec<Value> {
-    vec![
+    catalog().to_vec()
+}
+
+// With T tools, maximum name length L, and a matching schema of size S,
+// lookup takes O(T × L + S) time and O(1) scratch, plus O(S) for the reply.
+pub(crate) fn tool_definition(name: &str) -> Option<Value> {
+    catalog()
+        .iter()
+        .find(|tool| tool["name"].as_str() == Some(name))
+        .cloned()
+}
+
+// Build once in O(B) time with O(B) retained space for B total schema bytes.
+// Subsequent calls borrow the catalog in O(1) time and space.
+fn catalog() -> &'static [Value] {
+    static TOOLS: OnceLock<Vec<Value>> = OnceLock::new();
+    TOOLS.get_or_init(build_catalog)
+}
+
+fn build_catalog() -> Vec<Value> {
+    let mut tools = vec![
         tool(
             "get_status",
             "Get status",
@@ -234,15 +285,19 @@ pub fn definitions() -> Vec<Value> {
         ),
         tool(
             "describe_component",
-            "Describe a component kind",
-            "Every property of one kind at its default, in the names `add_components` and `update_component` take, and \
-             its pins for a part at [0, 0].",
+            "Describe one or more component kinds",
+            "Applicable native property names, types, choices, bounds and defaults, and pins for a part at [0, 0]. Use kind for the legacy single-part reply or kinds for compact descriptions in request order.",
             object(
                 json!({
-                    "kind": string("A kind from list_components, such as and, dFlipFlop or analog.resistor"),
+                    "kind": string("A kind from list_components, such as and, dff or analog.resistor"),
                     "builtin": string("With kind subcircuit: the 74xx chip number"),
+                    "kinds": list("One to 64 kind strings or {kind, builtin} objects", json!({
+                        "anyOf": [{"type": "string"}, object(json!({
+                            "kind": {"type": "string"}, "builtin": {"type": "string"},
+                        }), &["kind"])]
+                    })),
                 }),
-                &["kind"],
+                &[],
             ),
             Effect::ReadOnly,
         ),
@@ -344,25 +399,26 @@ pub fn definitions() -> Vec<Value> {
             "Wire pins together",
             "Draw a wire for each link between two endpoints, routed with one bend as the wire tool does. An endpoint \
              that lies on an existing wire joins it. The reply carries `warnings` when a route joins a pin or wire of \
-             another net, which shorts the two.",
+             another net, which shorts the two. For digital circuits, require_clean checks the candidate first and returns applied=false and diagnostics if any findings would remain.",
             object(
                 json!({
-                    "links": list(
-                        "Links to draw",
-                        json!({
-                            "type": "object",
-                            "properties": {
-                                "from": endpoint("Start"),
-                                "to": endpoint("End"),
-                                "bend": choice("Which leg comes first (default horizontalFirst)", &["horizontalFirst", "verticalFirst"]),
-                                "via": list("Corner points to pass through instead of one bend", json!({"type": "array"})),
-                            },
-                            "required": ["from", "to"],
-                        }),
-                    ),
+                    "links": links_schema(),
+                    "require_clean": boolean("Apply the batch only if the candidate has no connectivity, electrical, or layout findings"),
                 }),
                 &["links"],
             ),
+            Effect::Edits,
+        ),
+        tool(
+            "reroute",
+            "Preview or replace digital net routes",
+            "Choose existing wired nets by one pin or wire endpoint each. Replacement links must preserve the existing terminal connections. Omit expected_revision to preview paths and diagnostics. Supply the preview revision to apply a connectivity-preserving replacement in one undoable edit. Electrical diagnostics use the candidate circuit's initial digital simulation state.",
+            object(json!({
+                "nets": list("One pin or wire endpoint per selected net", endpoint("Net anchor")),
+                "links": links_schema(),
+                "expected_revision": string("Preview revision to apply, or omit for preview"),
+                "require_clean": boolean("Also require the candidate to have no electrical or layout findings"),
+            }), &["nets", "links"]),
             Effect::Edits,
         ),
         tool(
@@ -437,14 +493,17 @@ pub fn definitions() -> Vec<Value> {
         tool(
             "subcircuit",
             "Create, inspect, or edit subcircuit definitions",
-            "List embedded definitions with their ports, parameters, instance counts and removal eligibility, or extract components and wires into a block. `preview` shows the inferred ports before extraction. Edit opens a definition draft for the ordinary workbench tools. Apply saves it to the shared definition in one edit. Cancel drops the draft. Open document opens a linked file or a standalone copy of an embedded definition in place of the current document. Make unique embeds a separate definition for one instance. `remove_definition` removes an unused embedded definition by name as one undoable edit. Set library remembers a folder of native circuits and library searches it for files to place.",
+            "List embedded definitions with their ports, parameters, instance counts and removal eligibility. Define embeds a self-contained native document without loading linked files, and can place an instance in the same edit. Extract groups existing components and wires into a block. `preview` shows the inferred ports before extraction. Edit opens a definition draft for the ordinary workbench tools. Apply saves it to the shared definition in one edit. Cancel drops the draft. Open document opens a linked file or a standalone copy of an embedded definition in place of the current document. Make unique embeds a separate definition for one instance. `remove_definition` removes an unused embedded definition by name as one undoable edit. Set library remembers a folder of native circuits and library searches it for files to place.",
             object(
                 json!({
-                    "action": choice("Default: list", &["list", "extract", "edit", "apply", "cancel", "open_document", "make_unique", "remove_definition", "library", "set_library"]),
+                    "action": choice("Default: list", &["list", "define", "extract", "edit", "apply", "cancel", "open_document", "make_unique", "remove_definition", "library", "set_library"]),
                     "components": indices("For extract, component indices. Omitting both lists uses the selection."),
                     "wires": indices("For extract, wire indices"),
                     "preview": boolean("Preview extraction without changing the document"),
-                    "name": string("Name of the extracted definition"),
+                    "name": string("Name of the extracted or directly embedded definition"),
+                    "document": {"description": "Self-contained digital native document for define, as text or as an object", "anyOf": [{"type": "string"}, {"type": "object"}]},
+                    "at": list("For define, [x, y] to place one instance", json!({"type": "integer"})),
+                    "label": string("Optional label of the placed instance for define"),
                     "port_names": list("Optional replacement names in the order returned by preview", json!({"type": "string"})),
                     "component": integer("Subcircuit instance for edit, open_document, or make_unique"),
                     "discard_changes": boolean("Allow open_document to replace a circuit with unsaved edits"),
@@ -492,8 +551,16 @@ pub fn definitions() -> Vec<Value> {
         tool(
             "step",
             "Step the simulation",
-            "Pause and advance: one analog time step, or one edge on every digital clock, per count.",
-            object(json!({"count": integer("Steps to take (default 1)")}), &[]),
+            "Pause and advance one analog time step or one edge per count. Digital steps normally advance every clock. Specify a clock to advance only that clock, optionally counting rising or falling edges. Intermediate opposite edges still propagate. Observe reads the resulting frame.",
+            object(
+                json!({
+                    "count": integer("Steps or matching clock edges to take (default 1)"),
+                    "clock": integer("One-bit digital clock index in the active view"),
+                    "edge": choice("Edges to count on the selected clock (default either)", &["rising", "falling", "either"]),
+                    "observe": signal_probe_schema()
+                }),
+                &[],
+            ),
             Effect::Edits,
         ),
         tool(
@@ -584,17 +651,7 @@ pub fn definitions() -> Vec<Value> {
             "Live values from the simulation in the active tab. Digital: the value of components (default: every input, output and \
              clock) and of the net at any point. Analog: part readings, branch currents and pin voltages of \
              components (default: meters and probes), point voltages, and current along a selected wire.",
-            object(
-                json!({
-                    "components": indices("Component indices"),
-                    "points": list(&format!("Points to probe; each is {ENDPOINT}"), json!({})),
-                    "wire_currents": list("Analog wire-current probes. Choose a wire index from get_circuit and a point on that wire.",
-                        object(json!({"wire": integer("Wire index"),
-                            "at": list("Integer circuit coordinates [x, y]", json!({"type": "integer"}))}),
-                            &["wire", "at"])),
-                }),
-                &[],
-            ),
+            signal_probe_schema(),
             Effect::ReadOnly,
         ),
         tool(
@@ -715,6 +772,7 @@ pub fn definitions() -> Vec<Value> {
                 json!({
                     "mode": choice("Acquisition mode", &["live", "auto", "normal", "single"]),
                     "channel": integer("Trigger channel from scope_configure; digital channels must be one-bit"),
+                    "source": endpoint("Pin or point already recorded by the scope, instead of a channel number"),
                     "edge": choice("Trigger slope", &["rising", "falling", "either"]),
                     "level": {"type": "number", "description": "Analog trigger level in the channel's units"},
                     "hysteresis": {"type": "number", "description": "Analog hysteresis band in the channel's units, 0 to 1,000,000"},
@@ -970,5 +1028,11 @@ pub fn definitions() -> Vec<Value> {
             object(json!({}), &[]),
             Effect::ReadOnly,
         ),
-    ]
+    ];
+    for tool in &mut tools {
+        if let Some(schema) = tool["name"].as_str().and_then(super::outputs::schema) {
+            tool["outputSchema"] = schema();
+        }
+    }
+    tools
 }

@@ -43,14 +43,16 @@ fn opening_an_embedded_copy_matches_the_inspector_and_respects_document_guards()
     let rejected = agent.error("subcircuit", opening.clone());
     assert!(rejected.contains("Apply or cancel"), "{rejected}");
     assert_eq!(agent.editor.mcp_document(), draft);
-    assert!(agent.editor.definition_edit.is_some());
+    assert!(agent.editor.definition_tabs.active().is_some());
     agent.call("subcircuit", json!({"action": "cancel"}));
     assert_eq!(agent.editor.circuit, parent);
 
-    person.editor.perform(
-        Action::OpenModule(instance.try_into().unwrap()),
-        &person.ctx,
-    );
+    let index = usize::try_from(instance).unwrap();
+    person.editor.open_module_group(index, &person.ctx);
+    assert_eq!(person.editor.circuit, parent);
+    assert!(person.editor.definition_tabs.active().is_some());
+    let inspector_copy = person.editor.innermost_editor();
+    assert_eq!(inspector_copy.title, "Half adder copy");
     // The window may have a prompt or an import report for the previous document.
     agent.editor.pending = Some(Action::NewAnalog);
     agent.editor.import_report = Some(("Previous import", vec!["Old report".into()]));
@@ -63,12 +65,12 @@ fn opening_an_embedded_copy_matches_the_inspector_and_respects_document_guards()
     assert_ne!(result["isError"], true, "{result}");
     let opened: Value =
         serde_json::from_str(result["content"][0]["text"].as_str().unwrap()).unwrap();
-    assert_eq!(opened["title"], person.editor.title);
+    assert_eq!(opened["title"], parent.nodes[index].name());
     assert_eq!(opened["path"], Value::Null);
     assert_eq!(opened["unsaved_changes"], false);
     assert_eq!(opened["can_undo"], false);
     assert!(opened["notice"].as_str().unwrap().contains("Opened a copy"));
-    assert_eq!(agent.editor.circuit, person.editor.circuit);
+    assert_eq!(agent.editor.circuit, inspector_copy.circuit);
     assert!(agent.editor.pending.is_none());
     assert!(agent.editor.import_report.is_none());
 }
@@ -121,4 +123,44 @@ fn opening_a_linked_subcircuit_reloads_the_file_and_preserves_the_parent_on_erro
     assert_eq!(agent.editor.circuit.nodes[0].label, "New input from disk");
     assert_eq!(opened["can_undo"], false);
     assert!(!agent.editor.dirty());
+}
+
+#[test]
+fn define_embeds_and_places_a_native_document_as_one_edit() {
+    let mut session = Session::new();
+    session.half_adder();
+    let document = session.call("get_circuit", json!({"document": true}))["document"].clone();
+    session.call("new_circuit", json!({"discard_changes": true}));
+
+    let command = json!({
+        "action": "define", "name": "Half adder", "document": document, "at": [20, 40],
+    });
+    let result = session.call("subcircuit", command.clone());
+    assert_eq!(result["ports"].as_array().unwrap().len(), 4);
+    assert_eq!(result["instance"]["definition"], "Half adder");
+    assert_eq!(result["instance"]["at"], json!([20, 40]));
+    assert!(session.error("subcircuit", command).contains("already exists"));
+    let saved = Circuit::from_json(&session.editor.mcp_document()).unwrap();
+    assert!(saved.nodes[0].module_usable());
+    session.call("undo", json!({}));
+    assert!(session.editor.circuit.nodes.is_empty());
+    assert!(session.editor.circuit.subcircuits.is_empty());
+    session.call("redo", json!({}));
+    assert!(session.editor.circuit.nodes[0].module_usable());
+}
+
+#[test]
+fn define_rejects_unresolved_links_without_creating_an_edit() {
+    let mut session = Session::new();
+    session.call("new_circuit", json!({"discard_changes": true}));
+    let error = session.error("subcircuit", json!({
+        "action": "define", "name": "Broken",
+        "document": {
+            "format": crate::format::FORMAT, "version": crate::format::VERSION, "domain": "digital",
+            "components": [{"kind": "subcircuit", "at": [0, 0], "file": "/missing.logicraft"}],
+        },
+    }));
+    assert!(error.contains("self-contained"), "{error}");
+    assert!(session.editor.circuit.subcircuits.is_empty());
+    assert_eq!(session.editor.history.undo_len(), 0);
 }

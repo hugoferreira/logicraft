@@ -70,6 +70,14 @@ impl TraceChannel {
         self.added_net().is_some()
     }
 
+    /// The root component used by an automatic trace.
+    pub fn root_component(&self) -> Option<usize> {
+        match self.target {
+            TraceTarget::Root(index) => Some(index),
+            TraceTarget::Net { .. } => None,
+        }
+    }
+
     /// The instance scope and net index of a custom channel.
     pub fn added_net(&self) -> Option<(usize, usize)> {
         match self.target {
@@ -172,6 +180,12 @@ pub enum Command {
         image: crate::rom::RomImage,
     },
     Step,
+    StepClock {
+        instance: Arc<[usize]>,
+        node: usize,
+        /// If present, toggle only from this source level.
+        when_high: Option<bool>,
+    },
     ToggleAnalogSwitch(usize),
     AnalogSwitchPressed(usize, bool),
     AddAnalogTrace(analog::TraceChannel),
@@ -714,19 +728,25 @@ impl Engine {
                 }
             }
             Command::Step => {
-                if self.running {
-                    self.paused_at = Some(now);
-                }
-                self.running = false;
-                self.clock_limited = false;
-                for clock in &mut self.clocks.paced {
-                    clock.deadline = None;
-                }
+                self.pause_for_step(now);
                 for &index in &self.clocks.all {
                     self.sim.toggle_clock(index);
                 }
                 self.settle(now);
                 self.restart_audio(now);
+            }
+            Command::StepClock { instance, node, when_high } => {
+                let Some(index) = self.sim.instance_clock_index(&instance, node) else {
+                    return;
+                };
+                self.pause_for_step(now);
+                if when_high.is_none_or(|high| {
+                    self.sim.source_value(index) == Signal::Bits(u64::from(high), 1)
+                }) {
+                    self.sim.toggle_clock(index);
+                    self.settle(now);
+                    self.restart_audio(now);
+                }
             }
             Command::Pulse(index) => {
                 if !self.toggle_input(index) {
@@ -1062,6 +1082,17 @@ impl Engine {
             self.running,
         );
         self.settle(now);
+    }
+
+    fn pause_for_step(&mut self, now: f64) {
+        if self.running {
+            self.paused_at = Some(now);
+        }
+        self.running = false;
+        self.clock_limited = false;
+        for clock in &mut self.clocks.paced {
+            clock.deadline = None;
+        }
     }
 
     /// For C paced clocks, finds and sets the next deadline in O(log(C + 1))

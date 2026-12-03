@@ -119,6 +119,7 @@ fn main() -> eframe::Result {
         options,
         Box::new(move |cc| {
             let mut editor = workbench::Workbench::new(&cc.egui_ctx, screenshot, file);
+            editor.attach_clipboard(cc);
             if let Some(address) = &mcp_http {
                 match mcp::serve_window(address, &cc.egui_ctx) {
                     Ok((inbox, endpoint)) => {

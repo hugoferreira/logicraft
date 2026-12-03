@@ -4,7 +4,7 @@ use super::{
     Align2, Arc, Command, Context, Kind, MUTED, Node, Property, PropertyDraft, RomImage, Sense,
     SignalView, TEXT, TOP, Ui, Workbench, egui, hint, memory, mono, section, text, vec2, warning,
 };
-use crate::rom::MAX_ADDRESS_BITS;
+use crate::{rom::MAX_ADDRESS_BITS, widgets::multiline};
 
 /// The address width of a memory and the number of words it holds.
 pub(super) fn address_width(ui: &mut Ui, draft: &mut Node) {
@@ -47,7 +47,8 @@ pub(super) fn rom_contents(ui: &mut Ui, draft: &mut Node, fields: &mut PropertyD
                 .as_ref()
                 .map_or_else(String::new, |image| image.to_text())
         });
-        ui.add(
+        multiline(
+            ui,
             egui::TextEdit::multiline(content)
                 .code_editor()
                 .desired_width(f32::INFINITY)

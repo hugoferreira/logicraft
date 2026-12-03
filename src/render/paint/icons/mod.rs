@@ -7,8 +7,20 @@ use eframe::egui::{Align2, Color32, Painter, Pos2, Rect, Shape, Stroke, StrokeKi
 
 mod library_icons;
 
-#[derive(Clone, Copy)]
-pub(crate) enum Icon {
+macro_rules! icons {
+    ($($icon:ident),+ $(,)?) => {
+        #[derive(Clone, Copy, Debug)]
+        pub(crate) enum Icon {
+            $($icon),+
+        }
+
+        impl Icon {
+            pub(crate) const ALL: &[Self] = &[$(Self::$icon),+];
+        }
+    };
+}
+
+icons! {
     New,
     Open,
     Save,

@@ -1,5 +1,6 @@
 [package]
 name = "logic-workbench"
+default-run = "logic-workbench"
 version = "0.1.0"
 edition = "2024"
 description = "Desktop schematic editor and simulator for digital and analog circuits"
@@ -76,6 +77,7 @@ csv = "1.4"
 pollster = "0.4"
 getrandom = "0.3"
 eframe = { version = "=0.36.2", default-features = false, features = ["default_fonts", "links", "wgpu", "x11", "wayland"] }
+egui-winit = { version = "=0.36.2", default-features = false, features = ["clipboard"] }
 image = { version = "0.25", default-features = false, features = ["png"] }
 rfd = "0.17"
 

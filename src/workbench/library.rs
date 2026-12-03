@@ -1,20 +1,39 @@
 //! Component catalog browsing, filtering, and placement.
+use super::subcircuits::counted;
 use super::{
     Align2, AnalogPart, Arc, BG, BLUE, Color32, DIM, FontId, Frame, Icon, Kind, MINT, MINT_BG,
     MUTED, Margin, Rect, Response, RichText, SURFACE, Sense, TEXT, Tool, Ui, Workbench, bar_button,
-    card_frame, chips, document, egui, icon, mono, paint, pos2, section, text, vec2, visible_rows,
+    card_frame, chips, document, egui, icon, mono, paint, pos2, section, segments, text, vec2,
+    visible_rows,
 };
-use super::subcircuits::counted;
 use std::sync::LazyLock;
 
 #[derive(Clone, Copy, Default, PartialEq, Eq)]
-enum Library {
+pub(super) enum Library {
     #[default]
     All,
     Io,
     Gates,
     More,
     Chips,
+}
+
+const LIBRARY_FILTERS: [(Library, &str, &str); 5] = [
+    (Library::All, "All", "Show all component categories"),
+    (Library::Io, "I/O", "Show inputs, outputs, and displays"),
+    (Library::Gates, "Gates", "Show logic gates"),
+    (
+        Library::More,
+        "Circuits",
+        "Show circuit blocks and subcircuits",
+    ),
+    (Library::Chips, "74xx", "Browse the 74xx chip library"),
+];
+
+impl Library {
+    pub(super) fn selector(&mut self, ui: &mut Ui) {
+        segments(ui, self, &LIBRARY_FILTERS);
+    }
 }
 
 const DIGITAL_COMPONENT_GROUPS: &[(&str, &[Kind], Library)] = {
@@ -312,38 +331,7 @@ impl Workbench {
             self.model_libraries.open();
         }
         if !analog {
-            ui.horizontal(|ui| {
-                ui.spacing_mut().item_spacing.x = 3.0;
-                let filters = [
-                    ("All", Library::All),
-                    ("I/O", Library::Io),
-                    ("Gates", Library::Gates),
-                    ("Circuits", Library::More),
-                    ("74xx", Library::Chips),
-                ];
-                for (title, filter) in filters {
-                    let selected = self.component_library.filter == filter;
-                    if ui
-                        .add(
-                            egui::Button::new(RichText::new(title).size(11.5).color(if selected {
-                                MINT
-                            } else {
-                                MUTED
-                            }))
-                            .frame(selected)
-                            .fill(if selected {
-                                MINT_BG
-                            } else {
-                                Color32::TRANSPARENT
-                            })
-                            .min_size(vec2(33.0, 24.0)),
-                        )
-                        .clicked()
-                    {
-                        self.component_library.filter = filter;
-                    }
-                }
-            });
+            self.component_library.filter.selector(ui);
         } else {
             egui::ComboBox::from_id_salt("analog_component_category")
                 .selected_text(
@@ -381,10 +369,7 @@ impl Workbench {
             .auto_shrink([false, false])
             .show(ui, |ui| {
                 let embedded = !analog
-                    && matches!(
-                        self.component_library.filter,
-                        Library::All | Library::More
-                    )
+                    && matches!(self.component_library.filter, Library::All | Library::More)
                     && self.document_subcircuits(ui);
                 for group in &*groups {
                     ui.add_space(4.0);
@@ -720,6 +705,66 @@ fn definition_library_item(ui: &mut Ui, name: &str, detail: &str, selected: bool
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn component_filters_fit_and_respond_to_hover_and_click() {
+        let ctx = egui::Context::default();
+        let mut editor = Workbench::new(&ctx, None, None);
+        let mut time = 0.0;
+        let mut render = |editor: &mut Workbench, events| {
+            time += 0.2;
+            let mut output = ctx.run_ui(
+                egui::RawInput {
+                    screen_rect: Some(Rect::from_min_size(egui::Pos2::ZERO, vec2(182.0, 650.0))),
+                    time: Some(time),
+                    events,
+                    ..Default::default()
+                },
+                |ui| editor.library(ui),
+            );
+            output.textures_delta.clear();
+            output
+        };
+        let filters = |output: &egui::FullOutput, caption: &str| {
+            output
+                .shapes
+                .iter()
+                .find_map(|entry| match &entry.shape {
+                    egui::Shape::Text(text)
+                        if text.galley.text() == caption && !text.galley.elided =>
+                    {
+                        Some(text.visual_bounding_rect().center())
+                    }
+                    _ => None,
+                })
+                .unwrap_or_else(|| panic!("Missing full label {caption}"))
+        };
+        render(&mut editor, vec![]);
+        let idle = render(&mut editor, vec![]);
+        for (_, caption, _) in LIBRARY_FILTERS {
+            filters(&idle, caption);
+        }
+        let pos = filters(&idle, "Circuits");
+        let hover = render(&mut editor, vec![egui::Event::PointerMoved(pos)]);
+        assert_eq!(
+            hover.platform_output.cursor_icon,
+            egui::CursorIcon::PointingHand
+        );
+        assert!(hover.shapes.iter().any(|entry| matches!(
+            &entry.shape,
+            egui::Shape::Rect(shape)
+                if shape.rect.contains(pos) && shape.fill == crate::render::paint::BORDER.gamma_multiply(0.6)
+        )));
+        let button = |pressed| egui::Event::PointerButton {
+            pos,
+            button: egui::PointerButton::Primary,
+            pressed,
+            modifiers: egui::Modifiers::NONE,
+        };
+        render(&mut editor, vec![button(true)]);
+        render(&mut editor, vec![button(false)]);
+        assert!(editor.component_library.filter == Library::More);
+    }
 
     #[test]
     fn analog_library_search_finds_current_sources_and_multi_throw_switches() {

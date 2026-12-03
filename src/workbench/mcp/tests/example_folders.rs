@@ -179,6 +179,7 @@ fn switching_folders_during_save_confirmation_does_not_replace_the_document() {
     let pending = session
         .editor
         .pending
+        .take()
         .expect("save confirmation still refers to the example selected in the window");
     session.editor.perform(pending, &session.ctx);
     assert_eq!(session.editor.circuit, dirty_circuit);

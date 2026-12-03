@@ -1,12 +1,12 @@
 //! Shared inspector and settings fields.
 
-use super::text;
+use super::segments::{paint_toggle, segments};
+use super::{CONTROL_HEIGHT, CONTROL_PADDING, CONTROL_RADIUS, control_stroke, text};
 use crate::analog::{SI_PREFIXES, format_quantity};
-use crate::render::paint::{BORDER, DIM, MINT, MINT_BG, MUTED, SURFACE, TEXT, one_line};
-use eframe::egui::emath::GuiRounding;
+use crate::render::paint::{MUTED, SURFACE};
 use eframe::egui::{
-    self, Align, Color32, FontId, Layout, Margin, Painter, Rect, Response, RichText, Sense, Stroke,
-    StrokeKind, Ui, Vec2, pos2, vec2,
+    self, Align, Color32, FontId, Layout, Margin, Rect, Response, RichText, Sense, Ui, Vec2, pos2,
+    vec2,
 };
 
 fn si_unit(unit: &str) -> Option<(f64, &str)> {
@@ -76,48 +76,14 @@ fn parse_property_value(text: &str, unit: &str) -> Option<f64> {
     })
 }
 
-/// Height of every property control.
-const CONTROL_HEIGHT: f32 = 26.0;
-const CONTROL_RADIUS: u8 = 5;
-/// Space between a control's left or right border and its content.
-pub(crate) const CONTROL_PADDING: f32 = 7.0;
 /// Size of text and choices inside a control.
 const CONTROL_TEXT: f32 = 12.5;
 /// Size of the monospace numbers inside a control.
 pub(crate) const CONTROL_NUMBER: f32 = 11.5;
-/// Space between the control frame and a segment drawn inside it.
-const SEGMENT_INSET: f32 = 3.0;
-
-fn control_stroke(hovered: bool, focused: bool) -> Stroke {
-    let color = if focused {
-        MINT.gamma_multiply(0.5)
-    } else if hovered {
-        DIM
-    } else {
-        BORDER
-    };
-    Stroke::new(1.0, color)
-}
-
-/// The frame shared by every property control.
-pub(crate) fn control_frame_shape(rect: Rect, hovered: bool, focused: bool) -> egui::Shape {
-    egui::epaint::RectShape::new(
-        rect,
-        CONTROL_RADIUS,
-        SURFACE,
-        control_stroke(hovered, focused),
-        StrokeKind::Inside,
-    )
-    .into()
-}
-
-fn control_frame(painter: &Painter, rect: Rect, hovered: bool, focused: bool) {
-    painter.add(control_frame_shape(rect, hovered, focused));
-}
 
 /// Give the egui widgets added to `ui` the control frame, size, padding and
 /// fonts. Text fields, combo boxes, drag fields and buttons then draw the
-/// same frame as [`control_frame`].
+/// same frame as [`control_frame_shape`](super::control_frame_shape).
 fn control_style(ui: &mut Ui, size: Vec2) {
     let spacing = ui.spacing_mut();
     spacing.interact_size = size;
@@ -299,10 +265,15 @@ impl<'a> Property<'a> {
         if !self.hover.is_empty() {
             response = response.on_hover_text(self.hover);
         }
-        if !self.disabled_hover.is_empty() {
-            response = response.on_disabled_hover_text(self.disabled_hover);
+        self.disabled_hint(response)
+    }
+
+    fn disabled_hint(self, response: Response) -> Response {
+        if self.disabled_hover.is_empty() {
+            response
+        } else {
+            response.on_disabled_hover_text(self.disabled_hover)
         }
-        response
     }
 
     /// A single line of free text. `hint` shows while the text is empty.
@@ -357,23 +328,16 @@ impl<'a> Property<'a> {
     /// title also flips it.
     pub(crate) fn toggle(self, ui: &mut Ui, value: &mut bool) -> bool {
         self.row(ui, Align::Center, |ui, title| {
-            let (rect, response) =
-                ui.allocate_exact_size(ui.spacing().interact_size, Sense::click());
-            let title = ui.interact(title, response.id.with("title"), Sense::click());
-            let changed = response.clicked() || title.clicked();
+            let (id, rect) = ui.allocate_space(ui.spacing().interact_size);
+            let response = ui
+                .interact(rect.union(title), id, Sense::click())
+                .on_hover_cursor(egui::CursorIcon::PointingHand);
+            let changed = response.clicked();
             if changed {
                 *value = !*value;
             }
             let on = *value;
-            let painter = ui.painter();
-            control_frame(painter, rect, response.hovered(), response.has_focus());
-            let (off_half, on_half) = rect.split_left_right_at_fraction(0.5);
-            let (thumb, title, state) = if on {
-                (on_half, "On", Segment::Selected)
-            } else {
-                (off_half, "Off", Segment::Neutral)
-            };
-            paint_segment(painter, thumb.shrink(SEGMENT_INSET), title, state, false);
+            paint_toggle(ui, rect, &response, on);
             response.widget_info(|| {
                 egui::WidgetInfo::selected(
                     egui::WidgetType::Checkbox,
@@ -420,7 +384,7 @@ impl<'a> Property<'a> {
             } else {
                 format!("Drag to adjust or click to type a value. With no unit, uses {unit}.")
             };
-            response.on_hover_text(format!("{name}\n{hint}"))
+            self.disabled_hint(response.on_hover_text(format!("{name}\n{hint}")))
         })
     }
 
@@ -440,6 +404,7 @@ impl<'a> Property<'a> {
                 .fixed_decimals(0)
                 .clamp_existing_to_range(self.clamp);
             if !unit.is_empty() {
+                let unit = RichText::new(unit).text_style(ui.style().drag_value_text_style.clone());
                 field = field.suffix(unit);
             }
             let response = ui.add(field);
@@ -495,6 +460,15 @@ impl<'a> Property<'a> {
     }
 }
 
+/// Draw a multiline editor with the same frame and horizontal inset as a property field.
+pub(crate) fn multiline(ui: &mut Ui, editor: egui::TextEdit<'_>) -> Response {
+    ui.scope(|ui| {
+        control_style(ui, vec2(ui.available_width().max(1.0), CONTROL_HEIGHT));
+        ui.add(editor.margin(Margin::symmetric(CONTROL_PADDING as i8, 4)))
+    })
+    .inner
+}
+
 fn combo(
     ui: &mut Ui,
     id: impl egui::AsIdSalt,
@@ -522,97 +496,6 @@ pub(crate) fn menu_field(
         combo(ui, id, selected, contents)
     })
     .inner
-}
-
-#[derive(Clone, Copy, PartialEq)]
-enum Segment {
-    /// The chosen option.
-    Selected,
-    /// The thumb of a switch that is off.
-    Neutral,
-    Idle,
-}
-
-fn paint_segment(painter: &Painter, rect: Rect, title: &str, state: Segment, emphasis: bool) {
-    let (fill, outline, color) = match state {
-        Segment::Selected => (MINT_BG, MINT.gamma_multiply(0.45), MINT),
-        Segment::Neutral => (BORDER, BORDER, MUTED),
-        Segment::Idle if emphasis => (BORDER.gamma_multiply(0.6), Color32::TRANSPARENT, TEXT),
-        Segment::Idle => (Color32::TRANSPARENT, Color32::TRANSPARENT, MUTED),
-    };
-    painter.rect(
-        rect,
-        CONTROL_RADIUS - 2,
-        fill,
-        Stroke::new(1.0, outline),
-        StrokeKind::Inside,
-    );
-    let galley = one_line(
-        painter,
-        title,
-        FontId::proportional(11.5),
-        color,
-        rect.width(),
-    );
-    painter.galley(rect.center() - galley.size() / 2.0, galley, color);
-}
-
-/// A control holding one segment per option, with the chosen one filled.
-/// Each option is `(value, title, hover text)`. Returns whether the value
-/// changed.
-pub(crate) fn segments<T: Copy + PartialEq>(
-    ui: &mut Ui,
-    value: &mut T,
-    options: &[(T, &str, &str)],
-) -> bool {
-    let (strip, response) =
-        ui.allocate_exact_size(vec2(ui.available_width(), CONTROL_HEIGHT), Sense::hover());
-    control_frame(ui.painter(), strip, false, false);
-    let inner = strip.shrink(SEGMENT_INSET);
-    let width = inner.width() / options.len() as f32;
-    let mut changed = false;
-    for (index, &(option, title, hint)) in options.iter().enumerate() {
-        let left = inner.left() + width * index as f32;
-        let rect = Rect::from_min_max(pos2(left, inner.top()), pos2(left + width, inner.bottom()))
-            .round_ui();
-        let segment = ui.interact(rect, response.id.with(index), Sense::click());
-        if segment.clicked() && *value != option {
-            *value = option;
-            changed = true;
-        }
-        let selected = *value == option;
-        paint_segment(
-            ui.painter(),
-            rect,
-            title,
-            if selected {
-                Segment::Selected
-            } else {
-                Segment::Idle
-            },
-            segment.hovered(),
-        );
-        if segment.has_focus() {
-            ui.painter().rect_stroke(
-                rect,
-                CONTROL_RADIUS - 2,
-                Stroke::new(1.0, MINT),
-                StrokeKind::Inside,
-            );
-        }
-        segment.widget_info(|| {
-            egui::WidgetInfo::selected(
-                egui::WidgetType::RadioButton,
-                segment.enabled(),
-                selected,
-                title,
-            )
-        });
-        if !hint.is_empty() {
-            segment.on_hover_text(hint);
-        }
-    }
-    changed
 }
 
 #[cfg(test)]
@@ -683,6 +566,89 @@ mod tests {
                 let gap = frame.top() - frames[index - 1].bottom();
                 assert!((gap - 5.0).abs() < 0.01, "{frames:?}");
             }
+        }
+    }
+
+    #[test]
+    fn count_suffix_shares_the_digits_baseline() {
+        for scale in [1.0, 1.25, 2.0] {
+            let ctx = Context::default();
+            let mut raw = egui::RawInput {
+                screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(240.0, 80.0))),
+                ..Default::default()
+            };
+            raw.viewports
+                .get_mut(&egui::ViewportId::ROOT)
+                .unwrap()
+                .native_pixels_per_point = Some(scale);
+            let mut bits = 8;
+            let mut output = ctx.run_ui(raw, |ui| {
+                Property::inspector("Width").count(ui, &mut bits, 1..=64, " bits");
+            });
+            output.textures_delta.clear();
+            assert_eq!(output.pixels_per_point, scale);
+            let baseline = |label: &str| {
+                output
+                    .shapes
+                    .iter()
+                    .find_map(|entry| {
+                        let egui::Shape::Text(text) = &entry.shape else {
+                            return None;
+                        };
+                        if text.galley.text() != label {
+                            return None;
+                        }
+                        let row = &text.galley.rows[0];
+                        let origin = (text.pos.y * scale).round() / scale;
+                        Some(origin + row.pos.y + row.glyphs[0].pos.y)
+                    })
+                    .unwrap_or_else(|| panic!("missing {label:?} at {scale}"))
+            };
+            assert!(
+                (baseline("8") - baseline(" bits")).abs() < 0.001,
+                "at {scale}"
+            );
+        }
+    }
+
+    #[test]
+    fn toggle_has_one_keyboard_focus_stop() {
+        let ctx = Context::default();
+        let mut enabled = true;
+        for expected in [None, Some("Enabled"), Some("Next")] {
+            let events = expected.map_or_else(Vec::new, |_| {
+                [true, false]
+                    .into_iter()
+                    .map(|pressed| egui::Event::Key {
+                        key: egui::Key::Tab,
+                        physical_key: Some(egui::Key::Tab),
+                        pressed,
+                        repeat: false,
+                        modifiers: egui::Modifiers::NONE,
+                    })
+                    .collect()
+            });
+            let mut output = ctx.run_ui(
+                egui::RawInput {
+                    focused: true,
+                    events,
+                    ..Default::default()
+                },
+                |ui| {
+                    Property::inspector("Enabled").toggle(ui, &mut enabled);
+                    let _ = ui.button("Next");
+                },
+            );
+            output.textures_delta.clear();
+            let focus = output
+                .platform_output
+                .events
+                .iter()
+                .find_map(|event| match event {
+                    egui::output::OutputEvent::FocusGained(info) => info.label.as_deref(),
+                    _ => None,
+                });
+            assert_eq!(focus, expected);
         }
     }
 

@@ -1,9 +1,9 @@
 //! Pins of a subcircuit instance and the dialog that assigns a circuit's
 //! signals to the pins of a chip package.
 use super::{
-    Align2, BLUE, Color32, Context, FontId, HashMap, MINT, MINT_BG, MUTED, Module, Node, ORANGE,
-    Point, Property, Rect, SURFACE, Sense, SignalView, TEXT, Ui, Workbench, egui, mono, paint,
-    pos2, section, signal_color, text, vec2,
+    Align2, BLUE, Color32, Context, HashMap, MINT, MUTED, Module, Node, ORANGE, Point, Property,
+    Sense, SignalMarker, SignalRow, SignalValue, SignalView, TEXT, Ui, Workbench, egui, mono,
+    section, signal_color, signal_list, text, vec2,
 };
 use crate::package::{MAX_PACKAGE_PINS, MAX_PIN_SPACING};
 
@@ -17,149 +17,57 @@ fn pin_role(output: bool, bidirectional: bool) -> (&'static str, Color32) {
     }
 }
 
-/// The pins of a subcircuit instance with their live values. Returns the
-/// pin under the pointer.
-pub(super) fn subcircuit_pin_table(
+/// Draws the live pins in package order when numbered and returns the point under
+/// the pointer. O(P log P + L) time for P pins and L rendered text characters,
+/// with O(P + L) auxiliary space.
+pub(super) fn subcircuit_pin_rows(
     ui: &mut Ui,
     node: &Node,
     module: &Module,
     sim: &SignalView,
 ) -> Option<Point> {
     let numbered = node.module_chip();
-    let mut highlight = None;
-    egui::CollapsingHeader::new(format!("Pins ({})", module.ports.len()))
-        .id_salt("subcircuit pin table")
-        .default_open(true)
-        .show(ui, |ui| {
-            let mut ports: Vec<_> = module.ports.iter().zip(node.pins()).collect();
-            if numbered {
-                ports.sort_by_key(|(port, _)| port.number);
-            }
-
-            let row_size = vec2(ui.available_width(), 22.0);
-            let (header, _) = ui.allocate_exact_size(row_size, Sense::hover());
-            let columns = |rect: Rect| {
-                [
-                    rect.left() + 5.0,
-                    rect.left() + if numbered { 28.0 } else { 5.0 },
-                    rect.right() - 89.0,
-                    rect.right() - 52.0,
-                    rect.right() - 6.0,
-                ]
+    let mut ports: Vec<_> = module.ports.iter().zip(node.pins()).collect();
+    if numbered {
+        ports.sort_by_key(|(port, _)| port.number);
+    }
+    let mut highlighted = None;
+    signal_list(ui, |ui| {
+        for (port, pin) in ports {
+            let point = node.transform(pin.offset);
+            let signal = sim.at(point);
+            let tint = signal_color(signal);
+            let value = module.circuit.nodes[port.node].format_signal(signal);
+            let numbered_name;
+            let name = if numbered {
+                numbered_name = format!("{} · {}", port.number, port.name);
+                &numbered_name
+            } else {
+                &port.name
             };
-            let headers = [
-                if numbered { "#" } else { "" },
-                "SIGNAL",
-                "TYPE",
-                "BITS",
-                "VALUE",
-            ];
-            for (index, (x, header_text)) in columns(header).into_iter().zip(headers).enumerate() {
-                let align = if index < 2 {
-                    Align2::LEFT_CENTER
-                } else {
-                    Align2::RIGHT_CENTER
-                };
-                mono(
-                    ui.painter(),
-                    pos2(x, header.center().y),
-                    align,
-                    header_text,
-                    9.0,
-                    MUTED,
-                );
+            let direction = if module.built_in && matches!(port.name.as_str(), "VCC" | "GND") {
+                "PWR"
+            } else {
+                pin_role(port.output, port.bidirectional).0
+            };
+            let row = SignalRow {
+                name,
+                marker: SignalMarker::Level(tint),
+                value: SignalValue::Level(&value, tint),
+                sense: Sense::hover(),
             }
-            ui.scope(|ui| {
-                ui.spacing_mut().item_spacing.y = 1.0;
-                for (row, (port, pin)) in ports.into_iter().enumerate() {
-                    let (rect, response) = ui.allocate_exact_size(row_size, Sense::hover());
-                    let painter = ui.painter().with_clip_rect(rect.intersect(ui.clip_rect()));
-                    let [number, name, direction, width, value] = columns(rect);
-                    let y = rect.center().y;
-                    let point = node.transform(pin.offset);
-                    let signal = sim.at(point);
-                    let reading = module.circuit.nodes[port.node].format_signal(signal);
-                    let supply = module.built_in && matches!(port.name.as_str(), "VCC" | "GND");
-                    let (role, tint) = if supply {
-                        ("PWR", ORANGE)
-                    } else {
-                        pin_role(port.output, port.bidirectional)
-                    };
-                    if response.hovered() {
-                        painter.rect_filled(rect, 4.0, MINT_BG);
-                        highlight = Some(point);
-                    } else if row % 2 == 0 {
-                        painter.rect_filled(rect, 4.0, SURFACE);
-                    }
-                    if numbered {
-                        mono(
-                            &painter,
-                            pos2(number, y),
-                            Align2::LEFT_CENTER,
-                            &port.number.to_string(),
-                            11.0,
-                            MUTED,
-                        );
-                    }
-                    for (x, alignment, label, font, color, available) in [
-                        (
-                            name,
-                            Align2::LEFT_CENTER,
-                            port.name.as_str(),
-                            FontId::proportional(11.5),
-                            TEXT,
-                            direction - name - 32.0,
-                        ),
-                        (
-                            value,
-                            Align2::RIGHT_CENTER,
-                            reading.as_str(),
-                            FontId::monospace(10.5),
-                            signal_color(signal),
-                            value - width - 6.0,
-                        ),
-                    ] {
-                        let galley =
-                            paint::one_line(&painter, label, font, color, available.max(6.0));
-                        painter.galley(
-                            alignment.anchor_size(pos2(x, y), galley.size()).min,
-                            galley,
-                            color,
-                        );
-                    }
-                    mono(
-                        &painter,
-                        pos2(direction, y),
-                        Align2::RIGHT_CENTER,
-                        role,
-                        9.5,
-                        tint,
-                    );
-                    mono(
-                        &painter,
-                        pos2(width, y),
-                        Align2::RIGHT_CENTER,
-                        &port.bits.to_string(),
-                        10.5,
-                        MUTED,
-                    );
-                    let number = if numbered {
-                        format!("Pin {} · ", port.number)
-                    } else {
-                        String::new()
-                    };
-                    let details = format!(
-                        "{number}{} · {role} · {} bit · {reading}",
-                        port.name, port.bits
-                    );
-                    response.widget_info(|| {
-                        egui::WidgetInfo::labeled(egui::WidgetType::Label, true, &details)
-                    });
-                    response.on_hover_text(details);
-                }
-            });
-        });
-    highlight
+            .show(ui)
+            .response;
+            if row.hovered() {
+                highlighted = Some(point);
+            }
+            let bits = if port.bits == 1 { "bit" } else { "bits" };
+            let details = format!("{name} · {direction} · {} {bits} · {value}", port.bits);
+            row.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Label, true, &details));
+            row.on_hover_text(details);
+        }
+    });
+    highlighted
 }
 
 impl Workbench {

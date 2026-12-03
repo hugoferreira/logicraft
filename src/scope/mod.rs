@@ -8,9 +8,9 @@ use crate::render::paint::{self, BG, BLUE, BORDER, DIM, Icon, MUTED, ORANGE, TEX
 use crate::runtime::{
     HISTORY_LENGTH, MAX_HISTORY_LENGTH, SimulationFrame, TraceChannel, TriggerSpec,
 };
-use crate::widgets::{bar_button_sized, divider, icon_button};
-pub(crate) use acquisition::{Edge, Mode, Persistence, Trigger};
+use crate::widgets::{analysis_toolbar, bar_button_sized, divider, icon_button, menus};
 use acquisition::{Acquisition, Sweep};
+pub(crate) use acquisition::{Edge, Mode, Persistence, Trigger};
 use eframe::egui::{
     self, Align2, FontId, Painter, Pos2, Rect, Sense, Stroke, Ui, Vec2, pos2, vec2,
 };
@@ -387,7 +387,7 @@ impl<T: Capture> ScopeView<T> {
                 86.0,
                 "Measure the visible window or the A–B range",
             ),
-            ScopeTool::Decode => (Icon::Table, "Decode", 82.0, "Decode UART, I²C, or SPI"),
+            ScopeTool::Decode => (Icon::Table, "Decode", 105.0, "Decode UART, I²C, or SPI"),
             ScopeTool::None => return,
         };
         if scope_button(ui, icon, label, width, compact, self.tool == tool, hint).clicked() {
@@ -486,36 +486,30 @@ impl<T: Capture> ScopeView<T> {
         if let Some(delay) = self.acquisition.repaint_after(now, frozen) {
             ui.ctx().request_repaint_after(delay);
         }
-        ui.spacing_mut().item_spacing.y = 3.0;
-        let capture_controls = |scope: &mut Self, ui: &mut Ui| {
-            ui.spacing_mut().item_spacing.x = 2.0;
-            ui.label(egui::RichText::new(T::TITLE).size(13.0).strong());
-            let (status, color) = if scope.frozen.is_some() {
-                ("Frozen", ORANGE)
-            } else if scope.sweep().is_some() {
-                ("Triggered", paint::MINT)
-            } else if scope.waiting_for_trigger() {
-                ("Armed", ORANGE)
-            } else {
-                ("Live", paint::MINT)
-            };
-            ui.add_space(4.0);
-            ui.label(egui::RichText::new(status).size(11.5).color(color));
-            divider(ui);
-            scope.capture_controls(ui, live);
-        };
-        let mut tools = |ui: &mut Ui, scope_view: &mut Self| {
-            scope_view.toolbar_tools(ui, live, expanded, floating, &mut action);
-        };
-        if ui.available_width() < 440.0 {
-            ui.horizontal(|ui| capture_controls(self, ui));
-            tools(ui, self);
+        let status = if self.frozen.is_some() {
+            ("Frozen", ORANGE)
+        } else if self.sweep().is_some() {
+            ("Triggered", paint::MINT)
+        } else if self.waiting_for_trigger() {
+            ("Armed", ORANGE)
         } else {
-            ui.horizontal(|ui| {
-                capture_controls(self, ui);
-                tools(ui, self);
-            });
-        }
+            ("Live", paint::MINT)
+        };
+        analysis_toolbar::show(
+            ui,
+            T::TITLE,
+            Some(status),
+            440.0,
+            |ui, section| match section {
+                analysis_toolbar::Section::Controls => {
+                    divider(ui);
+                    self.capture_controls(ui, live);
+                }
+                analysis_toolbar::Section::Actions => {
+                    self.toolbar_tools(ui, live, expanded, floating, &mut action);
+                }
+            },
+        );
         action
     }
 
@@ -527,49 +521,43 @@ impl<T: Capture> ScopeView<T> {
         floating: bool,
         action: &mut Option<ScopeAction>,
     ) {
-        let labeled_width = if T::BROWSE_SIGNALS { 290.0 } else { 265.0 };
-        let compact = ui.available_width() < labeled_width;
-        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-            ui.spacing_mut().item_spacing.x = 2.0;
-            if !floating && icon_button(ui, Icon::Close, false, true, "Hide scope").clicked() {
-                *action = Some(ScopeAction::Close);
-            }
-            let options = icon_button(
+        let compact = ui.available_width() < 290.0;
+        let (close, options) = analysis_toolbar::end_buttons(
+            ui,
+            (!floating).then_some("Hide scope"),
+            "More scope actions",
+            self.trigger_open,
+        );
+        if close {
+            *action = Some(ScopeAction::Close);
+        }
+        self.toolbar_menu(ui, live, expanded, floating, action, &options);
+        let (icon, hint) = if floating {
+            (Icon::Dock, "Dock the scope")
+        } else {
+            (Icon::Undock, "Undock the scope into a separate window")
+        };
+        if icon_button(ui, icon, false, true, hint).clicked() {
+            *action = Some(ScopeAction::ToggleDock);
+        }
+        divider(ui);
+        if T::SUPPORTS_VCD {
+            self.tool_button(ui, ScopeTool::Decode, compact);
+        } else if T::BROWSE_SIGNALS
+            && scope_button(
                 ui,
-                Icon::More,
-                self.trigger_open,
-                true,
-                "More scope actions",
-            );
-            self.toolbar_menu(ui, live, expanded, floating, action, &options);
-            let (icon, hint) = if floating {
-                (Icon::Dock, "Dock the scope")
-            } else {
-                (Icon::Undock, "Undock the scope into a separate window")
-            };
-            if icon_button(ui, icon, false, true, hint).clicked() {
-                *action = Some(ScopeAction::ToggleDock);
-            }
-            divider(ui);
-            if T::SUPPORTS_VCD {
-                self.tool_button(ui, ScopeTool::Decode, compact);
-            }
-            self.tool_button(ui, ScopeTool::Measure, compact);
-            if T::BROWSE_SIGNALS
-                && scope_button(
-                    ui,
-                    Icon::Plus,
-                    "Add signal…",
-                    105.0,
-                    compact,
-                    false,
-                    "Browse voltages and currents",
-                )
-                .clicked()
-            {
-                *action = Some(ScopeAction::BrowseSignals);
-            }
-        });
+                Icon::Plus,
+                "Add signal…",
+                105.0,
+                compact,
+                false,
+                "Browse voltages and currents",
+            )
+            .clicked()
+        {
+            *action = Some(ScopeAction::BrowseSignals);
+        }
+        self.tool_button(ui, ScopeTool::Measure, compact);
     }
 
     fn toolbar_menu(
@@ -584,12 +572,9 @@ impl<T: Capture> ScopeView<T> {
         let capture = Arc::clone(self.frame(live));
         let length = capture.sample_count();
         let range = self.visible_range(length);
-        egui::Popup::menu(options).width(205.0).show(|ui| {
-            ui.spacing_mut().interact_size.y = 20.0;
-            ui.spacing_mut().item_spacing.y = 2.0;
-            if ui.button("Trigger settings…").clicked() {
+        analysis_toolbar::OVERFLOW_MENU.anchored(options, |ui| {
+            if menus::action(ui, "Trigger settings…", true) {
                 self.trigger_open = true;
-                ui.close();
             }
             ui.menu_button("Signals", |ui| self.signal_picker(ui, capture.channels()));
             ui.menu_button("Persistence", |ui| self.persistence_settings(ui));
@@ -619,20 +604,11 @@ impl<T: Capture> ScopeView<T> {
             }
             ui.separator();
             let can_export = length > 0 && !self.waiting_for_trigger();
-            if ui
-                .add_enabled(can_export, egui::Button::new("Export CSV…"))
-                .clicked()
-            {
+            if menus::action(ui, "Export CSV…", can_export) {
                 *action = Some(ScopeAction::ExportCsv);
-                ui.close();
             }
-            if T::SUPPORTS_VCD
-                && ui
-                    .add_enabled(can_export, egui::Button::new("Export VCD…"))
-                    .clicked()
-            {
+            if T::SUPPORTS_VCD && menus::action(ui, "Export VCD…", can_export) {
                 *action = Some(ScopeAction::ExportVcd);
-                ui.close();
             }
             ui.separator();
             let shift = (range.len() / 2).max(1) as isize;
@@ -640,15 +616,13 @@ impl<T: Capture> ScopeView<T> {
                 ("Pan earlier", range.start > 0, -shift),
                 ("Pan later", range.end < length, shift),
             ] {
-                if ui.add_enabled(enabled, egui::Button::new(label)).clicked() {
+                if menus::action(ui, label, enabled) {
                     self.move_window(&capture, delta);
-                    ui.close();
                 }
             }
             if floating {
-                if ui.button("Hide scope").clicked() {
+                if menus::action(ui, "Hide scope", true) {
                     *action = Some(ScopeAction::Close);
-                    ui.close();
                 }
             } else {
                 let label = if *expanded {
@@ -656,9 +630,8 @@ impl<T: Capture> ScopeView<T> {
                 } else {
                     "Expand dock"
                 };
-                if ui.button(label).clicked() {
+                if menus::action(ui, label, true) {
                     *expanded = !*expanded;
-                    ui.close();
                 }
             }
         });

@@ -32,7 +32,7 @@ Set `LOGICRAFT_MCP_TOKEN` to at least 16 printable characters to keep one token 
 - An edit that puts a pin or a wire end on the middle of a wire splits that wire there, so a part or a wire that touches a wire is connected to it. `connect` and `add_wires` carry `warnings` when a route joins a net other than the ones it starts and ends on, and `add_components` notes when a pin landed on a wire. A document given to `replace_circuit` has to split wires at junctions itself.
 - An endpoint is a point `[x, y]` or a pin `{"component": index, "pin": name or index}`.
 - In `press`, use `click` for clocks, one-bit inputs, DIP switches, bus keypads, and latched analog switches. Use `set_inputs` to drive wider inputs.
-- Component properties use the names of the [native file format](file-format.md#components). `describe_component` lists every property of a kind with its default.
+- Component properties use the names of the [native file format](file-format.md#components). `describe_component` publishes applicable inputs as a JSON Schema in `property_schema`, with ranges, enum IDs, and defaults where defined. Pass `kinds` with 1 to 64 component names for compact descriptions in request order. A single `kind` call also returns the stored defaults at the top level.
 - Each editing call is one step of undo.
 - For an analog **Momentary switch**, `press` with `{"action":"press"}` holds the switch. Use `{"action":"release"}` to release it or `{"action":"click"}` to press and release it in one call.
 - Tools that replace the open circuit refuse while it has unsaved edits, unless the call passes `discard_changes: true`.
@@ -53,7 +53,7 @@ Use `read_display` with a zero-based row to read one row of an LED matrix or CRT
 | Example libraries | `set_example_folder` |
 | Read | `get_circuit`, `list_components`, `describe_component`, `list_issues` |
 | Speaker audio | `set_audio_capture`, `export_audio` |
-| Edit | `add_components`, `update_component`, `move_items`, `remove_items`, `duplicate_items`, `clipboard`, `connect`, `add_wires`, `replace_circuit`, `set_chip_layout`, `subcircuit`, `undo`, `redo` |
+| Edit | `add_components`, `update_component`, `move_items`, `remove_items`, `duplicate_items`, `clipboard`, `connect`, `reroute`, `add_wires`, `replace_circuit`, `set_chip_layout`, `subcircuit`, `undo`, `redo` |
 | Simulate | `set_simulation`, `step`, `wait`, `set_inputs`, `press`, `type_text`, `press_key`, `read_signals`, `read_display` |
 | Analyse | `truth_table`, `export_truth_table`, `scope_configure`, `scope_control`, `scope_view`, `scope_read`, `memory_read`, `export_memory`, `memory_write`, `cpu_trace` |
 | View | `set_view`, `screenshot` |
@@ -120,6 +120,7 @@ In a live subcircuit tab, `list_issues` reports electrical problems using the ac
 | `next_conflict` | Uses the window's cursor in the active digital view. It returns a null point when that view has no conflicts, and includes the instance path for a live subcircuit. |
 | `replace_circuit` | The domain must match the open circuit. Absolute file links resolve directly, and relative links start from the open circuit's saved folder. Existing top-level links retain their loaded definitions by path. MCP document exports use absolute paths for resolved links. |
 | `remove_items` | Leaves the wires that were attached to a removed component, as **Delete** does. |
+| `reroute` | Preview a digital route replacement with its diagnostics, then submit the same arguments plus the returned `revision` as `expected_revision`. It applies in one undoable edit when the revision matches and the new wires preserve connections. |
 | Editing tools | Live instance tabs are read-only. Use `subcircuit` with `{"action":"edit","component":0}` to open a definition draft, then `apply` or `cancel` through the same tool. |
 | `set_inputs` | Takes inputs and DIP switch banks. A request saves all changed remembered DIP positions as one undoable edit. Other values are live. A constant changes with `update_component`. |
 | `press` | Keypad `bit` values 0–9 select the digits, 10 selects `*`, and 11 selects `#`. Tone keypads tap on `click`, hold on `press`, and release on `release` (where `bit` is optional). Tone output advances while the simulation runs. Bus keypads toggle their selected bit. |
@@ -133,7 +134,7 @@ In a live subcircuit tab, `list_issues` reports electrical problems using the ac
 | `memory_write` | A live RAM write affects only the instance in the active tab and is lost on simulation restart. ROM and RAM startup writes require an editable circuit view. |
 | `memory_read`, `scope_read`, `truth_table` | Return at most 4096 words, samples or rows per call. A CSV or VCD export above 256 KiB needs `path`. |
 | `scope_configure` | The analog scope holds four traces. The digital scope can add 128 nets. `remove` takes an analog slot or a digital added-net channel, `clear` is analog-only, and `depth` is digital-only. Removals refer to the channel list before the call. Invalid arguments leave the scope intact. Surviving digital channels keep their recorded rows, and a trigger or decoder watching a removed channel is disarmed or turns off. |
-| `step` | At most 100,000 steps per call. |
+| `step` | At most 100,000 steps or matching clock edges per call. An optional `observe` takes the `read_signals` selectors and returns readings from the completed frame. |
 | `set_simulation` | `display_refresh_hz` takes 15, 30, 60, or 120 and changes only how often the worker publishes display frames. Call with `{}` to read the current settings. Rejected requests leave the circuit and simulation settings intact. |
 | `wait` | At most 30 seconds per call. |
 | `list_issues` | `count` and `issues` cover electrical problems. `layout` lists readability findings of a digital schematic for rules G1, G2, C1, C2, P5, R5, R6, R7, S7, A1, A2, O1, and O2 of the [schematic lint rules](diagram-lint.md), each with a `level` of `error` or `warning`. `layout_metrics` gives the bends, crossings, and wire length. The window does not show them. |
@@ -155,6 +156,8 @@ Open a digital instance tab, then press **F9** or call `truth_table`. The table 
 ### Step a clock inside a subcircuit
 
 In a digital subcircuit tab, click an internal clock, use its Inspector's **Step edge** button, or press **C** with that clock selected. MCP uses `press {"component":0}` with the clock's index in the tab. The action flips one edge in that instance even while the simulation is paused. A public clock input is driven by the parent circuit.
+
+A call such as `step {"clock":0,"edge":"rising","observe":{"components":[1]}}` pauses the simulation, advances that clock to its next rising edge, and reads component 1 in the same frame. `edge` can also be `falling` or `either`. Intermediate opposite edges still propagate. Omit `clock` to step every digital clock, or to advance the analog solver. If the worker is still processing a queued step, the reply has `sample_current: false` and a null `observation`. Read signals again to retrieve the result.
 
 ### Toggle DIP switches and bus keypads in a subcircuit
 
@@ -180,12 +183,22 @@ Call `subcircuit {}` to list definitions with their `instances` count and `remov
 
 Call `subcircuit {"action":"remove_definition","definition":"Half adder"}` from an editable tab to remove the named definition as one undoable edit. The name must be unique in the open circuit. Save and reopen to disambiguate definitions with the same name. Save the document after removal to keep the change on disk.
 
+### Check new wiring and replace routes
+
+Use `connect` with `require_clean: true` to check the proposed digital wiring before committing. It applies the whole batch only if the candidate has no unintended contacts, electrical issues in its initial simulation state, or layout findings. If a check fails, the response returns `applied: false` with diagnostics, and the document and undo history remain intact. Supply the corrected links in the next call.
+
+Pass one pin or wire endpoint per net in `nets`, with the replacement `links` in the same format as `connect`. A preview returns `routes`, connectivity, electrical and layout diagnostics, and a revision. An electrical preview evaluates the candidate's initial state. `safe_to_apply` reports whether terminal connectivity is preserved. Set `require_clean: true` to also require zero electrical and layout findings. Call again with `expected_revision` to apply the replacement atomically.
+
+### Embed a native definition
+
+Use `get_circuit {"document":true}` to obtain the child document. In the parent, call `subcircuit {"action":"define","name":"Half adder","document":…,"at":[0,0]}` to embed it and place an instance as one edit. Omit `at` to only register the definition. The reply gives the public ports and the placed instance when requested. The child can include its own embedded blocks and built-in chips. Unresolved file links are rejected.
+
 ### Scope capture controls
 
 Open the scope with `scope_configure {"open": true}` before calling `scope_control`.
 Call `scope_control {}` to read the current settings and whether the capture is frozen, waiting for a trigger, or holding a sweep. The returned `trigger_sample` is the zero-based position of the trigger in the full capture, or null when there is no triggered sweep.
 
-For example, `scope_control {"mode":"single","channel":0,"edge":"rising","samples":64,"pretrigger":25}` arms channel 0 and captures one sweep. `rearm: true` waits for a new edge in single mode. Use `samples: 0` for the default record length. Analog channels take `level` and `hysteresis` in their reported units. Digital triggers use one-bit channels.
+For example, `scope_control {"mode":"single","channel":0,"edge":"rising","samples":64,"pretrigger":25}` arms channel 0 and captures one sweep. `rearm: true` waits for a new edge in single mode. Use `samples: 0` for the default record length. Use `source: {"component":0,"pin":"Out"}` in place of `channel` to select a recorded signal by pin or point. Analog channels take `level` and `hysteresis` in their reported units. Digital triggers use one-bit channels.
 
 `frozen: true` holds the current capture while the simulation continues. Set it to false to resume. Use `persistence` to select `off`, `fade`, or `hold` and `clear_persistence: true` to clear earlier sweeps. These controls change the scope session only and leave circuit history and saved files untouched.
 
@@ -206,6 +219,8 @@ Use `subcircuit {"action":"open_document","component":0}` from the main circuit 
 ### Protocol and session
 
 Keyboard input in a live subcircuit tab goes to the instance shown in that tab. Typing changes the running simulation and leaves the saved circuit and undo history intact.
+
+- Tool listings advertise `outputSchema` for component discovery, signal readings, step, reroute, scope configuration and capture control, and subcircuits. Successful replies for those tools include the corresponding `structuredContent` object alongside the equivalent JSON text. Clients that read structured results directly can set `params._meta["logicraft.app/structuredOnly"]` to `true` on `tools/call` to omit the JSON text copy. Text-only tools, errors, image blocks, and window selection notes still use content blocks.
 
 - A session without a window is its own editor. It does not attach to a Logicraft window that is already open. To act on an open window, start that window with `--mcp-http`.
 - The server sends no progress notifications, does not cancel a running call, and has no prompts. `logicraft://circuit` is the only resource, without subscriptions or change notifications.

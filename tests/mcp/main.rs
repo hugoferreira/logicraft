@@ -568,3 +568,75 @@ fn a_quit_request_is_acknowledged_then_the_session_exits() {
         }
     }
 }
+
+#[test]
+fn revised_tools_advertise_schemas_and_preserve_text_alongside_structured_results() {
+    let mut server = Server::ready();
+    let listed = server.request("tools/list", json!({}));
+    let tools = listed["result"]["tools"].as_array().unwrap();
+    let scope = tools
+        .iter()
+        .find(|tool| tool["name"] == "scope_control")
+        .unwrap();
+    let props = &scope["outputSchema"]["properties"];
+    assert_eq!(props["waiting_for_trigger"]["type"], "boolean");
+    assert_eq!(props["trigger"]["properties"]["mode"]["enum"][3], "single");
+
+    for (tool, args) in [
+        ("describe_component", json!({"kinds": ["mux", "clock"]})),
+        ("step", json!({"observe": {"components": [0]}})),
+        ("scope_configure", json!({"open": true})),
+        (
+            "scope_control",
+            json!({"mode": "single", "source": {"component": 0}}),
+        ),
+    ] {
+        let result = server.result(tool, args);
+        assert_ne!(result["isError"], true, "{tool}: {result}");
+        let text: Value =
+            serde_json::from_str(result["content"][0]["text"].as_str().unwrap()).unwrap();
+        assert!(result["structuredContent"].is_object(), "{tool}: {result}");
+        assert_eq!(result["structuredContent"], text);
+    }
+    assert!(server.finish());
+}
+
+#[test]
+fn structured_clients_can_skip_the_text_copy_without_changing_other_calls() {
+    let mut server = Server::ready();
+    for (name, arguments) in [
+        ("describe_component", json!({"kinds": ["mux", "clock"]})),
+        ("get_status", json!({})),
+        ("step", json!({"observe": {"components": [9999]}})),
+    ] {
+        let reply = server.request(
+            "tools/call",
+            json!({
+                "name": name, "arguments": arguments,
+                "_meta": {"logicraft.app/structuredOnly": true},
+            }),
+        );
+        let result = &reply["result"];
+        match name {
+            "describe_component" => {
+                assert_eq!(result["content"], json!([]));
+                assert_eq!(
+                    result["structuredContent"]["components"]
+                        .as_array()
+                        .unwrap()
+                        .len(),
+                    2
+                );
+                let legacy = server.result(name, arguments);
+                assert_eq!(legacy["structuredContent"], result["structuredContent"]);
+                assert!(legacy["content"][0]["text"].is_string());
+            }
+            "get_status" => assert!(result["content"][0]["text"].is_string()),
+            _ => {
+                assert_eq!(result["isError"], true);
+                assert!(result["content"][0]["text"].is_string());
+            }
+        }
+    }
+    assert!(server.finish());
+}

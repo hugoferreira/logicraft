@@ -1,12 +1,14 @@
 //! Model Context Protocol transports for the workbench tools: a session
 //! without a window over stdio, and the open window over loopback HTTP.
 use crate::workbench::Workbench;
-use crate::workbench::mcp::{Env, Gpu, INSTRUCTIONS, MAX_WAIT_MS, QUIT_DELAY, definitions};
+use crate::workbench::mcp::{Env, Gpu, INSTRUCTIONS, MAX_WAIT_MS, QUIT_DELAY, definitions, tool_definition};
 use eframe::egui::Context;
 use eframe::egui_wgpu::wgpu;
 use serde_json::{Value, json};
 use solidcraft_mcp_server::http::{bind_loopback, endpoint_url, parse_loopback_addr};
-use solidcraft_mcp_server::{Contents, HttpConfig, Info, Server, Tools, text_result};
+use solidcraft_mcp_server::{
+    Contents, HttpConfig, Info, ProgressReporter, Server, Tools, text_result,
+};
 use std::io;
 use std::net::SocketAddr;
 use std::path::PathBuf;
@@ -42,6 +44,10 @@ fn resources() -> Vec<Value> {
         "description": "The open circuit as a native .logicraft document",
         "mimeType": "application/json",
     })]
+}
+
+fn structured_only(metadata: &Value) -> bool {
+    metadata["logicraft.app/structuredOnly"] == true
 }
 
 /// Sleeps for the duration a `wait` call asks for. The pause happens on the
@@ -102,7 +108,21 @@ impl Tools for Headless {
         definitions()
     }
 
+    fn definition(&mut self, name: &str) -> Option<Value> {
+        tool_definition(name)
+    }
+
     fn call(&mut self, name: &str, args: &Value) -> Value {
+        self.call_with_metadata(name, args, &Value::Null, None)
+    }
+
+    fn call_with_metadata(
+        &mut self,
+        name: &str,
+        args: &Value,
+        metadata: &Value,
+        _: Option<&ProgressReporter>,
+    ) -> Value {
         pause(name, args);
         let gpu = if name == "screenshot" {
             match self.gpu() {
@@ -123,7 +143,9 @@ impl Tools for Headless {
             gpu,
             headless: true,
         };
-        let result = self.editor.mcp_call(&env, name, args);
+        let result = self
+            .editor
+            .mcp_call_with_content(&env, name, args, structured_only(metadata));
         if self.editor.mcp_quit_armed() && !self.quit_exit_spawned {
             // The transport writes the reply after this returns. Give it
             // a grace period before exiting.
@@ -172,7 +194,7 @@ pub fn serve_stdio(file: Option<PathBuf>) -> io::Result<()> {
 // ---------------------------------------------------------------------------
 
 enum Ask {
-    Call(String, Value),
+    Call(String, Value, bool),
     Document,
 }
 
@@ -200,13 +222,13 @@ impl Inbox {
     pub fn answer(&self, editor: &mut Workbench, ctx: &Context, gpu: Option<Gpu>) {
         while let Ok(request) = self.requests.try_recv() {
             let reply = match request.ask {
-                Ask::Call(name, args) => {
+                Ask::Call(name, args, structured_only) => {
                     let env = Env {
                         ctx,
                         gpu: gpu.clone(),
                         headless: false,
                     };
-                    editor.mcp_call(&env, &name, &args)
+                    editor.mcp_call_with_content(&env, &name, &args, structured_only)
                 }
                 Ask::Document => Value::String(editor.mcp_document()),
             };
@@ -250,9 +272,23 @@ impl Tools for Window {
         definitions()
     }
 
+    fn definition(&mut self, name: &str) -> Option<Value> {
+        tool_definition(name)
+    }
+
     fn call(&mut self, name: &str, args: &Value) -> Value {
+        self.call_with_metadata(name, args, &Value::Null, None)
+    }
+
+    fn call_with_metadata(
+        &mut self,
+        name: &str,
+        args: &Value,
+        metadata: &Value,
+        _: Option<&ProgressReporter>,
+    ) -> Value {
         pause(name, args);
-        self.ask(Ask::Call(name.to_owned(), args.clone()))
+        self.ask(Ask::Call(name.to_owned(), args.clone(), structured_only(metadata)))
             .unwrap_or_else(|error| text_result(error, true))
     }
 

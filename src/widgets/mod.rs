@@ -1,25 +1,97 @@
 //! Shared editor widgets and layouts.
+pub(crate) mod analysis_toolbar;
+pub(crate) mod buttons;
+pub(crate) mod menus;
 mod properties;
+mod segments;
 mod signals;
+pub(crate) mod tables;
+pub(crate) mod tabs;
 
 #[cfg(test)]
 pub(crate) use signals::SignalColumns;
 
-pub(crate) use properties::{
-    CONTROL_NUMBER, CONTROL_PADDING, Form, Property, control_frame_shape, menu_field, segments,
-};
+pub(crate) use buttons::{bar_button, bar_button_sized, icon_button};
+pub(crate) use properties::{CONTROL_NUMBER, Form, Property, menu_field, multiline};
+pub(crate) use segments::{segments, vertical_segments};
 pub(crate) use signals::{
     SIGNAL_ROW_HEIGHT, SIGNAL_SECTION_GAP, SignalMarker, SignalRow, SignalValue, reading_row,
     reading_title, signal_list,
 };
 
 use crate::render::paint::{
-    BG, BORDER, DIM, Icon, MINT, MINT_BG, MUTED, ORANGE, PANEL, SURFACE, TEXT, icon, label,
+    BG, BORDER, DIM, Icon, MINT, MINT_BG, MUTED, ORANGE, PANEL, SURFACE, TEXT,
 };
 use eframe::egui::{
-    self, Align, Align2, Color32, Context, Frame, Id, Layout, Margin, Painter, Pos2, Rect,
-    Response, RichText, Sense, Stroke, StrokeKind, Ui, Vec2, pos2, vec2,
+    self, Align, Color32, Context, FontId, Frame, Id, Layout, Margin, Painter, Pos2, Rect,
+    Response, RichText, Sense, Stroke, StrokeKind, Ui, pos2, vec2,
 };
+
+/// Outer corner radius of a Logicraft control, in points.
+pub(crate) const CONTROL_RADIUS: u8 = 6;
+const CARD_RADIUS: u8 = 6;
+
+/// Default height of a property control.
+const CONTROL_HEIGHT: f32 = 26.0;
+/// Space between a control's left or right border and its content.
+pub(crate) const CONTROL_PADDING: f32 = 7.0;
+
+fn control_stroke(hovered: bool, focused: bool) -> Stroke {
+    let color = if focused {
+        MINT.gamma_multiply(0.5)
+    } else if hovered {
+        DIM
+    } else {
+        BORDER
+    };
+    Stroke::new(1.0, color)
+}
+
+/// The frame shared by every property control.
+pub(crate) fn control_frame_shape(rect: Rect, hovered: bool, focused: bool) -> egui::Shape {
+    egui::epaint::RectShape::new(
+        rect,
+        CONTROL_RADIUS,
+        SURFACE,
+        control_stroke(hovered, focused),
+        StrokeKind::Inside,
+    )
+    .into()
+}
+
+pub(crate) fn configure(ctx: &Context) {
+    let mut visuals = egui::Visuals::dark();
+    visuals.panel_fill = PANEL;
+    visuals.window_fill = PANEL;
+    visuals.extreme_bg_color = BG;
+    visuals.override_text_color = Some(TEXT);
+    visuals.widgets.inactive.bg_fill = SURFACE;
+    visuals.widgets.inactive.weak_bg_fill = SURFACE;
+    visuals.widgets.inactive.bg_stroke = Stroke::new(1.0, BORDER);
+    visuals.widgets.hovered.bg_fill = BORDER;
+    visuals.widgets.active.bg_fill = MINT_BG;
+    visuals.selection.bg_fill = MINT_BG;
+    visuals.selection.stroke = Stroke::new(1.0, MINT);
+    let widgets = &mut visuals.widgets;
+    for state in [
+        &mut widgets.noninteractive,
+        &mut widgets.inactive,
+        &mut widgets.hovered,
+        &mut widgets.active,
+        &mut widgets.open,
+    ] {
+        state.corner_radius = CONTROL_RADIUS.into();
+    }
+    ctx.set_theme(egui::Theme::Dark);
+    ctx.set_visuals(visuals);
+    ctx.style_mut_of(egui::Theme::Dark, |style| {
+        style.spacing.item_spacing = vec2(6.0, 7.0);
+        style.spacing.interact_size.y = 28.0;
+        style
+            .text_styles
+            .insert(egui::TextStyle::Body, FontId::proportional(14.0));
+    });
+}
 
 pub(crate) fn visible_rows(
     ui: &mut Ui,
@@ -78,65 +150,6 @@ fn clipped_rows(clip: Rect, top: f32, stride: f32, count: usize) -> std::ops::Ra
     first..end
 }
 
-/// Fit equally sized tabs before moving the excess into the menu.
-/// Inspired by Craft UI's tab fitting policy for keeping the selected tab visible.
-pub(crate) struct TabStrip {
-    pub width: f32,
-    pub visible: usize,
-    pub hidden: usize,
-    promoted: Option<usize>,
-}
-
-impl TabStrip {
-    pub(crate) fn fit(count: usize, active: usize, available: f32, overflow_space: f32) -> Self {
-        const PREFERRED_WIDTH: f32 = 126.0;
-        const MIN_WIDTH: f32 = 92.0;
-        let available = available.max(0.0);
-        if count == 0 {
-            return Self {
-                width: 0.0,
-                visible: 0,
-                hidden: 0,
-                promoted: None,
-            };
-        }
-        let overflow = count > 1 && available < count as f32 * MIN_WIDTH;
-        let budget = if overflow {
-            (available - overflow_space).max(0.0)
-        } else {
-            available
-        };
-        let visible = if overflow {
-            ((budget / MIN_WIDTH) as usize).clamp(1, count)
-        } else {
-            count
-        };
-        Self {
-            width: (budget / visible as f32).min(PREFERRED_WIDTH),
-            visible,
-            hidden: count - visible,
-            promoted: (active >= visible && active < count).then_some(active),
-        }
-    }
-
-    pub(crate) fn visible_index(&self, slot: usize) -> usize {
-        if slot + 1 == self.visible {
-            self.promoted.unwrap_or(slot)
-        } else {
-            slot
-        }
-    }
-
-    pub(crate) fn hidden_index(&self, row: usize) -> usize {
-        if let Some(active) = self.promoted {
-            let index = self.visible - 1 + row;
-            index + usize::from(index >= active)
-        } else {
-            self.visible + row
-        }
-    }
-}
-
 pub(crate) fn panel_frame(fill: Color32, x: i8, y: i8) -> Frame {
     Frame::NONE
         .fill(fill)
@@ -175,91 +188,18 @@ pub(crate) fn divider(ui: &mut Ui) {
 }
 
 pub(crate) fn focus_outline(painter: &Painter, rect: Rect, response: &Response) {
+    focus_outline_with_color(painter, rect, response, MINT);
+}
+
+fn focus_outline_with_color(painter: &Painter, rect: Rect, response: &Response, color: Color32) {
     if response.enabled() && response.has_focus() && rect.width() > 4.0 && rect.height() > 4.0 {
         painter.rect_stroke(
             rect.shrink(1.0),
-            5.0,
-            Stroke::new(1.0, MINT),
+            CONTROL_RADIUS.saturating_sub(1),
+            Stroke::new(1.0, color),
             StrokeKind::Inside,
         );
     }
-}
-
-pub(crate) fn bar_button(
-    ui: &mut Ui,
-    symbol: Icon,
-    title: &str,
-    width: f32,
-    selected: bool,
-    enabled: bool,
-    tip: &str,
-) -> Response {
-    bar_button_sized(ui, symbol, title, vec2(width, 33.0), selected, enabled, tip)
-}
-
-pub(crate) fn bar_button_sized(
-    ui: &mut Ui,
-    symbol: Icon,
-    title: &str,
-    size: Vec2,
-    selected: bool,
-    enabled: bool,
-    tip: &str,
-) -> Response {
-    let enabled = enabled && ui.is_enabled();
-    let (rect, response) = ui.allocate_exact_size(
-        size,
-        if enabled {
-            Sense::click()
-        } else {
-            Sense::hover()
-        },
-    );
-    let p = ui.painter();
-    let color = if !enabled {
-        DIM.gamma_multiply(0.62)
-    } else if selected {
-        MINT
-    } else {
-        MUTED
-    };
-    let fill = if selected {
-        MINT_BG
-    } else if response.hovered() && enabled {
-        SURFACE
-    } else {
-        Color32::TRANSPARENT
-    };
-    p.rect_filled(rect, 6, fill);
-    if selected {
-        p.rect_stroke(
-            rect,
-            6,
-            Stroke::new(1.0, MINT.gamma_multiply(0.32)),
-            StrokeKind::Inside,
-        );
-    }
-    let pos = if title.is_empty() {
-        rect.center()
-    } else {
-        pos2(rect.left() + 16.0, rect.center().y)
-    };
-    icon(p, pos, 16.0, color, symbol);
-    if !title.is_empty() {
-        label(
-            p,
-            pos + vec2(13.0, 0.0),
-            Align2::LEFT_CENTER,
-            title,
-            13.0,
-            if selected { MINT } else { TEXT },
-        );
-    }
-    focus_outline(p, rect, &response);
-    response.widget_info(|| {
-        egui::WidgetInfo::selected(egui::WidgetType::Button, enabled, selected, tip)
-    });
-    response.on_hover_text(tip)
 }
 
 pub(crate) fn card_frame(fill: Color32, radius: u8, margin: Margin) -> Frame {
@@ -271,7 +211,7 @@ pub(crate) fn card_frame(fill: Color32, radius: u8, margin: Margin) -> Frame {
 }
 
 pub(crate) fn inspector_card(ui: &mut Ui, rows: impl FnOnce(&mut Ui)) {
-    card_frame(BG, 6, Margin::symmetric(9, 7)).show(ui, |ui| {
+    card_frame(BG, CARD_RADIUS, Margin::symmetric(9, 7)).show(ui, |ui| {
         ui.spacing_mut().item_spacing.y = 5.0;
         rows(ui);
     });
@@ -287,7 +227,7 @@ pub(crate) fn settings_card<T>(
     contents: impl FnOnce(&mut Ui) -> T,
 ) -> T {
     let width = ui.available_width();
-    card_frame(BG, 7, Margin::symmetric(9, 6))
+    card_frame(BG, CARD_RADIUS, Margin::symmetric(9, 6))
         .show(ui, |ui| {
             ui.set_min_width((width - 20.0).max(0.0));
             ui.spacing_mut().item_spacing.y = 5.0;
@@ -301,30 +241,26 @@ pub(crate) fn settings_group_title(ui: &mut Ui, title: &str) {
     ui.label(RichText::new(title).size(11.0).strong().color(MUTED));
 }
 
-pub(crate) fn icon_button(
-    ui: &mut Ui,
-    symbol: Icon,
-    selected: bool,
-    enabled: bool,
-    tooltip: &str,
-) -> Response {
-    bar_button_sized(ui, symbol, "", vec2(25.0, 24.0), selected, enabled, tooltip)
+pub(crate) struct SettingsWindow<'a> {
+    pub id: Id,
+    pub title: &'a str,
+    pub default_pos: Pos2,
+    pub width: f32,
 }
 
-#[expect(
-    clippy::too_many_arguments,
-    reason = "Window layout and the two independent widget callbacks are passed directly by a small set of callers"
-)]
 pub(crate) fn settings_window<T, A>(
     ctx: &Context,
-    id: Id,
-    title: &str,
-    default_pos: Pos2,
-    width: f32,
+    window: SettingsWindow<'_>,
     open: &mut bool,
     actions: impl FnOnce(&mut Ui) -> A,
     contents: impl FnOnce(&mut Ui) -> T,
 ) -> Option<(A, T)> {
+    let SettingsWindow {
+        id,
+        title,
+        default_pos,
+        width,
+    } = window;
     let style = ctx.style_of(egui::Theme::Dark);
     let (actions, value, close) = egui::Window::new(title)
         .id(id)

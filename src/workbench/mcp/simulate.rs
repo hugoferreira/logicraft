@@ -14,8 +14,37 @@ use eframe::egui;
 use serde_json::{Value, json};
 use std::collections::{HashMap, HashSet};
 use std::path::Path;
+use std::sync::Arc;
 
 const MAX_STEPS: usize = 100_000;
+
+struct SignalProbes {
+    components: Option<Vec<usize>>,
+    points: Vec<Point>,
+    wires: Vec<(usize, Point)>,
+}
+
+impl SignalProbes {
+    fn needs_flow(&self, editor: &Workbench) -> bool {
+        !self.wires.is_empty() && !editor.analog_flow_sampling
+    }
+}
+
+struct ClockStep {
+    instance: Arc<[usize]>,
+    node: usize,
+    edge_high: Option<bool>,
+}
+
+impl ClockStep {
+    fn toggle(&self, when_high: Option<bool>) -> Command {
+        Command::StepClock {
+            instance: self.instance.clone(),
+            node: self.node,
+            when_high,
+        }
+    }
+}
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum PressAction {
@@ -206,12 +235,89 @@ impl Workbench {
 
     pub(super) fn tool_step(&mut self, a: &Args) -> Reply {
         let count = index_or(a, "count", 1)?.clamp(1, MAX_STEPS);
-        for _ in 0..count {
-            self.step();
+        let probes =
+            a.get("observe")
+                .filter(|value| !value.is_null())
+                .map(|value| {
+                    let selectors = value.as_object().ok_or("`observe` must be an object.")?;
+                    if let Some(key) = selectors.keys().find(|key| {
+                        !matches!(key.as_str(), "components" | "points" | "wire_currents")
+                    }) {
+                        return Err(format!("Unknown observation selector `{key}`."));
+                    }
+                    self.signal_probes(selectors)
+                })
+                .transpose()?;
+        let clock = self.step_clock(a)?;
+        let temporary_flow = probes
+            .as_ref()
+            .is_some_and(|probes| probes.needs_flow(self));
+        if temporary_flow {
+            self.command(Command::ShowAnalogFlow(true));
+        }
+        if let Some(clock) = clock {
+            self.running = false;
+            self.rate = Default::default();
+            for _ in 0..count {
+                // If the clock is already at the requested level, first leave it.
+                // Every edge gets its own worker timestamp, just like ordinary stepping.
+                if clock.edge_high.is_some() {
+                    self.command(clock.toggle(clock.edge_high));
+                }
+                self.command(clock.toggle(None));
+            }
+        } else {
+            for _ in 0..count {
+                self.step();
+            }
         }
         let mut summary = self.simulation_summary();
         summary["steps"] = json!(count);
+        if let Some(probes) = probes {
+            summary["observation"] = if summary["sample_current"] == true {
+                self.probe_readings(probes).unwrap_or_else(|error| {
+                    summary["observation_error"] = json!(error);
+                    Value::Null
+                })
+            } else {
+                Value::Null
+            };
+        }
+        if temporary_flow {
+            self.command(Command::ShowAnalogFlow(false));
+        }
         Ok(summary)
+    }
+
+    fn step_clock(&self, a: &Args) -> Result<Option<ClockStep>, String> {
+        let edge = text(a, "edge")?;
+        let Some(clock) = a.get("clock").filter(|value| !value.is_null()) else {
+            if edge.is_some() {
+                return Err("`edge` requires a selected `clock`.".into());
+            }
+            return Ok(None);
+        };
+        let nodes = &self.visible_circuit().nodes;
+        let node = node_index(clock, nodes.len())?;
+        if nodes[node].kind != Kind::Clock {
+            return Err(format!("Component {node} is not a digital clock."));
+        }
+        let instance = match self.visible_clock_command(node)? {
+            Command::Pulse(_) => Vec::new(),
+            Command::InstanceClockPulse { instance, .. } => instance,
+            _ => unreachable!(),
+        };
+        let high = match edge {
+            None | Some("either") => None,
+            Some("rising") => Some(true),
+            Some("falling") => Some(false),
+            Some(_) => return Err("`edge` must be rising, falling or either.".into()),
+        };
+        Ok(Some(ClockStep {
+            instance: instance.into(),
+            node,
+            edge_high: high,
+        }))
     }
 
     fn source_signal(&self, index: usize, value: &Value) -> Result<Signal, String> {
@@ -760,13 +866,15 @@ impl Workbench {
             .collect()
     }
 
-    pub(super) fn tool_read_signals(&mut self, a: &Args) -> Reply {
-        let listed = indices(a, "components", self.visible_circuit().nodes.len())?;
+    fn signal_probes(&self, a: &Args) -> Result<SignalProbes, String> {
+        let components = indices(a, "components", self.visible_circuit().nodes.len())?;
         let points = a
             .get("points")
-            .and_then(Value::as_array)
-            .map(|points| {
-                points
+            .filter(|value| !value.is_null())
+            .map(|value| {
+                value
+                    .as_array()
+                    .ok_or("`points` must be an array.")?
                     .iter()
                     .map(|value| self.endpoint(value))
                     .collect::<Result<Vec<_>, _>>()
@@ -774,19 +882,32 @@ impl Workbench {
             .transpose()?
             .unwrap_or_default();
         let wires = self.wire_current_probes(a)?;
-        let temporary_flow = !wires.is_empty() && !self.analog_flow_sampling;
+        Ok(SignalProbes {
+            components,
+            points,
+            wires,
+        })
+    }
+
+    fn probe_readings(&self, probes: SignalProbes) -> Reply {
+        if !probes.wires.is_empty() && self.sample.analog.is_none() {
+            return Err("The simulation worker has not published the wire currents yet.".into());
+        }
+        let scope = self
+            .view_scope()
+            .ok_or("this subcircuit is not simulated")?;
+        Ok(self.signal_readings(scope, probes.components, &probes.points, &probes.wires))
+    }
+
+    pub(super) fn tool_read_signals(&mut self, a: &Args) -> Reply {
+        let probes = self.signal_probes(a)?;
+        let temporary_flow = probes.needs_flow(self);
         if temporary_flow {
             self.command(Command::ShowAnalogFlow(true));
         }
-        let reply = self.require_current_sample().and_then(|()| {
-            if !wires.is_empty() && self.sample.analog.is_none() {
-                return Err("The simulation worker has not published the wire currents yet.".into());
-            }
-            let scope = self
-                .view_scope()
-                .ok_or("this subcircuit is not simulated")?;
-            Ok(self.signal_readings(scope, listed, &points, &wires))
-        });
+        let reply = self
+            .require_current_sample()
+            .and_then(|()| self.probe_readings(probes));
         if temporary_flow {
             self.command(Command::ShowAnalogFlow(false));
         }

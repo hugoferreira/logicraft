@@ -7,7 +7,7 @@
 use super::clock_inspector::{clock_settings, clock_status};
 use super::memory_inspector::{address_width, rom_contents, sd_image_choice, sd_image_status};
 use super::{
-    Action, AudioStatus, BORDER, ButtonMode, KeyboardMode, KeypadMode, Kind, LIVE_SIGNALS,
+    AudioStatus, BORDER, ButtonMode, KeyboardMode, KeypadMode, Kind, LIVE_SIGNALS,
     Node, NumberFormat, PROPERTIES, Property, PropertyDraft, RECTANGLE_SIZE, Response, Signal,
     Splitter, TEXT, Ui, Workbench, chip_inspector, chips, egui, entered, family, has_value_field,
     hint, inspector_card, inspector_section, keycapture, node_header, paint, section, signal_list,
@@ -35,7 +35,6 @@ pub(in crate::workbench) enum Request {
     OpenModule,
     EditDefinition,
     MakeUnique,
-    Extract,
     TraceInstructions,
     BrowseMemory,
     SaveAudio,
@@ -67,53 +66,6 @@ pub(in crate::workbench) fn actions(
             enabled,
         });
     };
-    if let Some(module) = &node.module {
-        add(
-            Request::InspectModule,
-            "Inspect in new view",
-            "Open this instance with its live signals.",
-            node.module_usable(),
-        );
-        if editable && !module.built_in {
-            if module.embedded {
-                add(
-                    Request::EditDefinition,
-                    "Edit definition",
-                    "Change the schematic that every instance of this definition shares.",
-                    true,
-                );
-                add(
-                    Request::OpenModule,
-                    "Open a copy",
-                    "Open a copy of the definition as its own circuit, in place of this document.",
-                    true,
-                );
-            } else {
-                add(
-                    Request::OpenModule,
-                    "Open file",
-                    "Open the definition file in place of this document. Use File → Chip pin \
-                     layout there to edit the package.",
-                    true,
-                );
-            }
-            add(
-                Request::MakeUnique,
-                "Make unique",
-                "Give this instance its own editable copy of the definition, stored in this \
-                 document.",
-                true,
-            );
-        }
-    }
-    if editable && node.port_id().is_none() && node.parameter_id().is_none() {
-        add(
-            Request::Extract,
-            "Create subcircuit…",
-            "Replace the selection with a reusable block.",
-            true,
-        );
-    }
     if node.kind == Kind::Mos6502 {
         add(
             Request::TraceInstructions,
@@ -137,6 +89,58 @@ pub(in crate::workbench) fn actions(
             "Save up to the last 30 seconds of the speaker mix as a WAV file.",
             has_audio,
         );
+    }
+    actions
+}
+
+fn module_actions(node: &Node, editable: bool) -> Vec<ActionButton> {
+    let mut actions = Vec::new();
+    let mut add = |request, title, hover, enabled| {
+        actions.push(ActionButton {
+            request,
+            title,
+            hover,
+            enabled,
+        });
+    };
+    if let Some(module) = &node.module {
+        add(
+            Request::InspectModule,
+            "Inspect in new view",
+            "Open this instance with its live signals.",
+            node.module_usable(),
+        );
+        if !module.built_in {
+            if module.embedded {
+                add(
+                    Request::EditDefinition,
+                    "Edit definition",
+                    "Change the schematic that every instance of this definition shares.",
+                    editable,
+                );
+                add(
+                    Request::OpenModule,
+                    "Open a copy",
+                    "Open a copy of the definition in a separate circuit group.",
+                    editable,
+                );
+            } else {
+                add(
+                    Request::OpenModule,
+                    "Open file",
+                    "Open the definition file in a separate circuit group. Use File → Chip pin \
+                     layout there to edit the package.",
+                    editable,
+                );
+            }
+            add(
+                Request::MakeUnique,
+                "Make unique",
+                "Give this instance its own editable copy of the definition, stored in this \
+                     document.",
+                editable,
+            );
+        }
     }
     actions
 }
@@ -435,7 +439,7 @@ impl Workbench {
             // The pins of a subcircuit are its live values.
             inspector_section(ui, LIVE_SIGNALS);
             self.inspector_pin =
-                chip_inspector::subcircuit_pin_table(ui, node, module, &self.sample.signals);
+                chip_inspector::subcircuit_pin_rows(ui, node, module, &self.sample.signals);
             if module.built_in {
                 hint(
                     ui,
@@ -507,6 +511,33 @@ impl Workbench {
         ui.ctx().request_repaint();
     }
 
+    /// Definition and navigation commands for the canvas context menu.
+    pub(in crate::workbench) fn module_context_actions(
+        &mut self,
+        ui: &mut Ui,
+        index: usize,
+        editable: bool,
+    ) -> bool {
+        let Some(node) = self.visible_circuit().nodes.get(index) else {
+            return false;
+        };
+        let actions = module_actions(node, editable);
+        let shown = !actions.is_empty();
+        for action in actions {
+            if ui
+                .add_enabled(action.enabled, egui::Button::new(action.title))
+                .on_hover_text(action.hover)
+                .clicked()
+            {
+                let node = node.clone();
+                self.run_request(ui, action.request, index, &node);
+                ui.close();
+                break;
+            }
+        }
+        shown
+    }
+
     /// Run the request of a clicked button. `node` is the component at
     /// `index` of the visible circuit.
     fn run_request(&mut self, ui: &Ui, request: Request, index: usize, node: &Node) {
@@ -515,15 +546,17 @@ impl Workbench {
                 self.inspect_module_tab(index);
                 ui.ctx().request_repaint();
             }
-            Request::OpenModule => self.action(Action::OpenModule(index), ui.ctx()),
+            Request::OpenModule => self.open_module_group(index, ui.ctx()),
             Request::EditDefinition => {
-                if let Some(module) = &node.module
+                if node.module_usable() {
+                    self.open_subcircuit_tab(index, ui.ctx());
+                } else if let Some(module) = &node.module
                     && let Err(error) = self.open_definition_editor(ui.ctx(), module.clone())
                 {
                     self.notice = Some(error);
                 }
+                ui.ctx().request_repaint();
             }
-            Request::Extract => self.start_extraction(),
             Request::MakeUnique => {
                 if let Err(error) = self.make_definition_unique(index) {
                     self.notice = Some(error);

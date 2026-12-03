@@ -1,15 +1,17 @@
 //! Document lifecycle, save confirmation, and the File menu.
+use super::subcircuits::DefinitionSave;
 use super::{
-    AnalogTraceTarget, ChipEditor, Circuit, Command, Context, Example, History, Icon, MINT, MUTED,
-    PathBuf, RichText, Selected, Tabs, Tool, Ui, Workbench, analog_ui, bar_button, divider, egui,
-    icon, simulation_settings, toolbar_button, vec2,
+    AnalogTraceTarget, ChipEditor, Circuit, Command, Context, Example, History, Icon, MINT,
+    PathBuf, RichText, Selected, Tabs, Tool, Ui, Workbench, analog_ui, egui, simulation_settings,
+    toolbar_button,
 };
 use crate::atomic_file::{self, Publish};
 use crate::format::CircuitDocument as _;
+use crate::widgets::menus;
 use std::io::{self, BufWriter, Write};
 use std::path::Path;
 
-#[derive(Clone, Copy)]
+#[derive(Clone)]
 pub(super) enum Action {
     New,
     NewAnalog,
@@ -23,7 +25,6 @@ pub(super) enum Action {
         index: usize,
         revision: u64,
     },
-    OpenModule(usize),
     Quit,
 }
 
@@ -67,6 +68,7 @@ impl Workbench {
         self.instruction_window = None;
         self.chip_editor = None;
         self.finder = None;
+        self.definition_tabs.clear();
         self.tabs = Tabs::default();
         self.select(None);
         self.canvas_bounds = None;
@@ -174,9 +176,13 @@ impl Workbench {
     }
 
     pub(super) fn action(&mut self, action: Action, ctx: &Context) {
-        if self.editing_definition {
+        if self.editing_definition || self.subcircuit_document.is_some() {
             self.notice =
-                Some("Apply or cancel the definition edit before opening another document.".into());
+                Some("Switch to the main circuit to open another document.".into());
+            return;
+        }
+        if self.has_dirty_subcircuit_tabs() {
+            self.notice = Some("Save or discard changes in the open subcircuit groups first.".into());
             return;
         }
         if self.dirty() {
@@ -261,11 +267,6 @@ impl Workbench {
                     );
                 }
             }
-            Action::OpenModule(i) => {
-                if let Err(message) = self.open_module_document(i) {
-                    self.notice = Some(format!("Could not open circuit. {message}"));
-                }
-            }
             Action::Open | Action::Import => {
                 let (name, extensions) = match action {
                     Action::Open => NATIVE_CIRCUITS,
@@ -286,11 +287,18 @@ impl Workbench {
     }
 
     pub(super) fn save(&mut self, as_new: bool) -> bool {
-        if self.editing_definition {
-            self.notice =
-                Some("Use Apply in the definition bar to save changes to the parent circuit.".into());
-            return false;
+        if let Some(document) = &mut self.subcircuit_document {
+            document.pending_save = Some(if as_new && !self.editing_definition {
+                DefinitionSave::SaveAs
+            } else {
+                DefinitionSave::Current
+            });
+            return true;
         }
+        self.save_document_file(as_new)
+    }
+
+    pub(super) fn save_document_file(&mut self, as_new: bool) -> bool {
         let (format, extension) = ("Logicraft circuit", crate::format::EXTENSION);
         let path = if as_new || self.path.is_none() {
             pick_save_path(&self.title, format, extension)
@@ -336,16 +344,15 @@ impl Workbench {
     }
 
     pub(super) fn save_changes_dialog(&mut self, ctx: &Context) {
-        if let Some(action) = self.pending {
+        if let Some(action) = self.pending.clone() {
             egui::Modal::new(egui::Id::new("save changes")).show(ctx, |ui| {
                 ui.heading("Save changes?");
                 ui.label(format!("“{}” has unsaved edits.", self.title));
                 ui.add_space(9.0);
                 ui.horizontal(|ui| {
-                    if ui.button("Save").clicked() && self.save(false) {
-                        self.perform(action, ctx);
-                    }
-                    if ui.button("Discard changes").clicked() {
+                    let save = ui.button("Save").clicked();
+                    let discard = ui.button("Discard changes").clicked();
+                    if discard || save && self.save(false) {
                         self.perform(action, ctx);
                     }
                     if ui.button("Cancel").clicked() {
@@ -356,7 +363,7 @@ impl Workbench {
         }
     }
 
-    pub(super) fn file_controls(&mut self, ui: &mut Ui, compact: bool) {
+    pub(super) fn file_menu(&mut self, ui: &mut Ui) {
         const FILE_MENU_WIDTH: f32 = 172.0;
         let file = toolbar_button(
             ui,
@@ -367,9 +374,9 @@ impl Workbench {
             true,
             "Open, save, or browse example circuits",
         );
-        egui::Popup::menu(&file).width(FILE_MENU_WIDTH).show(|ui| {
+        menus::Menu::with_width(FILE_MENU_WIDTH).anchored(&file, |ui| {
             let item = |ui: &mut Ui, symbol, title, tip| {
-                bar_button(ui, symbol, title, FILE_MENU_WIDTH, false, true, tip).clicked()
+                menus::icon_action(ui, symbol, title, FILE_MENU_WIDTH, tip)
             };
             if item(
                 ui,
@@ -378,7 +385,6 @@ impl Workbench {
                 "Create an empty digital circuit",
             ) {
                 self.action(Action::New, ui.ctx());
-                ui.close();
             }
             if item(
                 ui,
@@ -387,11 +393,9 @@ impl Workbench {
                 "Create an empty analog circuit",
             ) {
                 self.action(Action::NewAnalog, ui.ctx());
-                ui.close();
             }
             if item(ui, Icon::Open, "Open…", "Open an analog or digital circuit") {
                 self.action(Action::Open, ui.ctx());
-                ui.close();
             }
             if item(
                 ui,
@@ -400,43 +404,37 @@ impl Workbench {
                 "Convert a circuit saved by another application",
             ) {
                 self.action(Action::Import, ui.ctx());
-                ui.close();
             }
-            let examples = bar_button(
+            let chosen = menus::icon_submenu(
                 ui,
                 Icon::Open,
                 "Browse examples",
                 FILE_MENU_WIDTH,
-                false,
-                true,
                 "Open a built-in analog or digital example",
+                |ui| self.example_menu(ui),
             );
-            icon(
-                ui.painter(),
-                examples.rect.right_center() - vec2(13.0, 0.0),
-                12.0,
-                MUTED,
-                Icon::Next,
-            );
-            let chosen = egui::containers::menu::SubMenu::new()
-                .show(ui, &examples, |ui| self.example_menu(ui));
-            if let Some(action) = chosen.and_then(|submenu| submenu.inner) {
+            if let Some(action) = chosen.flatten() {
                 self.action(action, ui.ctx());
                 ui.close();
             }
             ui.separator();
-            if item(ui, Icon::Save, "Save", "Save circuit") {
+            let (save_label, save_tip) = if self.editing_definition {
+                ("Apply changes", "Apply changes to the shared definition")
+            } else {
+                ("Save", "Save circuit")
+            };
+            if item(ui, Icon::Save, save_label, save_tip) {
                 self.save(false);
-                ui.close();
             }
-            if item(
-                ui,
-                Icon::Save,
-                "Save as…",
-                "Choose where to save the circuit",
-            ) {
+            if !self.editing_definition
+                && item(
+                    ui,
+                    Icon::Save,
+                    "Save as…",
+                    "Choose where to save the circuit",
+                )
+            {
                 self.save(true);
-                ui.close();
             }
             ui.separator();
             if item(
@@ -446,7 +444,6 @@ impl Workbench {
                 "Find a component in the circuit",
             ) {
                 self.open_finder();
-                ui.close();
             }
             if self.module_view().is_none()
                 && item(
@@ -457,10 +454,11 @@ impl Workbench {
                 )
             {
                 self.chip_editor = Some(ChipEditor::new(&self.circuit));
-                ui.close();
             }
         });
-        divider(ui);
+    }
+
+    pub(super) fn document_title(&self, ui: &mut Ui, title_width: f32) {
         let title = &self.title;
         if self.circuit.analog.is_some() {
             ui.label(RichText::new("Analog").size(11.5).strong().color(MINT))
@@ -479,13 +477,11 @@ impl Workbench {
         } else {
             title.to_owned()
         };
-        let title_width = if compact { 104.0 } else { 148.0 };
         ui.add_sized(
             [title_width, 24.0],
             egui::Label::new(RichText::new(caption).size(13.0).strong()).truncate(),
         )
         .on_hover_text(tooltip);
-        divider(ui);
     }
 
     fn example_menu(&mut self, ui: &mut Ui) -> Option<Action> {

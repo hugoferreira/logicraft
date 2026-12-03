@@ -24,8 +24,9 @@ use crate::sim::{Kernel, SignalView, TruthTable};
 use crate::snapshot;
 use crate::subcircuit::{self, Module};
 use crate::terminal::{self, KeyboardMode};
+use crate::widgets::buttons::toolbar_button;
 use crate::widgets::{
-    bar_button, bar_button_sized, card_frame, divider, focus_outline, icon_button, panel_frame,
+    bar_button, bar_button_sized, card_frame, configure, divider, icon_button, panel_frame,
     panel_rows, section, segments, settings_card, settings_window, text, visible_rows,
 };
 use eframe::egui::{
@@ -36,18 +37,21 @@ use logicraft_formats::example_catalog::Library as ExampleLibrary;
 use std::cell::{Cell, RefCell};
 use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
+use std::rc::Rc;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 mod analysis;
 mod app;
 use analysis::{Analysis, csv_writer};
-use app::{configure, shortcut_menu, toolbar_button};
 
 mod analog_ui;
 
 mod canvas;
 use canvas::{Gestures, MatrixTexture};
+
+mod design_reference;
+pub use design_reference::DesignReference;
 
 mod document;
 use document::Action;
@@ -69,6 +73,7 @@ mod model_inspector;
 use canvas::region::{self, Region, Transform};
 mod screenshot;
 use screenshot::Snapshot;
+mod shortcuts;
 mod simulation_settings;
 mod subcircuit_library;
 mod subcircuits;
@@ -328,7 +333,8 @@ pub struct Workbench {
     property: Option<PropertyDraft>,
     placing_module: Option<Arc<Module>>,
     extraction: Option<subcircuits::ExtractionDialog>,
-    definition_edit: Option<subcircuits::DefinitionEdit>,
+    definition_tabs: subcircuits::DefinitionTabs,
+    subcircuit_document: Option<subcircuits::DefinitionDocument>,
     subcircuit_library: subcircuit_library::Library,
     editing_definition: bool,
     last_definition_id: u64,
@@ -340,6 +346,7 @@ pub struct Workbench {
     wire_flip: bool,
     gestures: Gestures,
     canvas_bounds: Option<Rect>,
+    read_clipboard: Option<Rc<dyn Fn() -> Option<String>>>,
     pan: Vec2,
     zoom: f32,
     fit: bool,
@@ -437,6 +444,15 @@ impl Workbench {
         self.notice = Some(notice);
     }
 
+    /// Shares the desktop clipboard connection with this window's editors.
+    pub fn attach_clipboard(&mut self, window: &eframe::CreationContext<'_>) {
+        use egui_winit::winit::raw_window_handle::HasDisplayHandle;
+
+        let display = window.display_handle().ok().map(|handle| handle.as_raw());
+        let clipboard = RefCell::new(egui_winit::clipboard::Clipboard::new(display));
+        self.read_clipboard = Some(Rc::new(move || clipboard.borrow_mut().get()));
+    }
+
     fn with_audio(
         ctx: &Context,
         screenshot: Option<PathBuf>,
@@ -477,7 +493,8 @@ impl Workbench {
             property: None,
             placing_module: None,
             extraction: None,
-            definition_edit: None,
+            definition_tabs: Default::default(),
+            subcircuit_document: None,
             subcircuit_library: subcircuit_library::Library::default(),
             editing_definition: false,
             last_definition_id: 0,
@@ -487,6 +504,7 @@ impl Workbench {
             wire_flip: false,
             gestures: Gestures::default(),
             canvas_bounds: None,
+            read_clipboard: None,
             pan: Vec2::ZERO,
             zoom: canvas::DEFAULT_ZOOM,
             fit: true,
@@ -546,7 +564,7 @@ impl Workbench {
         preview: Option<Arc<SimulationFrame>>,
         action: impl FnOnce(&mut Circuit),
     ) {
-        self.edit_joining_wires(preview, action, None);
+        self.edit_joining_wires(preview, action, None, Vec::new());
     }
 
     fn edit_joining_wires(
@@ -554,6 +572,7 @@ impl Workbench {
         preview: Option<Arc<SimulationFrame>>,
         action: impl FnOnce(&mut Circuit),
         appended_at: Option<&mut usize>,
+        revisions: Vec<subcircuits::DefinitionRevision>,
     ) {
         self.release_keyboard();
         self.release_control();
@@ -562,7 +581,7 @@ impl Workbench {
         // A pin or a wire end that the edit put on a wire connects to it.
         self.circuit.join_new_contacts_tracking(&previous, appended_at);
         if let Some(edit) = CircuitEdit::between(previous, &self.circuit) {
-            self.finish_edit(edit, preview);
+            self.finish_edit(edit, preview, revisions);
         }
     }
 
@@ -570,13 +589,20 @@ impl Workbench {
         self.edit(|circuit| circuit.set_node(index, replacement));
     }
 
-    fn finish_edit(&mut self, edit: CircuitEdit, preview: Option<Arc<SimulationFrame>>) {
+    fn finish_edit(
+        &mut self,
+        edit: CircuitEdit,
+        preview: Option<Arc<SimulationFrame>>,
+        revisions: Vec<subcircuits::DefinitionRevision>,
+    ) {
         self.reconcile_module_tabs(
             edit.node_positions(self.circuit.nodes.len()),
             edit.changes_wires(),
+            &revisions,
         );
+        self.reconcile_definition_tabs(&revisions);
         self.rebuild(true, preview);
-        self.record_edit(edit);
+        self.record_edit(edit, revisions);
     }
 
     fn edit_rectangle(&mut self, index: usize, draft: Node) {
@@ -592,12 +618,12 @@ impl Workbench {
         if geometry_changed {
             self.scene = Scene::new(&self.circuit);
         }
-        self.record_edit(CircuitEdit::node(index, previous));
+        self.record_edit(CircuitEdit::node(index, previous), Vec::new());
     }
 
-    fn record_edit(&mut self, edit: CircuitEdit) {
+    fn record_edit(&mut self, edit: CircuitEdit, revisions: Vec<subcircuits::DefinitionRevision>) {
         self.dirty_cache.set(None);
-        self.history.record(edit);
+        self.history.record(edit, revisions);
     }
 
     fn rebuild(&mut self, preserve: bool, preview: Option<Arc<SimulationFrame>>) {
@@ -624,9 +650,25 @@ impl Workbench {
     fn undo(&mut self, reverse: bool) {
         self.release_keyboard();
         self.release_control();
-        if let Some((positions, wires_changed)) = self.history.step(&mut self.circuit, reverse) {
+        if let Some(history::Step {
+            positions,
+            wires_changed,
+            revisions,
+        }) = self.history.step(&mut self.circuit, reverse)
+        {
+            let revisions = revisions.as_deref().unwrap_or_default();
+            if self.editing_definition {
+                self.definition_revisions.extend(revisions.iter().map(|(before, after)| {
+                    if reverse {
+                        (before.clone(), after.clone())
+                    } else {
+                        (after.clone(), before.clone())
+                    }
+                }));
+            }
             self.dirty_cache.set(None);
-            self.reconcile_module_tabs(positions, wires_changed);
+            self.reconcile_module_tabs(positions, wires_changed, revisions);
+            self.reconcile_definition_tabs(revisions);
             self.select(None);
             self.wire_start = None;
             self.rebuild(false, None);
@@ -1233,7 +1275,7 @@ impl Workbench {
             .filter(|&(index, initial)| self.circuit.nodes[index].initial != initial)
             .collect();
         if !changed.is_empty() {
-            self.record_edit(CircuitEdit::initial_values(changed));
+            self.record_edit(CircuitEdit::initial_values(changed), Vec::new());
         }
     }
 
@@ -1403,12 +1445,7 @@ impl Workbench {
             i.events.iter().find_map(|event| match event {
                 egui::Event::Copy => Some(egui::Event::Copy),
                 egui::Event::Cut if editable => Some(egui::Event::Cut),
-                egui::Event::Paste(text)
-                    if editable
-                        && text.len() as u64
-                            <= crate::format::MAX_FILE_BYTES
-                                + region::CLIPBOARD_PREFIX.len() as u64
-                        && text.starts_with(region::CLIPBOARD_PREFIX) =>
+                egui::Event::Paste(text) if editable && region::clipboard_payload(text).is_ok() =>
                 {
                     Some(egui::Event::Paste(text.clone()))
                 }
@@ -1419,11 +1456,7 @@ impl Workbench {
             Some(egui::Event::Copy) => {
                 self.copy_selection(ctx);
             }
-            Some(egui::Event::Cut) => {
-                if self.copy_selection(ctx) {
-                    self.delete();
-                }
-            }
+            Some(egui::Event::Cut) => self.cut_selection(ctx),
             Some(egui::Event::Paste(text)) => self.paste_selection(ctx, &text),
             _ => {}
         }
@@ -1436,16 +1469,13 @@ impl Workbench {
             } else if on(Key::Minus) {
                 self.zoom_centered(1.0 / 1.2);
             }
-            if !editable {
-                return;
-            }
             if on(Key::Z) {
                 self.undo(shift);
             }
             if on(Key::Y) {
                 self.undo(true);
             }
-            if on(Key::D) {
+            if editable && on(Key::D) {
                 self.duplicate_selection();
             }
             return;

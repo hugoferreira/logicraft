@@ -11,19 +11,29 @@ pub(crate) use bounds::{button_face, dip_bit_at, keypad_digit_at, local_bounds, 
 pub(crate) use digital::{NodeStyle, matrix_screen, node, register_badge, terminal_content};
 pub(crate) use icons::{Icon, component_icon, icon};
 
-pub(crate) const BG: Color32 = Color32::from_rgb(13, 19, 29);
-pub(crate) const PANEL: Color32 = Color32::from_rgb(20, 28, 41);
-pub(crate) const TOP: Color32 = Color32::from_rgb(18, 25, 37);
-pub(crate) const SURFACE: Color32 = Color32::from_rgb(24, 35, 50);
-pub(crate) const BORDER: Color32 = Color32::from_rgb(43, 57, 76);
-pub(crate) const TEXT: Color32 = Color32::from_rgb(234, 240, 250);
-pub(crate) const MUTED: Color32 = Color32::from_rgb(155, 173, 198);
-pub(crate) const DIM: Color32 = Color32::from_rgb(111, 132, 161);
-pub(crate) const MINT: Color32 = Color32::from_rgb(93, 229, 190);
-pub(crate) const MINT_BG: Color32 = Color32::from_rgb(24, 59, 56);
-pub(crate) const BLUE: Color32 = Color32::from_rgb(107, 153, 221);
-pub(crate) const ORANGE: Color32 = Color32::from_rgb(244, 186, 107);
-pub(crate) const RED: Color32 = Color32::from_rgb(243, 125, 140);
+macro_rules! palette {
+    ($($token:ident, $name:literal, [$red:literal, $green:literal, $blue:literal];)+) => {
+        $(pub(crate) const $token: Color32 = Color32::from_rgb($red, $green, $blue);)+
+
+        pub(crate) const PALETTE: &[(&str, Color32)] = &[$(($name, $token)),+];
+    };
+}
+
+palette! {
+    BG, "Background", [13, 19, 29];
+    PANEL, "Panel", [20, 28, 41];
+    TOP, "Toolbar", [18, 25, 37];
+    SURFACE, "Surface", [24, 35, 50];
+    BORDER, "Border", [43, 57, 76];
+    TEXT, "Text", [234, 240, 250];
+    MUTED, "Muted", [155, 173, 198];
+    DIM, "Dim", [111, 132, 161];
+    MINT, "Mint", [93, 229, 190];
+    MINT_BG, "Selection fill", [24, 59, 56];
+    BLUE, "Blue", [107, 153, 221];
+    ORANGE, "Warning", [244, 186, 107];
+    RED, "Error", [243, 125, 140];
+}
 
 pub(crate) fn signal_color(signal: Signal) -> Color32 {
     match signal {

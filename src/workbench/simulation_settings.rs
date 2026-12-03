@@ -5,7 +5,7 @@ use super::{
 };
 use crate::analog::{Integration, Settings};
 use crate::runtime::SAMPLE_RATES_HZ;
-use crate::widgets::{Form, Property, settings_group};
+use crate::widgets::{Form, Property, SettingsWindow, settings_group_title, vertical_segments};
 
 #[derive(Clone, Copy, Default, PartialEq, Eq)]
 enum Page {
@@ -18,6 +18,31 @@ enum Page {
 pub(super) struct Panel {
     open: bool,
     page: Page,
+}
+
+pub(super) fn execution_kernel_selector(ui: &mut Ui, kernel: &mut Kernel) -> bool {
+    settings_group_title(ui, "Execution kernel");
+    vertical_segments(
+        ui,
+        kernel,
+        &[
+            (
+                Kernel::Dirty,
+                "Changed signals",
+                "Recompute only the parts affected by signal changes.",
+            ),
+            (
+                Kernel::Planned,
+                "Combinational plan",
+                "Evaluate supported logic in dependency order.",
+            ),
+            (
+                Kernel::FullScan,
+                "Full scan",
+                "Evaluate every part on each pass.",
+            ),
+        ],
+    )
 }
 
 impl Workbench {
@@ -47,10 +72,12 @@ impl Workbench {
         );
         let (_, dismiss) = settings_window(
             ui.ctx(),
-            ui.id().with("simulation settings"),
-            "Simulation settings",
-            origin,
-            width,
+            SettingsWindow {
+                id: ui.id().with("simulation settings"),
+                title: "Simulation settings",
+                default_pos: origin,
+                width,
+            },
             &mut panel.open,
             |_| {},
             |ui| {
@@ -82,80 +109,52 @@ impl Workbench {
 
     fn solver_settings(&mut self, ui: &mut Ui) {
         if let Some(mut settings) = self.circuit.analog {
-            settings_group(ui, "Integration method", |ui| {
-                ui.radio_value(
-                    &mut settings.integration,
-                    Integration::Trapezoidal,
-                    "Trapezoidal",
-                );
-                ui.radio_value(
-                    &mut settings.integration,
-                    Integration::BackwardEuler,
-                    "Backward Euler",
-                );
-                ui.radio_value(&mut settings.integration, Integration::ExactRcRl, "Hybrid")
-                    .on_hover_text("Uses exact steps for supported circuits and trapezoidal integration for other steps.");
-                ui.separator();
-                let mut step = f64::from(settings.step_ns) / 1_000.0;
-                let range = Settings::STEP_RANGE;
-                if Property::settings("Time step")
-                    .quantity(
-                        ui,
-                        &mut step,
-                        "µs",
-                        f64::from(*range.start()) / 1_000.0..=f64::from(*range.end()) / 1_000.0,
-                        0.1,
-                    )
-                    .changed()
-                {
-                    settings.step_ns = (step * 1_000.0).round() as u32;
-                }
-            });
+            settings_group_title(ui, "Integration method");
+            vertical_segments(
+                ui,
+                &mut settings.integration,
+                &[
+                    (Integration::Trapezoidal, "Trapezoidal", ""),
+                    (Integration::BackwardEuler, "Backward Euler", ""),
+                    (
+                        Integration::ExactRcRl,
+                        "Hybrid",
+                        "Uses exact steps for supported circuits and trapezoidal integration for other steps.",
+                    ),
+                ],
+            );
+            let mut step = f64::from(settings.step_ns) / 1_000.0;
+            let range = Settings::STEP_RANGE;
+            if Property::settings("Time step")
+                .quantity(
+                    ui,
+                    &mut step,
+                    "µs",
+                    f64::from(*range.start()) / 1_000.0..=f64::from(*range.end()) / 1_000.0,
+                    0.1,
+                )
+                .changed()
+            {
+                settings.step_ns = (step * 1_000.0).round() as u32;
+            }
             if Some(settings) != self.circuit.analog {
                 self.edit(|circuit| circuit.analog = Some(settings));
             }
         } else {
             let mut kernel = self.kernel;
-            settings_group(ui, "Execution kernel", |ui| {
-                for (option, label, hint) in [
-                    (
-                        Kernel::Dirty,
-                        "Changed signals",
-                        "Recompute only the parts affected by signal changes.",
-                    ),
-                    (
-                        Kernel::Planned,
-                        "Combinational plan",
-                        "Evaluate supported logic in dependency order.",
-                    ),
-                    (
-                        Kernel::FullScan,
-                        "Full scan",
-                        "Evaluate every part on each pass.",
-                    ),
-                ] {
-                    ui.radio_value(&mut kernel, option, label)
-                        .on_hover_text(hint);
-                }
-            });
-            if kernel != self.kernel {
+            if execution_kernel_selector(ui, &mut kernel) {
                 self.kernel = kernel;
                 self.command(Command::SetKernel(kernel));
             }
         }
         let mut rate = self.sample_rate;
-        settings_group(ui, "Display refresh", |ui| {
-            ui.horizontal(|ui| {
-                for hz in SAMPLE_RATES_HZ {
-                    ui.radio_value(&mut rate, hz, format!("{hz} Hz"))
-                        .on_hover_text(
-                            "Show simulation results up to this many times per second. \
-                             The simulation speed stays the same.",
-                        );
-                }
-            });
-        });
-        self.set_display_refresh_rate(rate);
+        let rates = SAMPLE_RATES_HZ.map(|hz| (hz, format!("{hz} Hz")));
+        let options = rates
+            .each_ref()
+            .map(|(hz, label)| (*hz, label.as_str(), "Maximum display updates per second"));
+        if Property::settings("Display refresh").segments(ui, &mut rate, &options) {
+            self.set_display_refresh_rate(rate);
+        }
     }
 
     pub(super) fn set_display_refresh_rate(&mut self, hz: u32) {
@@ -304,6 +303,7 @@ impl Workbench {
 mod tests {
     use super::*;
     use crate::circuit::{Circuit, Node, Point};
+    use crate::render::paint::{BG, BORDER, SURFACE};
     use crate::workbench::app::TOOLBAR_HEIGHT;
     use eframe::egui::{Context, PointerButton, Pos2, Rect};
 
@@ -312,6 +312,7 @@ mod tests {
         for analog in [false, true] {
             let ctx = Context::default();
             let mut editor = Workbench::new(&ctx, None, None);
+            ctx.global_style_mut(|style| style.animation_time = 0.0);
             let (mut circuit, clock) = if analog {
                 (Circuit::analog_circuit(), Kind::Analog(AnalogPart::Clock))
             } else {
@@ -338,7 +339,7 @@ mod tests {
                     |ui| {
                         egui::Panel::top("test toolbar")
                             .exact_size(TOOLBAR_HEIGHT)
-                            .show(ui, |ui| editor.toolbar(ui));
+                            .show(ui, |ui| editor.toolbar(ui, None));
                     },
                 );
                 output.textures_delta.clear();
@@ -373,19 +374,66 @@ mod tests {
             render(&mut editor, Vec::new());
             let solver = render(&mut editor, Vec::new());
             locate(&solver, "Simulation settings");
-            if analog {
+            let (modes, selected) = if analog {
                 locate(&solver, "Time step");
                 click(&mut editor, locate(&solver, "Backward Euler"));
                 assert_eq!(
                     editor.circuit.analog.unwrap().integration,
                     Integration::BackwardEuler
                 );
+                (["Trapezoidal", "Backward Euler", "Hybrid"], 1)
             } else {
                 locate(&solver, "Execution kernel");
                 click(&mut editor, locate(&solver, "Full scan"));
                 assert_eq!(editor.kernel, Kernel::FullScan);
+                (["Changed signals", "Combinational plan", "Full scan"], 2)
+            };
+            let solver = render(&mut editor, Vec::new());
+            let rows = modes.map(|caption| {
+                solver
+                    .shapes
+                    .iter()
+                    .find_map(|entry| match &entry.shape {
+                        egui::Shape::Text(text) if text.galley.text() == caption => {
+                            assert!(!text.galley.elided);
+                            Some((text.pos, text.galley.job.sections[0].format.color))
+                        }
+                        _ => None,
+                    })
+                    .unwrap_or_else(|| panic!("Missing {caption}"))
+            });
+            assert!(
+                rows.windows(2)
+                    .all(|pair| pair[0].0.x == pair[1].0.x && pair[0].0.y < pair[1].0.y)
+            );
+            for (index, (_, color)) in rows.into_iter().enumerate() {
+                assert_eq!(color == crate::render::paint::MINT, index == selected);
             }
-            locate(&solver, "Display refresh");
+            let refresh = locate(&solver, "Display refresh");
+            let options = SAMPLE_RATES_HZ.map(|hz| locate(&solver, &format!("{hz} Hz")));
+            let borders_around = |position| {
+                solver
+                    .shapes
+                    .iter()
+                    .filter(|entry| {
+                        matches!(
+                            &entry.shape,
+                            egui::Shape::Rect(rect) if rect.rect.contains(position)
+                                && rect.stroke.color == BORDER
+                                && (rect.fill == BG || rect.fill == SURFACE)
+                        )
+                    })
+                    .count()
+            };
+            assert_eq!(borders_around(locate(&solver, modes[selected])), 1);
+            assert_eq!(borders_around(options[0]), 1);
+            assert!(
+                options.iter().all(|option| (option.y - refresh.y).abs() < 1.0)
+            );
+            let spacing = options[1].x - options[0].x;
+            assert!(
+                options.windows(2).all(|pair| (pair[1].x - pair[0].x - spacing).abs() < 1.0)
+            );
             click(&mut editor, locate(&solver, "30 Hz"));
             assert_eq!(editor.sample_rate, 30);
             let solver = render(&mut editor, Vec::new());

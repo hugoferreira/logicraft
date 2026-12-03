@@ -276,3 +276,18 @@ fn analog_scope_files_match_inline_csv_and_preserve_an_existing_file_on_error() 
     assert_eq!(std::fs::read(&path).unwrap(), contents);
     assert_eq!(std::fs::read_dir(folder.path()).unwrap().count(), 1);
 }
+
+#[test]
+fn pin_selected_trigger_matches_the_recorded_channel() {
+    let mut session = Session::new();
+    session.half_adder();
+    session.call("scope_configure", json!({"open": true}));
+    let ready = session.call("scope_control", json!({
+        "mode": "single", "source": {"component": 1, "pin": "Out"},
+    }));
+    assert_eq!(ready["trigger"]["channel"], 1);
+    assert_eq!(ready["waiting_for_trigger"], true);
+    session.error("scope_control", json!({"channel": 0, "source": {"component": 1}}));
+    session.error("scope_control", json!({"source": [9999, 9999]}));
+    assert_eq!(session.call("scope_control", json!({})), ready);
+}

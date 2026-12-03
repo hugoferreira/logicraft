@@ -1,0 +1,302 @@
+{
+  "environment": {
+    "processor": "Apple M1 Pro",
+    "os": "macOS 27.2.1",
+    "build": "Cargo debug profile with default features",
+    "protocol": "2025-06-18",
+    "method": "Five fresh stdio sessions per workflow in alternating pair order. Each call awaited its reply."
+  },
+  "before": {
+    "commit": "f257c09",
+    "workflow": "baseline",
+    "calls": 76,
+    "distinct_tools": 23,
+    "calls_by_tool": {
+      "add_components": 4,
+      "connect": 3,
+      "describe_component": 4,
+      "get_circuit": 1,
+      "list_issues": 7,
+      "move_items": 2,
+      "new_circuit": 2,
+      "read_signals": 15,
+      "remove_items": 1,
+      "save_circuit": 2,
+      "scope_configure": 1,
+      "scope_control": 2,
+      "scope_read": 3,
+      "scope_view": 1,
+      "screenshot": 1,
+      "set_inputs": 5,
+      "set_simulation": 1,
+      "set_view": 3,
+      "step": 13,
+      "subcircuit": 1,
+      "truth_table": 1,
+      "update_component": 1,
+      "view_tabs": 2
+    },
+    "lint_scans": 7,
+    "route_diagnostic_passes": 0,
+    "lint_layout_warnings": 4,
+    "lint_layout_errors": 1,
+    "lint_electrical_issues": 1,
+    "final_parent_findings": 0,
+    "final_embedded_findings": 0,
+    "truth_table_rows": 32,
+    "rising_edges_verified": 13,
+    "scope_rows": 36,
+    "trigger_sample": 11,
+    "bus_width_markers": 11,
+    "count_feedback_markers": 6,
+    "screenshot_sha256": "76e179dea2d88d934e462983e9549f782587774cbec61adc355c7155c9ccda8f",
+    "wall_ms_with_startup_and_screenshot": {
+      "runs": [
+        1095.291,
+        1009.282,
+        1011.093,
+        1071.866,
+        1074.545
+      ],
+      "median": 1071.866
+    },
+    "request_bytes_excluding_screenshot": {
+      "runs": [
+        11570,
+        11570,
+        11570,
+        11570,
+        11570
+      ],
+      "median": 11570
+    },
+    "reply_bytes_excluding_screenshot": {
+      "runs": [
+        37775,
+        37770,
+        37771,
+        37769,
+        37773
+      ],
+      "median": 37771
+    }
+  },
+  "after": {
+    "commit": "2e448e9",
+    "workflow": "optimized",
+    "calls": 58,
+    "distinct_tools": 23,
+    "calls_by_tool": {
+      "add_components": 3,
+      "connect": 2,
+      "describe_component": 1,
+      "get_circuit": 1,
+      "list_issues": 7,
+      "move_items": 2,
+      "new_circuit": 2,
+      "read_signals": 2,
+      "reroute": 2,
+      "save_circuit": 1,
+      "scope_configure": 1,
+      "scope_control": 2,
+      "scope_read": 3,
+      "scope_view": 1,
+      "screenshot": 1,
+      "set_inputs": 5,
+      "set_simulation": 1,
+      "set_view": 3,
+      "step": 13,
+      "subcircuit": 1,
+      "truth_table": 1,
+      "update_component": 1,
+      "view_tabs": 2
+    },
+    "lint_scans": 7,
+    "route_diagnostic_passes": 2,
+    "lint_layout_warnings": 4,
+    "lint_layout_errors": 1,
+    "lint_electrical_issues": 1,
+    "final_parent_findings": 0,
+    "final_embedded_findings": 0,
+    "truth_table_rows": 32,
+    "rising_edges_verified": 13,
+    "scope_rows": 36,
+    "trigger_sample": 11,
+    "bus_width_markers": 4,
+    "count_feedback_markers": 1,
+    "screenshot_sha256": "2b0533540a54c05b9dd27c3143dafb0e0a0e630cc2e134f1136a8302796e5651",
+    "wall_ms_with_startup_and_screenshot": {
+      "runs": [
+        1093.51,
+        1091.187,
+        1103.659,
+        1172.259,
+        1164.789
+      ],
+      "median": 1103.659
+    },
+    "request_bytes_excluding_screenshot": {
+      "runs": [
+        11647,
+        11647,
+        11647,
+        11647,
+        11647
+      ],
+      "median": 11647
+    },
+    "reply_bytes_excluding_screenshot": {
+      "runs": [
+        48639,
+        48638,
+        48641,
+        48647,
+        48637
+      ],
+      "median": 48639
+    }
+  },
+  "legacy_workflow_on_after_binary": {
+    "workflow": "baseline",
+    "calls": 76,
+    "distinct_tools": 23,
+    "calls_by_tool": {
+      "add_components": 4,
+      "connect": 3,
+      "describe_component": 4,
+      "get_circuit": 1,
+      "list_issues": 7,
+      "move_items": 2,
+      "new_circuit": 2,
+      "read_signals": 15,
+      "remove_items": 1,
+      "save_circuit": 2,
+      "scope_configure": 1,
+      "scope_control": 2,
+      "scope_read": 3,
+      "scope_view": 1,
+      "screenshot": 1,
+      "set_inputs": 5,
+      "set_simulation": 1,
+      "set_view": 3,
+      "step": 13,
+      "subcircuit": 1,
+      "truth_table": 1,
+      "update_component": 1,
+      "view_tabs": 2
+    },
+    "lint_scans": 7,
+    "route_diagnostic_passes": 0,
+    "lint_layout_warnings": 4,
+    "lint_layout_errors": 1,
+    "lint_electrical_issues": 1,
+    "final_parent_findings": 0,
+    "final_embedded_findings": 0,
+    "truth_table_rows": 32,
+    "rising_edges_verified": 13,
+    "scope_rows": 36,
+    "trigger_sample": 11,
+    "request_bytes_excluding_screenshot": 11570,
+    "reply_bytes_excluding_screenshot": 57639,
+    "wall_ms_with_startup_and_screenshot": 2474.427
+  },
+  "unchanged_artifacts_sha256": {
+    "Reversible counter.logicraft": "0f9b0dbdd76835479cf4955462783aeda7b826cb56240c7b28b511031a9fb274",
+    "scope.csv": "a8d07f8a804a0f9b136421d6253ebf0fe04a1f5fb38798e3d5ea817216dd50f3"
+  },
+  "scope_csv_digest_line_endings": "LF",
+  "changed_screenshot_bounds_px": [
+    249,
+    201,
+    1123,
+    325
+  ],
+  "native_probe": {
+    "components": 9,
+    "conflicts": 0,
+    "domain": "digital",
+    "kinds": {
+      "clock": 1,
+      "input": 4,
+      "mux": 1,
+      "output": 1,
+      "register": 1,
+      "subcircuit": 1
+    },
+    "labels": [
+      "Next count",
+      "DOWN",
+      "PRESET",
+      "LOAD",
+      "CLK",
+      "ENABLE",
+      "Load or count",
+      "Count register",
+      "COUNT"
+    ],
+    "oscillating": false,
+    "unsupported": 0,
+    "wires": 20
+  },
+  "native_clocked": {
+    "after_rising_edges": [
+      [
+        1
+      ],
+      [
+        2
+      ],
+      [
+        3
+      ],
+      [
+        4
+      ],
+      [
+        5
+      ],
+      [
+        6
+      ],
+      [
+        7
+      ],
+      [
+        8
+      ],
+      [
+        9
+      ],
+      [
+        10
+      ],
+      [
+        11
+      ],
+      [
+        12
+      ],
+      [
+        13
+      ],
+      [
+        14
+      ],
+      [
+        15
+      ],
+      [
+        0
+      ],
+      [
+        1
+      ]
+    ],
+    "initial": [
+      0
+    ],
+    "watch": [
+      "COUNT"
+    ]
+  }
+}

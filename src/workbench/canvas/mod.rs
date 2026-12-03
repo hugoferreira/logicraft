@@ -1,14 +1,16 @@
 //! Schematic canvas input, rendering and navigation.
+mod bus_width;
+mod context_menu;
 pub(super) mod region;
 
 use super::{
-    Align2, AnalogPart, AnalogTraceTarget, Analysis, Arc, BG, BLUE, BORDER, ButtonMode, Circuit,
-    Color32, Command, Context, DIM, GRID, HashMap, HashSet, HeldControl, Icon, KeyboardMode, KeypadMode,
-    Kind, MINT, MUTED, Module, Node, ORANGE, Painter, Point, PointerButton, Pos2, RECTANGLE_SIZE,
-    RED, Rect, Region, RichText, SURFACE, Scene, Selected, Sense, Signal, Stroke, StrokeKind, TEXT,
-    TOP, TimingView, Tool, Transform, Ui, Vec2, View, Workbench, analog_ui, egui, fast_clock, icon,
-    keycapture, label, mono, paint, pos2, section, signal_color, subcircuit, text,
-    toggling_label, vec2, world_pos,
+    Align2, AnalogPart, Arc, BG, BLUE, BORDER, ButtonMode, Circuit,
+    Color32, Command, Context, DIM, GRID, HashMap, HashSet, HeldControl, Icon, KeyboardMode,
+    KeypadMode, Kind, MINT, MINT_BG, MUTED, Module, Node, ORANGE, Painter, Point, PointerButton,
+    Pos2, RECTANGLE_SIZE, RED, Rect, Region, RichText, SURFACE, Scene, Selected, Sense, Signal,
+    Stroke, StrokeKind, TEXT, TOP, Tool, Transform, Ui, Vec2, View, Workbench,
+    analog_ui, egui, fast_clock, icon, keycapture, label, mono, paint, pos2, section, signal_color,
+    subcircuit, text, toggling_label, vec2, world_pos,
 };
 use region::Motion;
 use std::sync::Weak;
@@ -95,6 +97,17 @@ impl RectangleResize {
 /// it crosses.
 const CROSSING_GAP: f32 = 4.0;
 const BUS_WIRE_WEIGHT: f32 = 1.5;
+const WIRE_HIGHLIGHT_PADDING: f32 = 7.0;
+
+/// Paints one rounded highlight in O(1) time and space. The opaque fill keeps
+/// overlapping caps at a bend or junction the same shade as the straight runs.
+fn paint_wire_highlight(painter: &Painter, points: [Pos2; 2], width: f32) {
+    let width = width + WIRE_HIGHLIGHT_PADDING;
+    paint::schematic_segment(painter, points, Stroke::new(width, MINT_BG), true);
+    for point in points {
+        painter.circle_filled(point, width / 2.0, MINT_BG);
+    }
+}
 
 /// The stretch of a wire that gets a background outline. The outline stops
 /// short of both ends, where it would cut into a wire that meets this one at
@@ -107,32 +120,6 @@ fn crossing_gap([start, end]: [Pos2; 2], width: f32) -> Option<[Pos2; 2]> {
         let step = along / length * inset;
         [start + step, end - step]
     })
-}
-
-/// Draws one slash and bit count in O(1) time and space, since buses are at
-/// most 64 bits. Short segments leave too little room around their contacts.
-fn paint_bus_width(painter: &Painter, [start, end]: [Pos2; 2], bits: u8, color: Color32) {
-    let center = start.lerp(end, 0.5);
-    let delta = end - start;
-    if delta.length_sq() < 44.0 * 44.0 || !painter.clip_rect().contains(center) {
-        return;
-    }
-    // Reverse the slash for diagonal wires rising to the right so the mark
-    // crosses the wire at the same angle regardless of endpoint order.
-    let (slash, caption, align) = if delta.x * delta.y < 0.0 {
-        (vec2(5.0, 6.0), vec2(-8.0, -8.0), Align2::RIGHT_BOTTOM)
-    } else {
-        (vec2(5.0, -6.0), vec2(8.0, -8.0), Align2::LEFT_BOTTOM)
-    };
-    painter.line_segment([center - slash, center + slash], Stroke::new(1.4, color));
-    mono(
-        painter,
-        center + caption,
-        align,
-        &bits.to_string(),
-        11.0,
-        TEXT,
-    );
 }
 
 /// The label a part gets when it is placed among `existing` parts.
@@ -332,10 +319,6 @@ impl Workbench {
                 self.select(selected);
                 if let Some(Selected::Node(index)) = selected {
                     let node = &self.visible_circuit().nodes[index];
-                    if double && node.module_usable() {
-                        self.inspect_module_tab(index);
-                        return;
-                    }
                     let toggle = match node.kind {
                         Kind::DipSwitch => paint::dip_bit_at(view, node, pointer),
                         Kind::DigitKeypad if node.keypad_mode == KeypadMode::Bus => {
@@ -698,6 +681,14 @@ impl Workbench {
                     selection.toggle(item);
                     self.select_region(selection);
                 }
+            } else if double
+                && self.tool == Tool::Select
+                && let Some(Selected::Node(index)) =
+                    self.item_at(&view, p, self.hit_node(&view, p))
+                && self.visible_circuit().nodes[index].module_usable()
+            {
+                self.select(Some(Selected::Node(index)));
+                self.open_subcircuit_tab(index, ui.ctx());
             } else {
                 self.canvas_click(&view, p, double);
             }
@@ -726,159 +717,7 @@ impl Workbench {
                 }
             }
         }
-        if self.tool == Tool::Select {
-            let trace_point = response
-                .interact_pointer_pos()
-                .filter(|_| response.secondary_clicked())
-                .and_then(|pointer| {
-                    self.pin_at_pointer(&view, pointer)
-                        .map(|(index, pin, point)| {
-                            let node = &self.visible_circuit().nodes[index];
-                            (
-                                point,
-                                format!("{} {}", node.display_label(), node.pin_name(&pin)),
-                            )
-                        })
-                        .or_else(|| {
-                            self.hit_wire(&view, pointer).map(|index| {
-                                let point = self.visible_circuit().wires[index].0;
-                                (point, format!("Wire {},{}", point.0, point.1))
-                            })
-                        })
-                });
-            let trace_id = response.id.with("timing target");
-            if response.secondary_clicked() {
-                ui.data_mut(|data| {
-                    if let Some(point) = trace_point {
-                        data.insert_temp(trace_id, point);
-                    } else {
-                        data.remove::<(Point, String)>(trace_id);
-                    }
-                });
-            }
-            response.context_menu(|ui| {
-                let trace_point = ui.data_mut(|data| data.get_temp::<(Point, String)>(trace_id));
-                if self.circuit.analog.is_some() {
-                    if let Some((point, label)) = &trace_point
-                        && ui.button("Plot voltage in scope").clicked()
-                    {
-                        self.trace_analog(AnalogTraceTarget::Voltage(*point), label.clone());
-                        ui.close();
-                    }
-                } else if let Some((point, label)) = trace_point
-                    && ui.button("Add to timing view").clicked()
-                {
-                    let (instance, label) = if let Some(view) = self.module_view() {
-                        (
-                            view.path.clone(),
-                            format!("{} {:?} · {label}", self.active_view_label(), view.path),
-                        )
-                    } else {
-                        (Vec::new(), label)
-                    };
-                    self.timing_view = TimingView::default();
-                    self.set_analysis_mode(Some(Analysis::Timing));
-                    self.command(Command::TraceNet {
-                        instance,
-                        point,
-                        label,
-                    });
-                    ui.close();
-                }
-                if let Some(Selected::Node(i)) = self.selected
-                    && self
-                        .visible_circuit()
-                        .nodes
-                        .get(i)
-                        .is_some_and(Node::module_usable)
-                    && ui.button("Inspect in new view").clicked()
-                {
-                    self.inspect_module_tab(i);
-                    ui.close();
-                }
-                if editable
-                    && let Some(Selected::Node(i)) = self.selected
-                    && let Some(module) = self.circuit.nodes.get(i).and_then(|node| {
-                        node.module.as_ref().filter(|module| module.embedded)
-                    })
-                    && ui.button("Edit definition").clicked()
-                {
-                    if let Err(error) = self.open_definition_editor(ui.ctx(), module.clone()) {
-                        self.notice = Some(error);
-                    }
-                    ui.close();
-                }
-                // Public pins and exposed parameters stay in their definition.
-                if editable
-                    && self.circuit.analog.is_none()
-                    && {
-                        let nodes = self.selection().nodes;
-                        !nodes.is_empty()
-                            && nodes.iter().all(|&i| {
-                                let node = &self.circuit.nodes[i];
-                                node.port_id().is_none() && node.parameter_id().is_none()
-                            })
-                    }
-                    && ui.button("Create subcircuit…").clicked()
-                {
-                    self.start_extraction();
-                    ui.close();
-                }
-                if self.has_selection() {
-                    ui.separator();
-                    if ui.button("Copy").clicked() {
-                        self.copy_selection(ui.ctx());
-                        ui.close();
-                    }
-                    if editable {
-                        if ui.button("Cut").clicked() {
-                            if self.copy_selection(ui.ctx()) {
-                                self.delete();
-                            }
-                            ui.close();
-                        }
-                        if ui.button("Rotate").clicked() {
-                            self.rotate(false);
-                            ui.close();
-                        }
-                        if ui.button("Duplicate").clicked() {
-                            self.duplicate_selection();
-                            ui.close();
-                        }
-                        if ui.button("Delete").clicked() {
-                            self.delete();
-                            ui.close();
-                        }
-                    }
-                }
-                if editable && ui.button("Paste").clicked() {
-                    ui.ctx()
-                        .send_viewport_cmd(egui::ViewportCommand::RequestPaste);
-                    ui.close();
-                }
-                if ui.button("Select all").clicked() {
-                    self.select_region(Region::all(self.visible_circuit()));
-                    ui.close();
-                }
-                ui.separator();
-                if ui.button("Find component…").clicked() {
-                    self.open_finder();
-                    ui.close();
-                }
-                if !self.panels.map && ui.button("Show navigation map").clicked() {
-                    self.panels.map = true;
-                    ui.close();
-                }
-                if !self.panels.controls && ui.button("Show canvas controls").clicked() {
-                    self.panels.controls = true;
-                    ui.close();
-                }
-                if ui.button("Fit to circuit").clicked() {
-                    self.fit = true;
-                    ui.close();
-                }
-            });
-        }
+        self.show_canvas_menu(ui, &response, &view, editable);
 
         let view = View {
             origin: center + self.pan,
@@ -1124,7 +963,7 @@ impl Workbench {
                 &painter,
                 rect.min + vec2(21.0, 45.0),
                 Align2::LEFT_TOP,
-                "Live view · read-only",
+                "Live instance",
                 12.0,
                 MUTED,
             );
@@ -1266,6 +1105,7 @@ impl Workbench {
             }
         };
         let mut layers: [Vec<_>; 5] = std::array::from_fn(|_| Vec::new());
+        let mut buses = Vec::new();
         let wires = if drag.is_some() {
             crate::scene::Candidates::All(0..circuit.wires.len())
         } else {
@@ -1291,6 +1131,20 @@ impl Workbench {
             } else {
                 None
             };
+            let points = [view.at(wire.0), view.at(wire.1)];
+            let marker = if bus_widths && bits.is_some() {
+                net.as_ref().map(|net| {
+                    let index = buses.len();
+                    buses.push(bus_width::Segment {
+                        wire,
+                        points,
+                        net: net.index,
+                    });
+                    index
+                })
+            } else {
+                None
+            };
             let highlighted = highlighted_net.is_some()
                 && net.is_some_and(|net| Some(net.index) == highlighted_net);
             let layer = match signal {
@@ -1300,14 +1154,7 @@ impl Workbench {
                 Signal::Bits(_, _) => 3,
                 Signal::Conflict => 4,
             };
-            layers[layer].push((
-                selected,
-                highlighted,
-                point,
-                [view.at(wire.0), view.at(wire.1)],
-                signal,
-                bits,
-            ));
+            layers[layer].push((selected, highlighted, point, points, signal, bits, marker));
         };
         for index in wires {
             let wire = circuit.wires[index];
@@ -1328,23 +1175,39 @@ impl Workbench {
         if let Some((_, motion, transform)) = group_motion {
             motion.bridge_segments(transform, |point, wire| queue_wire(point, wire, false));
         }
+        let markers = bus_width::positions(&buses, clip);
         let width = (2.0 * view.zoom).clamp(1.3, 4.4);
         let bus_weight = width * BUS_WIRE_WEIGHT;
-        for (selected, highlighted, point, points, signal, bits) in layers.into_iter().flatten() {
-            let width = if thick_buses && bits.is_some() {
+        let wire_width = |bits: Option<u8>| {
+            if thick_buses && bits.is_some() {
                 bus_weight
             } else {
                 width
-            };
+            }
+        };
+        // Keep the entire highlight below the wire strokes so a segment
+        // cannot cover its neighbour's signal colour at a shared endpoint.
+        // This pass takes O(W) time for W queued segments and emits three
+        // shapes per highlighted segment, with O(1) auxiliary space.
+        if highlighted_net.is_some()
+            || !self.region.wires.is_empty()
+            || matches!(self.selected, Some(Selected::Wire(_)))
+        {
+            for &(selected, highlighted, _, points, _, bits, _) in layers.iter().flatten() {
+                if selected || highlighted {
+                    paint_wire_highlight(painter, points, wire_width(bits));
+                }
+            }
+        }
+        for (selected, highlighted, point, points, signal, bits, marker) in
+            layers.into_iter().flatten()
+        {
+            let width = wire_width(bits);
             let color = wire_color(point, signal);
-            if highlighted || selected {
-                paint::schematic_segment(
-                    painter,
-                    points,
-                    Stroke::new(width + 7.0, MINT.gamma_multiply(0.36)),
-                    thick_buses,
-                );
-            } else if let Some(gap) = crossing_gap(points, width) {
+            if !highlighted
+                && !selected
+                && let Some(gap) = crossing_gap(points, width)
+            {
                 paint::schematic_segment(
                     painter,
                     gap,
@@ -1358,8 +1221,10 @@ impl Workbench {
                 Stroke::new(if selected { width + 1.3 } else { width }, color),
                 thick_buses,
             );
-            if bus_widths && let Some(bits) = bits {
-                paint_bus_width(painter, points, bits, color);
+            if let (Some(index), Some(bits)) = (marker, bits)
+                && let Some(center) = markers[index]
+            {
+                bus_width::paint(painter, points, center, bits, color);
             }
         }
         if electrons
