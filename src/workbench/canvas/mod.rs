@@ -185,7 +185,7 @@ impl Workbench {
         let Some(Selected::Node(index)) = self.selected else {
             return None;
         };
-        let node = &self.circuit.nodes[index];
+        let node = &self.circuit().nodes[index];
         if node.kind != Kind::Rectangle {
             return None;
         }
@@ -255,7 +255,7 @@ impl Workbench {
             return (point, true);
         }
         if let Some(index) = self.hit_wire(view, pos) {
-            let wire = self.circuit.wires[index];
+            let wire = self.circuit().wires[index];
             let snapped = view.snap(pos);
             if wire.contains(snapped) {
                 return (snapped, true);
@@ -384,7 +384,7 @@ impl Workbench {
             }
             Tool::Place(kind) => {
                 let point = view.snap(pointer);
-                let name = placement_label(kind, self.circuit.nodes.iter());
+                let name = placement_label(kind, self.circuit().nodes.iter());
                 let mut node = if kind == Kind::Subcircuit {
                     let Some(definition) = self.placing_module.as_ref() else {
                         return;
@@ -396,7 +396,7 @@ impl Workbench {
                 node.rotation = self.placement_rotation;
                 node.realtime = kind == Kind::Clock;
                 self.edit(|circuit| circuit.nodes.push(node));
-                self.select(Some(Selected::Node(self.circuit.nodes.len() - 1)));
+                self.select(Some(Selected::Node(self.circuit().nodes.len() - 1)));
                 if !double {
                     self.change_tool(Tool::Select);
                 }
@@ -558,7 +558,7 @@ impl Workbench {
             .map(|resize| (resize.index, resize.corner))
             .or(handle);
         if let Some((index, [right, bottom])) = resize_handle {
-            let node = &self.circuit.nodes[index];
+            let node = &self.circuit().nodes[index];
             let corner = rectangle_corner(node, [right, bottom]);
             let anchor = rectangle_corner(node, [!right, !bottom]);
             ui.ctx()
@@ -574,7 +574,7 @@ impl Workbench {
             }
             if response.drag_stopped_by(PointerButton::Primary) {
                 let resize = self.gestures.rectangle_resize.take().unwrap();
-                let draft = resize.draft(&self.circuit.nodes[resize.index]);
+                let draft = resize.draft(&self.circuit().nodes[resize.index]);
                 self.edit_rectangle(resize.index, draft);
             }
         } else if response.dragged_by(PointerButton::Middle)
@@ -616,7 +616,7 @@ impl Workbench {
                     };
                     let motion = single_node
                         .is_none()
-                        .then(|| Motion::new(&self.circuit, &self.scene, &region));
+                        .then(|| Motion::new(self.circuit(), &self.scene, &region));
                     self.gestures.drag = Some(Drag {
                         press,
                         single_node,
@@ -883,7 +883,7 @@ impl Workbench {
                 .flatten()
                 // The hit is in the visible circuit, which is a definition
                 // in the frame that opens a subcircuit view.
-                .and_then(|index| self.circuit.nodes.get(index));
+                .and_then(|index| self.circuit().nodes.get(index));
             let dip_bit = control
                 .filter(|node| node.kind == Kind::DipSwitch)
                 .and_then(|node| paint::dip_bit_at(&view, node, pos));
@@ -904,7 +904,7 @@ impl Workbench {
                         if let Some((index, pin, point)) = hovered_pin {
                             let node = &self.visible_circuit().nodes[index];
                             ui.label(RichText::new(node.pin_name(&pin)).strong());
-                            if self.circuit.analog.is_some() {
+                            if self.circuit().analog.is_some() {
                                 ui.label(self.voltage_at(point));
                                 return;
                             }
@@ -1094,7 +1094,7 @@ impl Workbench {
         let wire_color = |point, signal| {
             if electrons && !self.electron_display.show_voltage {
                 DIM
-            } else if self.circuit.analog.is_some() {
+            } else if self.circuit().analog.is_some() {
                 self.sample
                     .analog
                     .as_ref()
@@ -1536,7 +1536,7 @@ impl Workbench {
     }
 
     fn canvas_controls_menu(&mut self, ui: &mut Ui) {
-        if self.circuit.analog.is_some() {
+        if self.circuit().analog.is_some() {
             self.analog_signal_display(ui);
             ui.separator();
         }
@@ -1561,7 +1561,7 @@ impl Workbench {
                 Stroke::new(1.0, BORDER),
                 StrokeKind::Inside,
             );
-            let analog = self.circuit.analog.is_some();
+            let analog = self.circuit().analog.is_some();
             let electrons = analog && self.electron_display.enabled;
             let entries: &[(f32, Color32, &str)] =
                 if electrons && self.electron_display.show_voltage {

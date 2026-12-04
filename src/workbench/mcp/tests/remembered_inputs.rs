@@ -29,7 +29,7 @@ fn banks() -> Session {
 fn startup_values(session: &Session) -> Vec<u64> {
     session
         .editor
-        .circuit
+        .circuit()
         .nodes
         .iter()
         .map(|node| node.initial)
@@ -51,7 +51,7 @@ fn a_mixed_input_batch_undoes_all_remembered_banks_together() {
     );
     assert_eq!(startup_values(&session), [7, 0, 6]);
     assert_eq!(set["set"][2]["value"]["value"], 5);
-    assert_eq!(session.editor.history.undo_len(), 1);
+    assert_eq!(session.editor.session.document().undo_len(), 1);
     let edited = session.editor.mcp_document();
     let undone = session.call("undo", json!({}));
     assert_eq!(undone["steps"], 1);
@@ -108,8 +108,8 @@ fn repeated_live_writes_still_propagate_when_saved_positions_return_to_start() {
 
     assert_eq!(session.editor.mcp_document(), before);
     assert!(!session.editor.dirty());
-    assert_eq!(session.editor.history.undo_len(), 0);
-    assert!(session.editor.history.can_redo());
+    assert_eq!(session.editor.session.document().undo_len(), 0);
+    assert!(session.editor.session.document().can_redo());
 
     assert!(
         session
@@ -123,7 +123,7 @@ fn repeated_live_writes_still_propagate_when_saved_positions_return_to_start() {
             .contains("does not fit")
     );
     assert_eq!(session.editor.mcp_document(), before);
-    assert!(session.editor.history.can_redo());
+    assert!(session.editor.session.document().can_redo());
     session.call("redo", json!({}));
     assert_eq!(startup_values(&session), [1, 0, 6]);
 }

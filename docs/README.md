@@ -27,6 +27,8 @@
 
 ## Measurements and design notes
 
+- [Topology and layout commands](mcp-diagram-roadmap.md) records the MCP experiments and acceptance checks.
+
 - [Performance](performance.md) records Alpha 5 solver and application benchmarks, matched baselines, and reproduction commands.
 - [CircuitJS1 waveform fidelity](circuitjs-fidelity.md) reproduces the switched RC and RL accuracy comparison.
 - [Paused editor profile](editor-performance.md) records native-window CPU and memory measurements.

@@ -20,6 +20,6 @@ pub mod subcircuit;
 mod symbol;
 pub mod terminal;
 
-pub use geometry::{GRID, Point, Wire};
+pub use geometry::{GRID, MAX_COORDINATE, Point, Wire};
 pub use signal::{DrivenLanes, MAX_BUS_WIDTH, NumberFormat, Signal, mask};
 pub use symbol::{Symbol, SymbolLayout};

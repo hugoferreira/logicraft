@@ -85,7 +85,7 @@ impl Workbench {
             SIGNAL_ROW_HEIGHT,
             |ui, row| {
                 let index = self.scene.signals[row];
-                let node = &self.circuit.nodes[index];
+                let node = &self.circuit().nodes[index];
                 let signal = self.signal(index);
                 let toggling = fast_clock(node, self.running);
                 let tint = if toggling { MINT } else { signal_color(signal) };
@@ -129,7 +129,7 @@ impl Workbench {
                     }
                 }
                 response.context_menu(|ui| {
-                    if self.circuit.nodes[index].can_float()
+                    if self.circuit().nodes[index].can_float()
                         && ui.button("Disconnect signal (Z)").clicked()
                     {
                         self.command(Command::SetInput(index, Signal::Z));

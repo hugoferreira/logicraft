@@ -182,7 +182,7 @@ impl Workbench {
             })
             .collect::<Result<_, _>>()?;
         let depth = a.get("depth").filter(|value| !value.is_null());
-        if self.circuit.analog.is_some() {
+        if self.circuit().analog.is_some() {
             if depth.is_some() {
                 return Err("`depth` applies to the digital scope.".into());
             }
@@ -213,7 +213,7 @@ impl Workbench {
             "open": self.analysis == Some(Analysis::Timing),
             "channels": sample_current.then(|| self.scope_channels()),
             "sample_current": sample_current,
-            "note": if self.circuit.analog.is_some() {
+            "note": if self.circuit().analog.is_some() {
                 "Analog traces record while the scope is open."
             } else {
                 "The digital scope records inputs, outputs and clocks, plus added nets, while it is open."
@@ -313,8 +313,8 @@ impl Workbench {
             if field("at").is_some() || field("minus").is_some() {
                 return Err("Choose a component current or a voltage for each trace.".into());
             }
-            let index = node_index(index, self.circuit.nodes.len())?;
-            let node = &self.circuit.nodes[index];
+            let index = node_index(index, self.circuit().nodes.len())?;
+            let node = &self.circuit().nodes[index];
             let Kind::Analog(part) = node.kind else {
                 return Err(format!("component {index} is not an analog part"));
             };

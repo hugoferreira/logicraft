@@ -1,9 +1,9 @@
 //! Undo and redo for circuit edits.
-use crate::circuit::{Circuit, CircuitEdit, EditPositions};
+use logicraft_circuit::circuit::{Circuit, CircuitEdit, EditPositions};
 use std::collections::VecDeque;
 use std::rc::Rc;
 
-use super::subcircuits::DefinitionRevision;
+use crate::DefinitionRevision;
 
 const UNDO_LIMIT: usize = 100;
 
@@ -12,7 +12,7 @@ struct Entry {
     revisions: Option<Rc<[DefinitionRevision]>>,
 }
 
-pub(super) struct Step {
+pub struct EditEffects {
     pub positions: EditPositions,
     pub wires_changed: bool,
     pub revisions: Option<Rc<[DefinitionRevision]>>,
@@ -33,21 +33,28 @@ impl History {
         !self.redo.is_empty()
     }
 
-    #[cfg(test)]
     pub(super) fn undo_len(&self) -> usize {
         self.undo.len()
     }
 
-    pub(super) fn record(&mut self, edit: CircuitEdit, revisions: Vec<DefinitionRevision>) {
+    pub(super) fn record(
+        &mut self,
+        edit: CircuitEdit,
+        revisions: Vec<DefinitionRevision>,
+    ) -> Option<Rc<[DefinitionRevision]>> {
         if self.undo.len() == UNDO_LIMIT {
             self.undo.pop_front();
         }
-        let revisions = (!revisions.is_empty()).then(|| Rc::from(revisions));
-        self.undo.push_back(Entry { edit, revisions });
+        let revisions: Option<Rc<[_]>> = (!revisions.is_empty()).then(|| Rc::from(revisions));
+        self.undo.push_back(Entry {
+            edit,
+            revisions: revisions.clone(),
+        });
         self.redo.clear();
+        revisions
     }
 
-    pub(super) fn step(&mut self, circuit: &mut Circuit, redo: bool) -> Option<Step> {
+    pub(super) fn step(&mut self, circuit: &mut Circuit, redo: bool) -> Option<EditEffects> {
         let (source, destination) = if redo {
             (&mut self.redo, &mut self.undo)
         } else {
@@ -61,7 +68,7 @@ impl History {
             edit: inverse,
             revisions: revisions.clone(),
         });
-        Some(Step {
+        Some(EditEffects {
             positions,
             wires_changed,
             revisions,

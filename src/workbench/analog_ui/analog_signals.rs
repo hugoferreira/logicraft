@@ -173,7 +173,7 @@ impl Workbench {
     }
 
     pub(super) fn analog_signal_list(&mut self, ui: &mut Ui) {
-        let revision = self.runtime.revision();
+        let revision = self.session.runtime().revision();
         let live = self.sample.analog.clone();
         let nets = live.as_ref().map(|sample| sample.voltage_nodes());
         if !self
@@ -182,7 +182,7 @@ impl Workbench {
             .as_ref()
             .is_some_and(|cache| cache.matches(revision, nets))
         {
-            self.analog_signals.cache = Some(Catalog::new(revision, nets.cloned(), &self.circuit));
+            self.analog_signals.cache = Some(Catalog::new(revision, nets.cloned(), self.circuit()));
         }
         ui.add(
             egui::TextEdit::singleline(&mut self.analog_signals.query)
@@ -244,7 +244,7 @@ impl Workbench {
                                     TraceTarget::Voltage(point)
                                     | TraceTarget::VoltageBetween(point, _) => Some(point),
                                     TraceTarget::Current(index) => {
-                                        self.circuit.nodes.get(index).map(|node| node.pos)
+                                        self.circuit().nodes.get(index).map(|node| node.pos)
                                     }
                                 };
                             }

@@ -1,5 +1,8 @@
 pub const GRID: i32 = 20;
 
+/// Largest absolute coordinate supported by schematic edits and native files.
+pub const MAX_COORDINATE: i64 = 10_000_000;
+
 #[derive(Clone, Copy, Debug, Default, Eq, Hash, Ord, PartialEq, PartialOrd)]
 pub struct Point(pub i32, pub i32);
 

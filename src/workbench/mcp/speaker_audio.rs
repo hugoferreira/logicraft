@@ -16,7 +16,7 @@ impl Workbench {
             .get("enabled")
             .and_then(Value::as_bool)
             .ok_or("enabled must be a boolean")?;
-        self.runtime.set_audio_capture(enabled);
+        self.session.set_audio_capture(enabled);
         if !self.settle() {
             return Err(
                 "The simulation worker has not applied the audio capture change yet.".into(),
@@ -30,7 +30,7 @@ impl Workbench {
         if !path.is_absolute() {
             return Err("path must be absolute".into());
         }
-        let wav = self.runtime.audio_monitor().recent_wav().ok_or(
+        let wav = self.session.runtime().audio_monitor().recent_wav().ok_or(
             "No recent speaker audio is available. Run a circuit with a speaker. In a session without a window, enable set_audio_capture first.",
         )?;
         write_export(path, |file| file.write_all(&wav))

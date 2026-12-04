@@ -85,13 +85,10 @@ impl ExpandedCircuit {
                 self.links
                     .push(((scope, node.pos), (scope, node.transform(Point(GRID, 0)))));
             }
-            if node.kind == Kind::Tunnel {
-                let name = node.label.trim();
-                if !name.is_empty()
-                    && let Some(previous) = tunnels.insert(name, node.pos)
-                {
-                    self.links.push(((scope, previous), (scope, node.pos)));
-                }
+            if let Some(name) = node.tunnel_name()
+                && let Some(previous) = tunnels.insert(name, node.pos)
+            {
+                self.links.push(((scope, previous), (scope, node.pos)));
             }
             if !node.module_usable() {
                 continue;

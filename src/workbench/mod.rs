@@ -3,7 +3,7 @@ use crate::audio::AudioStatus;
 use crate::bus::Splitter;
 use crate::chips;
 use crate::circuit::{
-    ButtonMode, Circuit, CircuitEdit, GRID, Kind, Node, NumberFormat, Point, RECTANGLE_SIZE,
+    ButtonMode, Circuit, GRID, Kind, Node, NumberFormat, Point, RECTANGLE_SIZE,
     Signal, mask, number,
 };
 use crate::examples::Example;
@@ -15,7 +15,7 @@ use crate::render::paint::{
 };
 use crate::rom::RomImage;
 use crate::runtime::{
-    Command, DEFAULT_DIGITAL_KERNEL, MAX_SAMPLE_RATE_HZ, Runtime, SAMPLE_INTERVAL, SimulationFrame,
+    Command, DEFAULT_DIGITAL_KERNEL, MAX_SAMPLE_RATE_HZ, SAMPLE_INTERVAL, SimulationFrame,
     TruthTask,
 };
 use crate::scene::{Scene, world_pos};
@@ -34,14 +34,17 @@ use eframe::egui::{
     PointerButton, Pos2, Rect, Response, RichText, Sense, Stroke, StrokeKind, Ui, Vec2, pos2, vec2,
 };
 use logicraft_formats::example_catalog::Library as ExampleLibrary;
-use std::cell::{Cell, RefCell};
+use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 use std::rc::Rc;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
+use logicraft_schematic::{lint, routing};
+
 mod analysis;
+mod arrange;
 mod app;
 use analysis::{Analysis, csv_writer};
 
@@ -57,14 +60,12 @@ mod document;
 use document::Action;
 
 mod example_browser;
-mod history;
-use history::History;
+use logicraft_session::{EditEffects, Session};
 
 mod inspector;
 use inspector::{clock_controls, fast_clock, toggling_label};
 
 mod library;
-mod lint;
 
 mod keycapture;
 pub mod mcp;
@@ -314,10 +315,7 @@ struct ScopeNetPoints {
 pub struct Workbench {
     electron_display: analog_ui::ElectronDisplay,
     analog_flow_sampling: bool,
-    circuit: Circuit,
-    saved: Circuit,
-    dirty_cache: Cell<Option<bool>>,
-    runtime: Runtime,
+    session: Session,
     sample: Arc<SimulationFrame>,
     title: String,
     example: Option<Example>,
@@ -338,9 +336,6 @@ pub struct Workbench {
     subcircuit_library: subcircuit_library::Library,
     editing_definition: bool,
     last_definition_id: u64,
-    /// Definition replacements recorded by edits within this draft, in edit
-    /// order. Applying the draft selects the replacements it still contains.
-    definition_revisions: Vec<subcircuits::DefinitionRevision>,
     placement_rotation: u8,
     wire_start: Option<Point>,
     wire_flip: bool,
@@ -350,7 +345,6 @@ pub struct Workbench {
     pan: Vec2,
     zoom: f32,
     fit: bool,
-    history: History,
     table: Option<Result<TruthTable, &'static str>>,
     truth_task: TruthTask,
     analysis: Option<Analysis>,
@@ -428,6 +422,10 @@ impl SimulationRate {
 }
 
 impl Workbench {
+    fn circuit(&self) -> &Circuit {
+        self.session.circuit()
+    }
+
     pub fn new(ctx: &Context, screenshot: Option<PathBuf>, file: Option<PathBuf>) -> Self {
         let audio = screenshot.is_none();
         Self::with_audio(ctx, screenshot, file, audio)
@@ -459,27 +457,33 @@ impl Workbench {
         file: Option<PathBuf>,
         audio: bool,
     ) -> Self {
-        configure(ctx);
-        let example = Example::HalfAdder;
-        let circuit = example.circuit();
+        let circuit = Example::HalfAdder.circuit();
         #[cfg(not(test))]
-        let runtime = {
+        let session = {
             let repaint = ctx.clone();
-            Runtime::spawn(circuit.clone(), audio, move || repaint.request_repaint())
+            Session::spawn(circuit, audio, move || repaint.request_repaint())
         };
         #[cfg(test)]
-        let runtime = {
+        let session = {
             let _ = audio;
-            Runtime::manual(circuit.clone())
+            Session::manual(circuit)
         };
-        let sample = runtime.sample().unwrap_or_default();
-        let scene = Scene::new(&circuit);
+        Self::with_session(ctx, screenshot, file, session)
+    }
+
+    pub(crate) fn with_session(
+        ctx: &Context,
+        screenshot: Option<PathBuf>,
+        file: Option<PathBuf>,
+        session: Session,
+    ) -> Self {
+        configure(ctx);
+        let example = Example::HalfAdder;
+        let sample = session.runtime().sample().unwrap_or_default();
+        let scene = Scene::new(session.circuit());
         let mut editor = Self {
-            runtime,
+            session,
             sample,
-            saved: circuit.clone(),
-            dirty_cache: Cell::new(Some(false)),
-            circuit,
             title: example.title().into(),
             example: Some(example),
             path: None,
@@ -498,7 +502,6 @@ impl Workbench {
             subcircuit_library: subcircuit_library::Library::default(),
             editing_definition: false,
             last_definition_id: 0,
-            definition_revisions: Vec::new(),
             placement_rotation: 0,
             wire_start: None,
             wire_flip: false,
@@ -508,7 +511,6 @@ impl Workbench {
             pan: Vec2::ZERO,
             zoom: canvas::DEFAULT_ZOOM,
             fit: true,
-            history: History::default(),
             table: None,
             truth_task: TruthTask::default(),
             analysis: None,
@@ -576,72 +578,79 @@ impl Workbench {
     ) {
         self.release_keyboard();
         self.release_control();
-        let previous = self.circuit.clone();
-        action(&mut self.circuit);
-        // A pin or a wire end that the edit put on a wire connects to it.
-        self.circuit.join_new_contacts_tracking(&previous, appended_at);
-        if let Some(edit) = CircuitEdit::between(previous, &self.circuit) {
-            self.finish_edit(edit, preview, revisions);
+        if let Some(effects) = self.session.edit(action, appended_at, revisions) {
+            self.finish_edit_view(effects, preview);
         }
+    }
+
+    fn apply_document_draft(&mut self, circuit: Circuit, revision: Option<&str>) -> Result<(), &'static str> {
+        self.release_keyboard();
+        self.release_control();
+        if let Some(effects) = self.session.apply_draft(revision, circuit)? {
+            self.finish_edit_view(effects, None);
+        }
+        Ok(())
+    }
+
+    fn finish_edit_view(&mut self, effects: EditEffects, preview: Option<Arc<SimulationFrame>>) {
+        let revisions = effects.revisions.as_deref().unwrap_or_default();
+        self.reconcile_module_tabs(effects.positions, effects.wires_changed, revisions);
+        self.reconcile_definition_tabs(revisions);
+        self.reset_after_rebuild(false, preview);
     }
 
     fn edit_node(&mut self, index: usize, replacement: Node) {
         self.edit(|circuit| circuit.set_node(index, replacement));
     }
 
-    fn finish_edit(
-        &mut self,
-        edit: CircuitEdit,
-        preview: Option<Arc<SimulationFrame>>,
-        revisions: Vec<subcircuits::DefinitionRevision>,
-    ) {
-        self.reconcile_module_tabs(
-            edit.node_positions(self.circuit.nodes.len()),
-            edit.changes_wires(),
-            &revisions,
-        );
-        self.reconcile_definition_tabs(&revisions);
-        self.rebuild(true, preview);
-        self.record_edit(edit, revisions);
-    }
-
     fn edit_rectangle(&mut self, index: usize, draft: Node) {
-        let original = &self.circuit.nodes[index];
+        let original = &self.circuit().nodes[index];
         if original == &draft {
             return;
         }
         let geometry_changed = original.pos != draft.pos
             || original.dimensions != draft.dimensions
             || original.label != draft.label;
-        self.command(Command::UpdateRectangle(index, Box::new(draft.clone())));
-        let previous = std::mem::replace(&mut self.circuit.nodes[index], draft);
+        self.session.replace_rectangle(index, draft);
+        self.sample_manual_update();
         if geometry_changed {
-            self.scene = Scene::new(&self.circuit);
+            self.scene = Scene::new(self.circuit());
         }
-        self.record_edit(CircuitEdit::node(index, previous), Vec::new());
     }
 
-    fn record_edit(&mut self, edit: CircuitEdit, revisions: Vec<subcircuits::DefinitionRevision>) {
-        self.dirty_cache.set(None);
-        self.history.record(edit, revisions);
-    }
-
+    #[cfg(test)]
     fn rebuild(&mut self, preserve: bool, preview: Option<Arc<SimulationFrame>>) {
+        self.rebuild_simulation(Command::Replace { circuit: self.circuit().clone(), preserve }, preview);
+    }
+
+    fn restart_simulation(&mut self) {
+        self.rebuild_simulation(Command::Restart, None);
+        self.sync_scope_trigger();
+    }
+
+    fn rebuild_simulation(&mut self, command: Command, preview: Option<Arc<SimulationFrame>>) {
+        self.reset_after_rebuild(matches!(command, Command::Restart), preview);
+        self.command(command);
+    }
+
+    fn reset_after_rebuild(&mut self, restarted: bool, preview: Option<Arc<SimulationFrame>>) {
         self.live_input = None;
         self.release_keyboard();
         self.release_control();
         self.matrix_textures.get_mut().clear();
         self.gestures = Gestures::default();
         self.electron_display.reset();
-        self.scene = Scene::new(&self.circuit);
+        self.scene = Scene::new(self.circuit());
         self.sample = preview.unwrap_or_default();
-        self.timing_view = TimingView::default();
-        self.analog_timing_view = scope::ScopeView::default();
+        self.sample_manual_update();
+        if restarted {
+            self.timing_view.channels_changed();
+            self.analog_timing_view.channels_changed();
+        } else {
+            self.timing_view = TimingView::default();
+            self.analog_timing_view = scope::ScopeView::default();
+        }
         self.model_curve_request = None;
-        self.command(Command::Replace {
-            circuit: self.circuit.clone(),
-            preserve,
-        });
         self.conflict_cursor = None;
         self.rate = SimulationRate::default();
         self.table = None;
@@ -650,28 +659,15 @@ impl Workbench {
     fn undo(&mut self, reverse: bool) {
         self.release_keyboard();
         self.release_control();
-        if let Some(history::Step {
-            positions,
-            wires_changed,
-            revisions,
-        }) = self.history.step(&mut self.circuit, reverse)
+        if let Some(EditEffects { positions, wires_changed, revisions }) =
+            self.session.step_history(reverse, self.editing_definition)
         {
             let revisions = revisions.as_deref().unwrap_or_default();
-            if self.editing_definition {
-                self.definition_revisions.extend(revisions.iter().map(|(before, after)| {
-                    if reverse {
-                        (before.clone(), after.clone())
-                    } else {
-                        (after.clone(), before.clone())
-                    }
-                }));
-            }
-            self.dirty_cache.set(None);
             self.reconcile_module_tabs(positions, wires_changed, revisions);
             self.reconcile_definition_tabs(revisions);
             self.select(None);
             self.wire_start = None;
-            self.rebuild(false, None);
+            self.reset_after_rebuild(false, None);
         }
     }
 
@@ -699,7 +695,7 @@ impl Workbench {
 
     fn update_analog_flow_sampling(&mut self, wire_hovered: bool) {
         let wanted =
-            self.circuit.analog.is_some() && (wire_hovered || self.electron_display.enabled);
+            self.circuit().analog.is_some() && (wire_hovered || self.electron_display.enabled);
         if self.analog_flow_sampling != wanted {
             self.analog_flow_sampling = wanted;
             self.command(Command::ShowAnalogFlow(wanted));
@@ -708,7 +704,7 @@ impl Workbench {
 
     fn wire_tooltip(&self, ui: &mut Ui, wire: crate::circuit::Wire, view: &View, pointer: Pos2) {
         let point = wire.0;
-        if self.circuit.analog.is_some() {
+        if self.circuit().analog.is_some() {
             use egui::{Label, TextWrapMode};
             let start = world_pos(wire.0);
             let end = world_pos(wire.1);
@@ -739,7 +735,7 @@ impl Workbench {
                     }
                     None if voltage.is_some()
                         && self.analog_flow_sampling
-                        && self.runtime.is_current(&self.sample) =>
+                        && self.session.runtime().is_current(&self.sample) =>
                     {
                         Some("This segment has no unique current.")
                     }
@@ -866,13 +862,13 @@ impl Workbench {
     // scans the topology and stores one point per visible net.
     fn prepare_conflict_scope(&mut self) -> Option<usize> {
         let scope = self.view_scope()?;
-        let revision = self.runtime.revision();
+        let revision = self.session.runtime().revision();
         if self
             .scope_net_points
             .as_ref()
             .is_none_or(|index| index.scope != scope || index.revision != revision)
         {
-            if !self.runtime.is_current(&self.sample) {
+            if !self.session.runtime().is_current(&self.sample) {
                 return None;
             }
             self.scope_net_points = Some(ScopeNetPoints {
@@ -987,10 +983,10 @@ impl Workbench {
         match self.selected.take() {
             Some(Selected::Node(i)) => {
                 let timing_column = self.scene.timing.binary_search(&i).ok();
-                let preview = self.circuit.analog.is_none().then(|| {
+                let preview = self.circuit().analog.is_none().then(|| {
                     Arc::new(
                         self.sample
-                            .without_node(i, self.circuit.nodes.len(), timing_column),
+                            .without_node(i, self.circuit().nodes.len(), timing_column),
                     )
                 });
                 self.edit_with_preview(preview, |c| {
@@ -1029,29 +1025,33 @@ impl Workbench {
     fn signal(&self, index: usize) -> Signal {
         self.sample
             .signals
-            .read_node(index, &self.circuit.nodes[index])
+            .read_node(index, &self.circuit().nodes[index])
     }
     fn sample_simulation(&mut self) {
-        if let Some(sample) = self.runtime.sample() {
+        if let Some(sample) = self.session.runtime().sample() {
             self.sample = sample;
         }
     }
 
     /// Keeps the worker's trigger in step with the active scope's settings.
     fn sync_scope_trigger(&mut self) {
-        let trigger = if self.circuit.analog.is_some() {
+        let trigger = if self.circuit().analog.is_some() {
             self.analog_timing_view.worker_trigger()
         } else {
             self.timing_view.worker_trigger()
         };
         if trigger != self.worker_trigger {
             self.worker_trigger = trigger;
-            self.runtime.send(Command::SetTrigger(trigger));
+            self.session.send(Command::SetTrigger(trigger));
         }
     }
 
     fn command(&mut self, command: Command) {
-        self.runtime.send(command);
+        self.session.send(command);
+        self.sample_manual_update();
+    }
+
+    fn sample_manual_update(&mut self) {
         #[cfg(test)]
         self.sample_simulation();
     }
@@ -1252,31 +1252,14 @@ impl Workbench {
     /// For W writes to B distinct remembered banks, expected time is O(W)
     /// and auxiliary space is O(B), excluding the ordered runtime commands.
     fn set_live_inputs(&mut self, writes: &[(usize, Signal)]) {
-        let mut previous = HashMap::new();
-        for &(index, signal) in writes {
-            let node = &mut self.circuit.nodes[index];
-            if node.kind == Kind::DipSwitch
-                && node.remember_dip
-                && let Signal::Bits(value, _) = signal
-                && value != node.initial
+        self.session.set_inputs(writes, |index, value| {
+            if matches!(self.selected, Some(Selected::Node(selected)) if selected == index)
+                && let Some(fields) = &mut self.property
             {
-                previous.entry(index).or_insert(node.initial);
-                node.initial = value;
-                if matches!(self.selected, Some(Selected::Node(selected)) if selected == index)
-                    && let Some(fields) = &mut self.property
-                {
-                    fields.value = format!("0x{value:X}");
-                }
+                fields.value = format!("0x{value:X}");
             }
-            self.command(Command::SetInput(index, signal));
-        }
-        let changed: Vec<_> = previous
-            .into_iter()
-            .filter(|&(index, initial)| self.circuit.nodes[index].initial != initial)
-            .collect();
-        if !changed.is_empty() {
-            self.record_edit(CircuitEdit::initial_values(changed), Vec::new());
-        }
+        });
+        self.sample_manual_update();
     }
 
     /// Queues one toggle. For an instance path of length D, passing the path to
@@ -1290,7 +1273,7 @@ impl Workbench {
             });
             return;
         }
-        let node = &self.circuit.nodes[index];
+        let node = &self.circuit().nodes[index];
         if node.kind == Kind::DipSwitch && node.remember_dip {
             let value = (node.initial ^ (1 << bit)) & mask(node.bits);
             self.set_live_input(index, Signal::Bits(value, node.bits));
@@ -1302,11 +1285,12 @@ impl Workbench {
     fn step(&mut self) {
         self.running = false;
         self.rate = SimulationRate::default();
-        self.command(Command::Step);
+        self.session.step();
+        self.sample_manual_update();
     }
 
     fn root_clock_command(&self, index: usize) -> Result<Command, &'static str> {
-        if self.circuit.nodes[index].bits != 1 {
+        if self.circuit().nodes[index].bits != 1 {
             return Err("A clock must be one bit wide to pulse.");
         }
         Ok(Command::Pulse(index))
@@ -1387,7 +1371,7 @@ impl Workbench {
 
     #[cfg(test)]
     fn advance_clocks(&mut self, now: f64) -> Option<f64> {
-        let delay = self.runtime.advance(now);
+        let delay = self.session.runtime_mut().advance(now);
         self.sample_simulation();
         delay
     }
@@ -1429,7 +1413,7 @@ impl Workbench {
         }
         if command && on(Key::N) {
             self.action(
-                if self.circuit.analog.is_some() {
+                if self.circuit().analog.is_some() {
                     Action::NewAnalog
                 } else {
                     Action::New
@@ -1535,7 +1519,7 @@ impl Workbench {
         if editable && on(Key::F6) {
             self.set_analysis(Analysis::Timing);
         }
-        if self.circuit.analog.is_none() && on(Key::F9) {
+        if self.circuit().analog.is_none() && on(Key::F9) {
             self.set_analysis(Analysis::Truth);
         }
         if on(Key::Space) {

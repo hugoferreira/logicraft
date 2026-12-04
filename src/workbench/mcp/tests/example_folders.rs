@@ -27,7 +27,7 @@ fn digital_folder_matches_the_window_and_open_requires_discard_consent() {
     );
     files.write("examples/74xx/hexCounter.dig", EMPTY_DIGITAL_CIRCUIT);
     let mut session = Session::new();
-    let initial = session.editor.circuit.clone();
+    let initial = session.editor.circuit().clone();
     let selected = select(&mut session, DIGITAL, files.path());
     assert_eq!(
         selected,
@@ -35,8 +35,8 @@ fn digital_folder_matches_the_window_and_open_requires_discard_consent() {
     );
     let window_catalog = session.editor.example_browser.catalog().unwrap();
     assert_eq!(window_catalog.entries[0].display_title, "Half adder");
-    assert_eq!(session.editor.circuit, initial);
-    assert_eq!(session.editor.history.undo_len(), 0);
+    assert_eq!(*session.editor.circuit(), initial);
+    assert_eq!(session.editor.session.document().undo_len(), 0);
 
     let results = session.call(
         "list_examples",
@@ -61,7 +61,7 @@ fn digital_folder_matches_the_window_and_open_requires_discard_consent() {
     assert_eq!(opened["domain"], "digital");
     assert_eq!(opened["unsaved_changes"], false);
     assert!(opened["path"].is_null());
-    assert_eq!(session.editor.history.undo_len(), 0);
+    assert_eq!(session.editor.session.document().undo_len(), 0);
 }
 
 #[test]
@@ -130,10 +130,10 @@ fn replacing_a_folder_rejects_stale_ids_and_preserves_the_other_library() {
         .choose_folder(&files.path().join("digital-two"))
         .unwrap();
     assert_eq!(list(&mut session, CIRCUIT_JS), other_library);
-    let initial = session.editor.circuit.clone();
+    let initial = session.editor.circuit().clone();
     let error = session.error("open_example", json!({"id": old_id}));
     assert!(error.contains("library has changed"), "{error}");
-    assert_eq!(session.editor.circuit, initial);
+    assert_eq!(*session.editor.circuit(), initial);
     let entry = &list(&mut session, DIGITAL)["examples"][0];
     assert_ne!(entry["id"], old_id);
     assert_eq!(
@@ -153,7 +153,7 @@ fn switching_folders_during_save_confirmation_does_not_replace_the_document() {
         "add_components",
         json!({"components": [{"kind": "input", "at": [500, 0]}]}),
     );
-    let dirty_circuit = session.editor.circuit.clone();
+    let dirty_circuit = session.editor.circuit().clone();
     session.editor.action(
         Action::InstalledExample {
             library: ExampleLibrary::Digital,
@@ -182,9 +182,9 @@ fn switching_folders_during_save_confirmation_does_not_replace_the_document() {
         .take()
         .expect("save confirmation still refers to the example selected in the window");
     session.editor.perform(pending, &session.ctx);
-    assert_eq!(session.editor.circuit, dirty_circuit);
+    assert_eq!(*session.editor.circuit(), dirty_circuit);
     assert!(session.editor.dirty());
-    assert_eq!(session.editor.history.undo_len(), 1);
+    assert_eq!(session.editor.session.document().undo_len(), 1);
     assert!(
         session
             .editor

@@ -40,7 +40,7 @@ const LAST_OFFSET_INVERTED_PINS: u64 = 1;
 pub const EXTENSION: &str = "logicraft";
 /// Largest document, in bytes, that a reader accepts.
 pub const MAX_FILE_BYTES: u64 = 64 << 20;
-pub const MAX_COORDINATE: i64 = 10_000_000;
+pub use logicraft_circuit::MAX_COORDINATE;
 /// Integers above this value are written as hexadecimal strings, because
 /// other JSON tools read numbers as IEEE doubles.
 const MAX_SAFE_INTEGER: u64 = (1 << 53) - 1;

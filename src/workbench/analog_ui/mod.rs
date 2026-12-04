@@ -310,7 +310,7 @@ impl Workbench {
                     warning(ui, error);
                 }
                 match self.selected {
-                    Some(Selected::Node(index)) => match self.circuit.nodes[index].kind {
+                    Some(Selected::Node(index)) => match self.circuit().nodes[index].kind {
                         Kind::Analog(part) => self.analog_node_inspector(ui, index, part),
                         _ => self.node_inspector(ui, index),
                     },
@@ -324,7 +324,7 @@ impl Workbench {
     /// The Inspector of an analog part. Its sections follow the order of the
     /// digital Inspector: header, properties, model groups, live readings.
     fn analog_node_inspector(&mut self, ui: &mut Ui, index: usize, part: AnalogPart) {
-        let original = self.circuit.nodes[index].clone();
+        let original = self.circuit().nodes[index].clone();
         let mut draft = original.clone();
         let mut fields = self.take_property_draft(index);
         inspector::node_header(
@@ -525,7 +525,7 @@ impl Workbench {
         if part == AnalogPart::CrtDisplay {
             let pixel_ns = 1000.0 / draft.analog.extra(2);
             if self
-                .circuit
+                .circuit()
                 .analog
                 .is_some_and(|settings| f64::from(settings.step_ns) > pixel_ns)
             {
@@ -548,7 +548,7 @@ impl Workbench {
                 TEXT,
             );
             if self
-                .circuit
+                .circuit()
                 .analog
                 .is_some_and(|settings| delay_ns < f64::from(settings.step_ns))
             {

@@ -31,6 +31,7 @@ Results go to `evals/results/<time>-<model>/`, which Git ignores. Each trial fol
 ## Recorded experiments
 
 [Reversible counter](experiments/reversible-counter/README.md) records a full MCP build, lint and repair passes, a triggered scope capture, and a review of the tool schema and bus labels.
+[Author routing](experiments/author-routing/README.md) compares automatic layouts and records a four-bit carry repair.
 
 ## Replay a trial and make a GIF
 
@@ -110,6 +111,7 @@ Size is the component count of the reference solution or of the given circuit. A
 | `analyse-6502` | digital | analyse | 3 | 37 | A subroutine address and the RAM byte it changes |
 | `fix-half-adder` | digital | repair | 1 | 6 | Truth table, same parts |
 | `fix-adder-subtractor` | digital | repair | 3 | 38 | All 512 rows, no added parts |
+| `fix-ripple-carry` | digital | repair | 3 | 34 | All 512 rows, same component kinds and counts |
 | `build-divider` | analog | build | 1 | 5 | DC voltage at a probe |
 | `build-inverting-amplifier` | analog | build | 2 | 7 | Output of an op-amp stage with gain −4.7 |
 | `build-regulated-supply` | analog | build | 3 | 11 | Level and ripple of a rectified, Zener-regulated output over time |

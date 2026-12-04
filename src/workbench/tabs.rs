@@ -158,11 +158,15 @@ impl Workbench {
         self.circuit_in_tab(self.active_tab())
     }
 
+    pub(super) fn instance_path_in_tab(&self, tab: usize) -> &[usize] {
+        self.tabs.entries[tab].target.as_ref().map_or(&[], |view| &view.path)
+    }
+
     pub(super) fn circuit_in_tab(&self, tab: usize) -> &Circuit {
         self.tabs.entries[tab]
             .target
             .as_ref()
-            .map_or(&self.circuit, |view| &view.module.circuit)
+            .map_or(self.circuit(), |view| &view.module.circuit)
     }
 
     // O(T * D) time for T tabs and maximum instance path depth D, with O(1) auxiliary space.
@@ -325,7 +329,7 @@ impl Workbench {
     // O(D) time and O(1) space for an instance path of depth D.
     fn subcircuit_edit(&self) -> Option<SubcircuitEdit<'_>> {
         let view = self.module_view()?;
-        let mut owner = &self.circuit;
+        let mut owner = self.circuit();
         let mut file = None;
         for &index in &view.path {
             let module = owner.nodes.get(index)?.module.as_ref()?;
@@ -364,7 +368,7 @@ impl Workbench {
     /// outermost first. Empty in the view of the circuit.
     pub(super) fn module_view_trail(&self) -> Vec<&str> {
         let mut trail = Vec::new();
-        let mut owner = &self.circuit;
+        let mut owner = self.circuit();
         for &index in self.module_view().map_or(&[][..], |view| &view.path) {
             let Some(node) = owner.nodes.get(index) else {
                 break;
@@ -406,7 +410,7 @@ impl Workbench {
         wires_changed: bool,
         revisions: &[DefinitionRevision],
     ) {
-        let after = &self.circuit;
+        let after = self.session.document().circuit();
         let active_id = self.tabs.entries[self.tabs.active].view.id;
         let mut active_revised = false;
         let mut scenes = BTreeMap::new();
@@ -578,7 +582,7 @@ impl Workbench {
                                 "Show automatic names on digital gates, clocks and speakers.",
                             );
                             ui.separator();
-                            if self.circuit.analog.is_some() {
+                            if self.circuit().analog.is_some() {
                                 self.analog_signal_display(ui);
                             } else {
                                 ui.checkbox(&mut self.panels.thick_bus_wires, "Thicker bus wires");

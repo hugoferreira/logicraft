@@ -47,14 +47,14 @@ impl Workbench {
             match item.split_once('=') {
                 Some(("node", text)) => {
                     if let Some(index) =
-                        index(text).filter(|&index| index < self.circuit.nodes.len())
+                        index(text).filter(|&index| index < self.circuit().nodes.len())
                     {
                         self.select(Some(Selected::Node(index)));
                     }
                 }
                 Some(("wire", text)) => {
                     if let Some(index) =
-                        index(text).filter(|&index| index < self.circuit.wires.len())
+                        index(text).filter(|&index| index < self.circuit().wires.len())
                     {
                         self.select(Some(Selected::Wire(index)));
                     }
@@ -62,10 +62,10 @@ impl Workbench {
                 _ if item == "signals" => self.signals_tab = true,
                 _ if item == "measure" => {
                     self.set_analysis_mode(Some(Analysis::Timing));
-                    if self.circuit.analog.is_some() {
+                    if self.circuit().analog.is_some() {
                         self.analog_timing_view.show_measurements();
                         if let Some(Selected::Node(index)) = self.selected {
-                            let node = self.circuit.nodes[index].clone();
+                            let node = self.circuit().nodes[index].clone();
                             for (pin, point) in node.positioned_pins() {
                                 let name = format!("{} {}", node.display_label(), pin.name);
                                 self.trace_analog(AnalogTraceTarget::Voltage(point), name);

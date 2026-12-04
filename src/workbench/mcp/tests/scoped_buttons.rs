@@ -94,7 +94,7 @@ fn mcp_press_preserves_live_button_state_per_instance() {
     let released = session.call("press", json!({"component": 0, "action": "release"}));
     assert_eq!(released["value"]["value"], 0);
     assert_eq!(session.editor.mcp_document(), document);
-    assert_eq!(session.editor.history.undo_len(), 0);
+    assert_eq!(session.editor.session.document().undo_len(), 0);
     assert!(!session.editor.dirty());
 }
 
@@ -149,6 +149,6 @@ fn canvas_releases_a_held_button_in_its_original_instance_when_switching_tabs() 
     assert_button(&mut session, 0, 0);
     open_buttons(&mut session, 0);
     assert_button(&mut session, 0, 0);
-    assert_eq!(session.editor.history.undo_len(), 0);
+    assert_eq!(session.editor.session.document().undo_len(), 0);
     assert!(!session.editor.dirty());
 }

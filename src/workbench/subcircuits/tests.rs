@@ -102,21 +102,21 @@ fn shared_definition_edits_keep_wiring_and_per_instance_values() {
     workbench.load(root.clone(), "Top".into(), None);
     workbench.open_definition_editor(&ctx, definition).unwrap();
     let editor = &mut workbench.definition_tabs.active_mut().unwrap().editor;
-    let mut value = editor.circuit.nodes[0].clone();
+    let mut value = editor.circuit().nodes[0].clone();
     value.initial = 4;
     editor.edit_node(0, value);
-    let mut pin = editor.circuit.nodes[1].clone();
+    let mut pin = editor.circuit().nodes[1].clone();
     pin.label = "Renamed".into();
     editor.edit_node(1, pin);
     workbench.close_definition_editor(true).unwrap();
-    assert_eq!(root.wires, workbench.circuit.wires);
-    let revised = workbench.circuit.nodes[0].module.as_ref().unwrap();
+    assert_eq!(root.wires, workbench.circuit().wires);
+    let revised = workbench.circuit().nodes[0].module.as_ref().unwrap();
     assert!(Arc::ptr_eq(
         revised,
-        workbench.circuit.nodes[1].module.as_ref().unwrap()
+        workbench.circuit().nodes[1].module.as_ref().unwrap()
     ));
     assert_eq!(revised.ports[0].name, "Renamed");
-    let round_trip = Circuit::from_json(&workbench.circuit.to_json()).unwrap();
+    let round_trip = Circuit::from_json(&workbench.circuit().to_json()).unwrap();
     for kernel in [Kernel::FullScan, Kernel::Dirty, Kernel::Planned] {
         let mut sim = Simulator::with_kernel(&round_trip, kernel);
         sim.settle();
@@ -124,10 +124,10 @@ fn shared_definition_edits_keep_wiring_and_per_instance_values() {
         assert_eq!(sim.read_node(3, &round_trip.nodes[3]), Signal::Bits(4, 8));
     }
     workbench.undo(false);
-    assert_eq!(workbench.circuit, root);
+    assert_eq!(*workbench.circuit(), root);
     workbench.undo(true);
     workbench.make_definition_unique(1).unwrap();
-    let round_trip = Circuit::from_json(&workbench.circuit.to_json()).unwrap();
+    let round_trip = Circuit::from_json(&workbench.circuit().to_json()).unwrap();
     assert_ne!(
         round_trip.nodes[0].module.as_ref().unwrap().path,
         round_trip.nodes[1].module.as_ref().unwrap().path
@@ -318,7 +318,7 @@ fn nested_definition_edit_keeps_actions_in_the_toolbar_with_long_titles() {
     click(&mut workbench, &saved, "Close");
     let parent = workbench.innermost_editor();
     assert_eq!(parent.title, middle.path.to_string_lossy());
-    for part in &parent.circuit.nodes[2..] {
+    for part in &parent.circuit().nodes[2..] {
         assert_eq!(
             part.module.as_ref().unwrap().circuit.nodes[0].label,
             "Changed level"
@@ -356,7 +356,7 @@ fn saving_a_linked_subcircuit_group_updates_its_file_and_open_instances() {
     assert!(workbench.definition_tabs.active().is_some());
     assert!(!workbench.innermost_editor().dirty());
     let saved = crate::import::open(&path).unwrap().circuit;
-    for instance in &workbench.circuit.nodes {
+    for instance in &workbench.circuit().nodes {
         let module = instance.module.as_ref().unwrap();
         assert!(!module.embedded);
         assert_eq!(module.circuit, saved);
@@ -374,7 +374,7 @@ fn undoing_extraction_closes_obsolete_views_and_preserves_only_unapplied_drafts(
             nodes: vec![2, 3],
             wires: Vec::new(),
         };
-        let extraction = Extraction::prepare(&workbench.circuit, &selection).unwrap();
+        let extraction = Extraction::prepare(workbench.circuit(), &selection).unwrap();
         let names = extraction.names();
         let (circuit, block) = extraction.finish("Adder block", &names).unwrap();
         workbench.publish_extraction(circuit, block);
@@ -392,7 +392,7 @@ fn undoing_extraction_closes_obsolete_views_and_preserves_only_unapplied_drafts(
         workbench.placing_module = Some(target);
         workbench.undo(false);
 
-        assert_eq!(workbench.circuit, original);
+        assert_eq!(*workbench.circuit(), original);
         assert!(workbench.embedded_modules().is_empty());
         assert!(workbench.placing_module.is_none());
         assert_eq!(workbench.tab_count(), 1);
@@ -400,7 +400,7 @@ fn undoing_extraction_closes_obsolete_views_and_preserves_only_unapplied_drafts(
         if let Some(recovered) = workbench.definition_tabs.iter().next() {
             assert!(!recovered.editor.editing_definition);
             assert_eq!(recovered.editor.title, "Adder block (draft copy)");
-            assert_eq!(recovered.editor.circuit.nodes[0].label, "Unapplied edit");
+            assert_eq!(recovered.editor.circuit().nodes[0].label, "Unapplied edit");
         }
 
         workbench.undo(true);
@@ -418,7 +418,7 @@ fn removing_an_earlier_workspace_group_keeps_the_active_copy_selected() {
         nodes: vec![2, 3],
         wires: Vec::new(),
     };
-    let extraction = Extraction::prepare(&workbench.circuit, &selection).unwrap();
+    let extraction = Extraction::prepare(workbench.circuit(), &selection).unwrap();
     let names = extraction.names();
     let (circuit, block) = extraction.finish("Adder block", &names).unwrap();
     workbench.publish_extraction(circuit, block);
@@ -451,7 +451,7 @@ fn undoing_a_definition_edit_refreshes_its_open_clean_group() {
         assert_eq!(workbench.definition_tabs.iter().len(), 1);
         let group = workbench.definition_tabs.iter().next().unwrap();
         assert_eq!(group.editor.tab_count(), 2);
-        assert_eq!(group.editor.circuit.nodes[0].label, label);
+        assert_eq!(group.editor.circuit().nodes[0].label, label);
         assert!(!group.editor.dirty());
     }
 }
@@ -480,11 +480,11 @@ fn definition_usage_counts_nested_instances_and_removes_only_unused_definitions(
     }
 
     assert!(workbench.remove_unused_definition(&mid).is_err());
-    assert_eq!(workbench.circuit, root);
+    assert_eq!(*workbench.circuit(), root);
     workbench.remove_unused_definition(&spare).unwrap();
     assert_eq!(usage(&workbench, &spare), None);
     workbench.undo(false);
-    assert_eq!(workbench.circuit, root);
+    assert_eq!(*workbench.circuit(), root);
 
     // A definition placed only inside an unplaced one has no instances,
     // and stays while that definition holds it.
@@ -592,31 +592,31 @@ fn extraction_inside_an_extracted_definition_keeps_the_truth_table() {
     let ctx = Context::default();
     let mut workbench = Workbench::headless(&ctx, None);
     workbench.load(original, "Top".into(), None);
-    let draft = Extraction::prepare(&workbench.circuit, &selected).unwrap();
+    let draft = Extraction::prepare(workbench.circuit(), &selected).unwrap();
     let names = draft.names();
     let (parent, block) = draft.finish("Full adder", &names).unwrap();
     workbench.publish_extraction(parent, block);
-    assert_eq!(adder_rows(&workbench.circuit), expected);
+    assert_eq!(adder_rows(workbench.circuit()), expected);
     // Extraction leaves the terminals of the parent where they were, so
     // they may stand off the axis of the block pins they now join.
-    let found: Vec<_> = lint::lint(&workbench.circuit)
+    let found: Vec<_> = lint::lint(workbench.circuit())
         .into_iter()
         .filter(|finding| finding.rule != lint::Rule::TerminalOffAxis)
         .collect();
     assert_eq!(found, []);
-    assert_eq!(tunnels(&workbench.circuit), 0);
+    assert_eq!(tunnels(workbench.circuit()), 0);
 
     // The half adder is extracted without its wires, as a selection of
     // two components gives it. Its two outputs are adjacent block pins.
-    let definition = workbench.circuit.nodes[block].module.clone().unwrap();
+    let definition = workbench.circuit().nodes[block].module.clone().unwrap();
     workbench.open_definition_editor(&ctx, definition).unwrap();
     let editor = &mut workbench.definition_tabs.active_mut().unwrap().editor;
-    assert_eq!(adder_rows(&editor.circuit), expected);
+    assert_eq!(adder_rows(editor.circuit()), expected);
     let half = Region {
         nodes: ["X1", "A1"]
             .map(|label| {
                 editor
-                    .circuit
+                    .circuit()
                     .nodes
                     .iter()
                     .position(|node| node.label == label)
@@ -625,18 +625,18 @@ fn extraction_inside_an_extracted_definition_keeps_the_truth_table() {
             .to_vec(),
         wires: Vec::new(),
     };
-    let draft = Extraction::prepare(&editor.circuit, &half).unwrap();
+    let draft = Extraction::prepare(editor.circuit(), &half).unwrap();
     let names = draft.names();
     let (nested, index) = draft.finish("Half adder", &names).unwrap();
-    assert_eq!(lint::lint(&editor.circuit), []);
-    assert_eq!(tunnels(&editor.circuit), 0);
+    assert_eq!(lint::lint(editor.circuit()), []);
+    assert_eq!(tunnels(editor.circuit()), 0);
     editor.publish_extraction(nested, index);
-    assert_eq!(adder_rows(&editor.circuit), expected);
-    assert_eq!(lint::lint(&editor.circuit), []);
-    let half = editor.circuit.nodes[index].module.as_ref().unwrap();
+    assert_eq!(adder_rows(editor.circuit()), expected);
+    assert_eq!(lint::lint(editor.circuit()), []);
+    let half = editor.circuit().nodes[index].module.as_ref().unwrap();
     assert_eq!(lint::lint(&half.circuit), []);
     workbench.close_definition_editor(true).unwrap();
-    assert_eq!(adder_rows(&workbench.circuit), expected);
+    assert_eq!(adder_rows(workbench.circuit()), expected);
 }
 
 #[test]
@@ -688,7 +688,7 @@ fn a_nested_definition_edit_reaches_instances_outside_its_parent_definition() {
         .open_definition_editor(&ctx, leaf.clone())
         .unwrap();
     let leaf_editor = &mut mid_editor.definition_tabs.active_mut().unwrap().editor;
-    let mut value = leaf_editor.circuit.nodes[0].clone();
+    let mut value = leaf_editor.circuit().nodes[0].clone();
     value.initial = 9;
     leaf_editor.edit_node(0, value);
     // The first apply closes the innermost edit, the second its parent.
@@ -696,15 +696,15 @@ fn a_nested_definition_edit_reaches_instances_outside_its_parent_definition() {
     workbench.close_definition_editor(true).unwrap();
     assert!(workbench.definition_tabs.active().is_none());
 
-    let direct = workbench.circuit.nodes[2].module.as_ref().unwrap();
+    let direct = workbench.circuit().nodes[2].module.as_ref().unwrap();
     assert!(!Arc::ptr_eq(direct, &leaf));
     assert_eq!(direct.circuit.nodes[0].initial, 9);
-    let revised_mid = workbench.circuit.nodes[0].module.as_ref().unwrap();
+    let revised_mid = workbench.circuit().nodes[0].module.as_ref().unwrap();
     let inside = revised_mid.circuit.nodes[2].module.as_ref().unwrap();
     assert!(Arc::ptr_eq(direct, inside));
     assert_eq!(workbench.definition_instances(direct), 5);
     workbench.undo(false);
-    assert_eq!(workbench.circuit, root);
+    assert_eq!(*workbench.circuit(), root);
 }
 
 #[test]
@@ -726,7 +726,7 @@ fn nested_apply_preserves_the_identity_of_a_shared_intermediate_definition() {
     let draft = &mut workbench.definition_tabs.active_mut().unwrap().editor;
     draft.open_definition_editor(&ctx, leaf).unwrap();
     let leaf_editor = &mut draft.definition_tabs.active_mut().unwrap().editor;
-    let mut value = leaf_editor.circuit.nodes[0].clone();
+    let mut value = leaf_editor.circuit().nodes[0].clone();
     value.initial = 9;
     leaf_editor.edit_node(0, value);
     workbench.close_definition_editor(true).unwrap();
@@ -740,12 +740,12 @@ fn nested_apply_preserves_the_identity_of_a_shared_intermediate_definition() {
         let leaf = direct.circuit.nodes[2].module.as_ref().unwrap();
         assert_eq!(leaf.circuit.nodes[0].initial, 9);
     };
-    check_sharing(&workbench.circuit);
-    check_sharing(&Circuit::from_json(&workbench.circuit.to_json()).unwrap());
+    check_sharing(workbench.circuit());
+    check_sharing(&Circuit::from_json(&workbench.circuit().to_json()).unwrap());
     workbench.undo(false);
-    assert_eq!(workbench.circuit, root);
+    assert_eq!(*workbench.circuit(), root);
     workbench.undo(true);
-    check_sharing(&workbench.circuit);
+    check_sharing(workbench.circuit());
 }
 
 #[test]
@@ -759,10 +759,10 @@ fn nested_apply_propagates_the_revision_still_present_in_the_draft() {
         workbench.open_definition_editor(&ctx, mid).unwrap();
         let draft = &mut workbench.definition_tabs.active_mut().unwrap().editor;
         for initial in [9, 14] {
-            let current = draft.circuit.nodes[2].module.as_ref().unwrap().clone();
+            let current = draft.circuit().nodes[2].module.as_ref().unwrap().clone();
             draft.open_definition_editor(&ctx, current).unwrap();
             let editor = &mut draft.definition_tabs.active_mut().unwrap().editor;
-            let mut value = editor.circuit.nodes[0].clone();
+            let mut value = editor.circuit().nodes[0].clone();
             value.initial = initial;
             editor.edit_node(0, value);
             draft.close_definition_editor(true).unwrap();
@@ -772,8 +772,8 @@ fn nested_apply_propagates_the_revision_still_present_in_the_draft() {
         }
         workbench.close_definition_editor(true).unwrap();
 
-        let direct = workbench.circuit.nodes[2].module.as_ref().unwrap();
-        let mid = workbench.circuit.nodes[0].module.as_ref().unwrap();
+        let direct = workbench.circuit().nodes[2].module.as_ref().unwrap();
+        let mid = workbench.circuit().nodes[0].module.as_ref().unwrap();
         let inside = mid.circuit.nodes[2].module.as_ref().unwrap();
         assert!(Arc::ptr_eq(direct, inside));
         assert_eq!(direct.circuit.nodes[0].initial, expected);
@@ -793,19 +793,19 @@ fn a_nested_revision_undone_in_its_parent_edit_stays_out_of_the_document() {
         .open_definition_editor(&ctx, leaf.clone())
         .unwrap();
     let leaf_editor = &mut mid_editor.definition_tabs.active_mut().unwrap().editor;
-    let mut value = leaf_editor.circuit.nodes[0].clone();
+    let mut value = leaf_editor.circuit().nodes[0].clone();
     value.initial = 9;
     leaf_editor.edit_node(0, value);
     workbench.close_definition_editor(true).unwrap();
     let mid_editor = &mut workbench.definition_tabs.active_mut().unwrap().editor;
     mid_editor.undo(false);
     // A different change keeps the parent edit dirty.
-    let mut pin = mid_editor.circuit.nodes[1].clone();
+    let mut pin = mid_editor.circuit().nodes[1].clone();
     pin.label = "Renamed".into();
     mid_editor.edit_node(1, pin);
     workbench.close_definition_editor(true).unwrap();
     assert!(Arc::ptr_eq(
-        workbench.circuit.nodes[2].module.as_ref().unwrap(),
+        workbench.circuit().nodes[2].module.as_ref().unwrap(),
         &leaf
     ));
 }
@@ -926,9 +926,9 @@ fn extraction_dialog_ime_commit_can_share_a_frame_with_return() {
         "a held Return must not submit after composition"
     );
     assert!(frame(enter().into()).is_none());
-    assert_eq!(workbench.circuit.nodes[0].kind, Kind::Subcircuit);
+    assert_eq!(workbench.circuit().nodes[0].kind, Kind::Subcircuit);
     assert!(
-        workbench.circuit.nodes[0]
+        workbench.circuit().nodes[0]
             .module
             .as_ref()
             .unwrap()
@@ -944,7 +944,7 @@ fn extraction_dialog_return_activates_the_focused_cancel_button() {
 
     let ctx = Context::default();
     let mut workbench = extraction_test_dialog(&ctx);
-    let original = workbench.circuit.clone();
+    let original = workbench.circuit().clone();
     let mut frame = |events| dialog_frame(&ctx, events, || workbench.extraction_dialog(&ctx));
     let _ = frame(vec![]);
     let output = frame(vec![]);
@@ -966,7 +966,7 @@ fn extraction_dialog_return_activates_the_focused_cancel_button() {
         {
             let _ = frame(dialog_key(Key::Enter, egui::Modifiers::NONE).into());
             assert!(workbench.extraction.is_none());
-            assert_eq!(workbench.circuit, original);
+            assert_eq!(*workbench.circuit(), original);
             return;
         }
         let _ = frame(dialog_key(Key::Tab, egui::Modifiers::NONE).into());

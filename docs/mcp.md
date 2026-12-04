@@ -51,10 +51,10 @@ Use `read_display` with a zero-based row to read one row of an LED matrix or CRT
 | Wiring | `wiring` |
 | Models | `model_curve` |
 | Example libraries | `set_example_folder` |
-| Read | `get_circuit`, `list_components`, `describe_component`, `list_issues` |
+| Read | `get_circuit`, `netlist`, `list_components`, `describe_component`, `list_issues` |
 | Speaker audio | `set_audio_capture`, `export_audio` |
-| Edit | `add_components`, `update_component`, `move_items`, `remove_items`, `duplicate_items`, `clipboard`, `connect`, `reroute`, `add_wires`, `replace_circuit`, `set_chip_layout`, `subcircuit`, `undo`, `redo` |
-| Simulate | `set_simulation`, `step`, `wait`, `set_inputs`, `press`, `type_text`, `press_key`, `read_signals`, `read_display` |
+| Edit | `author`, `add_components`, `update_component`, `move_items`, `arrange`, `remove_items`, `duplicate_items`, `clipboard`, `connect`, `reroute`, `add_wires`, `replace_circuit`, `set_chip_layout`, `subcircuit`, `undo`, `redo` |
+| Simulate | `set_simulation`, `step`, `stimulus`, `wait`, `set_inputs`, `press`, `type_text`, `press_key`, `read_signals`, `read_display` |
 | Analyse | `truth_table`, `export_truth_table`, `scope_configure`, `scope_control`, `scope_view`, `scope_read`, `memory_read`, `export_memory`, `memory_write`, `cpu_trace` |
 | View | `set_view`, `screenshot` |
 | Tabs | `view_tabs` |
@@ -137,7 +137,7 @@ In a live subcircuit tab, `list_issues` reports electrical problems using the ac
 | `step` | At most 100,000 steps or matching clock edges per call. An optional `observe` takes the `read_signals` selectors and returns readings from the completed frame. |
 | `set_simulation` | `display_refresh_hz` takes 15, 30, 60, or 120 and changes only how often the worker publishes display frames. Call with `{}` to read the current settings. Rejected requests leave the circuit and simulation settings intact. |
 | `wait` | At most 30 seconds per call. |
-| `list_issues` | `count` and `issues` cover electrical problems. `layout` lists readability findings of a digital schematic for rules G1, G2, C1, C2, P5, R5, R6, R7, S7, A1, A2, O1, and O2 of the [schematic lint rules](diagram-lint.md), each with a `level` of `error` or `warning`. `layout_metrics` gives the bends, crossings, and wire length. The window does not show them. |
+| `list_issues` | `count` and `issues` cover electrical problems. `layout` lists readability findings of a digital schematic for rules G1, G2, C1, C2, P5, R5, R6, R7, R8, S7, A1, A2, O1, and O2 of the [schematic lint rules](diagram-lint.md), each with a `level` of `error` or `warning`. `layout_metrics` gives the bends, crossings, and wire length. The window does not show them. |
 | `screenshot` | Draws the whole window, 480 to 4096 points on each side. A session without a window needs a graphics adapter. Floating dialogs of the real window are drawn in the copy, not captured from the screen. During a definition edit the picture includes the edit bar, and `fit` applies to the definition's canvas. |
 | `list_examples`, `open_example` | The installed libraries are found through their environment variable or default location only. |
 | Simulation readings | A read or export that needs a live simulation frame fails if the worker has not applied the latest commands within two seconds. Read again after the worker catches up. |
@@ -183,11 +183,98 @@ Call `subcircuit {}` to list definitions with their `instances` count and `remov
 
 Call `subcircuit {"action":"remove_definition","definition":"Half adder"}` from an editable tab to remove the named definition as one undoable edit. The name must be unique in the open circuit. Save and reopen to disambiguate definitions with the same name. Save the document after removal to keep the change on disk.
 
+### Arrange a digital schematic
+
+Use `arrange` for moving, aligning, or distributing components. Choose the
+components by index, unique label, or scoped reference. Move takes a
+direction and a number of grid steps, defaulting to one. One step is 20
+circuit units. `move_items.dx` and `dy` use circuit units directly.
+
+Align forms a row or column through the chosen `anchor`. The default is the
+first component in the selection. Distribute keeps the outer choices in
+place and evens out `spacing` between anchors or visual gaps on the grid.
+Pass `groups` in place of `components` to retain the offsets within each
+group. `include_tunnels` includes the physically attached tunnels without
+following matching labels across the circuit.
+
+```json
+{"action":"move","groups":[["Firmware ROM"],["32 KiB RAM"]],"include_tunnels":true,"direction":"right","steps":4,"preview":true}
+```
+
+Set `preview` to get the changed positions, before and after routing metrics,
+lint findings, and a revision. Apply with the same request and its
+`expected_revision`, omitting `preview`. Use the optional `quality` object
+to cap `max_added_crossings`, `max_added_bends`, `max_added_wire_length`,
+or `max_added_warnings`. A blocked route may return a `suggested_group` and
+named endpoints in `diagnostics`. Apply is one undoable edit. The desktop
+selection menu uses the same arrangement operations.
+
+### Read a digital netlist
+
+Call `netlist` for the active scope or give a `path` of instance labels or
+indices from the root. Pass `anchor` as a component-and-pin endpoint to read
+one net. Each net includes bus widths, tunnel aliases, and terminals. Its
+driver and load lists index the returned terminals. Enable `geometry` to
+include terminal coordinates. The default page returns up to 128 nets.
+
+The terminal reference `{"component":{"path":["Lane A"],"label":"Q"},"pin":0}`
+can be reused in matching live views for probes and scope channels, or as an
+edit endpoint in an editable view. Select the target instance with
+`set_view.open_subcircuit` before a scoped read or edit. Unique labels survive
+index shifts. Unnamed or ambiguously named components use their scoped index
+at the reported revision.
+
+### Author a digital schematic
+
+Give `author` components with unique IDs and native component properties.
+Declare each net by ID and two or more `{component,pin}` terminals. Components
+can use an inferred position, a row and column, or an exact position.
+Use `"pin":"auto"` on AND, NAND, OR, NOR, XOR, and XNOR inputs to let
+`author` assign the unreserved inputs. Name outputs and order-sensitive inputs
+by pin name or index. Explicit pins keep their assignments.
+Free terminal connectors align with their connected pins wherever there is
+room. Shared output columns leave space for shorter signal paths.
+Column spacing uses the drawn widths of the neighbouring columns. Use
+`column_gap` and `row_gap` in grid steps to allow more routing room. An
+inferred placement can fall back to a roomier layout if compact routing fails.
+For schematics with crossings or lint findings, `author` tries a bounded set
+of routing and placement alternatives on boards of up to 16 components, or
+up to 64 components and 128 declared terminals when it can reorder delegated
+inputs. It limits extra width and preserves
+the warning count of a viable compact draft or improves it. Within those
+limits, it favors fewer crossings, fewer lint findings, a smaller horizontal
+span, fewer bends, and shorter wires, in that order. The resulting connections
+are checked against the declared nets.
+
+```json
+{"components":[{"id":"A","kind":"input"},{"id":"Y","kind":"output"}],"nets":[{"id":"signal","pins":[{"component":"A"},{"component":"Y"}]}]}
+```
+
+The first call returns a preview and verifies the routed terminal partition.
+Apply the preview with its `expected_revision` and the original design
+request. An unsafe or stale draft leaves the document and history intact.
+
+### Run clocked stimuli
+
+`stimulus` validates up to 128 ordered rows before running. Each row may
+contain inputs in the same form as `set_inputs`, one `clock` and `edge`,
+and an optional `observe` override. It returns the sampled edge and watched
+values after each row. A row with no clock applies only its inputs.
+
+```json
+{"observe":{"components":["COUNT"]},"steps":[{"values":[{"component":"ENABLE","value":1}],"clock":"CLK","edge":"rising"},{"clock":"CLK","edge":"falling"}]}
+```
+
+If the worker times out, the reply identifies the completed rows and the
+queued row. Inspect the live state before retrying. A simulation restart
+clears acquisition history while retaining scope channels and their
+settings.
+
 ### Check new wiring and replace routes
 
 Use `connect` with `require_clean: true` to check the proposed digital wiring before committing. It applies the whole batch only if the candidate has no unintended contacts, electrical issues in its initial simulation state, or layout findings. If a check fails, the response returns `applied: false` with diagnostics, and the document and undo history remain intact. Supply the corrected links in the next call.
 
-Pass one pin or wire endpoint per net in `nets`, with the replacement `links` in the same format as `connect`. A preview returns `routes`, connectivity, electrical and layout diagnostics, and a revision. An electrical preview evaluates the candidate's initial state. `safe_to_apply` reports whether terminal connectivity is preserved. Set `require_clean: true` to also require zero electrical and layout findings. Call again with `expected_revision` to apply the replacement atomically.
+Pass one pin or wire endpoint per net in `nets`, with the replacement `links` in the same format as `connect`. Use `bend: "auto"` in either `connect` or `reroute` to search for a route around obstacles. A reroute preview returns `routes`, connectivity, electrical and layout diagnostics, and a revision. An electrical preview evaluates the candidate's initial state. `safe_to_apply` reports whether terminal connectivity is preserved. Set `require_clean: true` to also require zero electrical and layout findings. Call again with `expected_revision` to apply the replacement atomically.
 
 ### Embed a native definition
 
@@ -220,7 +307,7 @@ Use `subcircuit {"action":"open_document","component":0}` from the main circuit 
 
 Keyboard input in a live subcircuit tab goes to the instance shown in that tab. Typing changes the running simulation and leaves the saved circuit and undo history intact.
 
-- Tool listings advertise `outputSchema` for component discovery, signal readings, step, reroute, scope configuration and capture control, and subcircuits. Successful replies for those tools include the corresponding `structuredContent` object alongside the equivalent JSON text. Clients that read structured results directly can set `params._meta["logicraft.app/structuredOnly"]` to `true` on `tools/call` to omit the JSON text copy. Text-only tools, errors, image blocks, and window selection notes still use content blocks.
+- Tool listings advertise `outputSchema` for arrange, author, netlist, stimulus, component discovery, signal readings, step, reroute, scope configuration and capture control, and subcircuits. Successful replies for those tools include the corresponding `structuredContent` object alongside the equivalent JSON text. Clients that read structured results directly can set `params._meta["logicraft.app/structuredOnly"]` to `true` on `tools/call` to omit the JSON text copy. Text-only tools, errors, image blocks, and window selection notes still use content blocks.
 
 - A session without a window is its own editor. It does not attach to a Logicraft window that is already open. To act on an open window, start that window with `--mcp-http`.
 - The server sends no progress notifications, does not cancel a running call, and has no prompts. `logicraft://circuit` is the only resource, without subscriptions or change notifications.

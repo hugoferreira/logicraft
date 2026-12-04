@@ -58,7 +58,7 @@ fn remembered_dip_positions_survive_reset_save_and_undo(workbench: (Context, Wor
     assert!(editor.dirty());
     editor.set_live_input(0, Signal::Bits(6, 4));
     assert_eq!(editor.signal(0), Signal::Bits(6, 4));
-    let reopened = Circuit::from_json(&editor.circuit.to_json()).unwrap();
+    let reopened = Circuit::from_json(&editor.circuit().to_json()).unwrap();
     assert!(reopened.nodes[0].remember_dip);
     assert_eq!(reopened.nodes[0].initial, 6);
     editor.rebuild(false, None);
@@ -90,17 +90,17 @@ fn undo_and_redo_restore_the_saved_design_status_across_edit_types(
             .wires
             .push(crate::circuit::Wire(Point(100, 0), Point(200, 0)));
     });
-    let final_circuit = editor.circuit.clone();
+    let final_circuit = editor.circuit().clone();
     editor.undo(false);
-    assert_eq!(editor.circuit.nodes, [styled]);
-    assert!(editor.circuit.wires.is_empty() && editor.dirty());
+    assert_eq!(editor.circuit().nodes, [styled]);
+    assert!(editor.circuit().wires.is_empty() && editor.dirty());
     editor.undo(false);
-    assert_eq!(editor.circuit, initial);
+    assert_eq!(*editor.circuit(), initial);
     assert!(!editor.dirty());
     editor.undo(true);
     assert!(editor.dirty());
     editor.undo(true);
-    assert_eq!(editor.circuit, final_circuit);
+    assert_eq!(*editor.circuit(), final_circuit);
 }
 
 #[rstest]
@@ -110,7 +110,7 @@ fn automatic_counter_keeps_its_clock_phase_through_pause_and_resume(
     let (ctx, mut editor) = workbench;
     editor.perform(Action::Example(Example::AutomaticCounter), &ctx);
     let output = editor
-        .circuit
+        .circuit()
         .nodes
         .iter()
         .position(|n| n.label == "Q")
@@ -120,11 +120,11 @@ fn automatic_counter_keeps_its_clock_phase_through_pause_and_resume(
     assert_eq!(editor.advance_clocks(0.5), Some(0.5));
     assert_eq!(editor.signal(output), Signal::Bits(1, 4));
 
-    editor.runtime.set_time(0.75);
+    editor.session.runtime_mut().set_time(0.75);
     editor.toggle_run();
     assert_eq!(editor.advance_clocks(10.0), None);
     assert_eq!(editor.signal(output), Signal::Bits(1, 4));
-    editor.runtime.set_time(10.0);
+    editor.session.runtime_mut().set_time(10.0);
     editor.toggle_run();
     assert_eq!(editor.advance_clocks(10.0), Some(0.25));
     assert_eq!(editor.advance_clocks(10.25), Some(0.5));
@@ -188,7 +188,7 @@ fn file_examples_open_both_kinds_of_circuit_and_close_the_menu(workbench: (Conte
     let category = locate(&submenu, "Fundamentals").unwrap();
     let entry = locate(&click(&mut editor, category), "Ohm’s law").unwrap();
     let after = click(&mut editor, entry);
-    assert!(editor.circuit.analog.is_some());
+    assert!(editor.circuit().analog.is_some());
     assert_eq!(editor.title, "Ohm’s law");
     assert!(locate(&after, "Browse examples").is_none());
 
@@ -226,7 +226,7 @@ fn file_examples_open_both_kinds_of_circuit_and_close_the_menu(workbench: (Conte
     let after = click(&mut editor, entry);
     assert_eq!(editor.title, "Three-digit hexadecimal counter");
     assert!(editor.path.is_none());
-    assert!(editor.circuit.analog.is_none());
+    assert!(editor.circuit().analog.is_none());
     assert!(locate(&after, "Digital example library").is_none());
 }
 
@@ -281,11 +281,11 @@ fn status_samples_completed_updates_and_resets_when_paused(workbench: (Context, 
     assert!(!frame(&mut editor, 0.0));
     assert!(frame(&mut editor, 2.0));
     assert_eq!(editor.rate.hz, 2.0);
-    editor.runtime.set_time(2.1);
+    editor.session.runtime_mut().set_time(2.1);
     editor.toggle_run();
     assert!(!frame(&mut editor, 4.1));
     assert_eq!(editor.rate.hz, 0.0);
-    editor.runtime.set_time(5.0);
+    editor.session.runtime_mut().set_time(5.0);
     editor.toggle_run();
     assert!(!frame(&mut editor, 5.0));
     assert!(frame(&mut editor, 7.0));
@@ -361,7 +361,7 @@ fn double_clicking_subcircuits_opens_and_reuses_instance_tabs(
         assert!(editor.module_view().is_none());
         let draft = &mut *editor.definition_tabs.active_mut().unwrap().editor;
         assert!(draft.module_view().is_none());
-        let mut changed = draft.circuit.nodes[2].clone();
+        let mut changed = draft.circuit().nodes[2].clone();
         changed.label = "Renamed gate".into();
         draft.edit_node(2, changed);
         draft.zoom = 1.5;
@@ -373,17 +373,17 @@ fn double_clicking_subcircuits_opens_and_reuses_instance_tabs(
         let draft = editor.innermost_editor();
         assert_eq!(draft.tab_count(), 2);
         assert_eq!(draft.zoom, 1.5);
-        assert_eq!(draft.circuit.nodes[2].label, "Renamed gate");
+        assert_eq!(draft.circuit().nodes[2].label, "Renamed gate");
         editor.close_definition_editor(true).unwrap();
         assert_eq!(editor.active_view_id(), view);
         let label = |editor: &Workbench| {
-            editor.circuit.nodes[0].module.as_ref().unwrap().circuit.nodes[2].label.clone()
+            editor.circuit().nodes[0].module.as_ref().unwrap().circuit.nodes[2].label.clone()
         };
         assert_eq!(label(&editor), "Renamed gate");
-        assert_eq!(editor.history.undo_len(), 1);
+        assert_eq!(editor.session.document().undo_len(), 1);
         assert!(Arc::ptr_eq(
-            editor.circuit.nodes[0].module.as_ref().unwrap(),
-            editor.circuit.nodes[1].module.as_ref().unwrap(),
+            editor.circuit().nodes[0].module.as_ref().unwrap(),
+            editor.circuit().nodes[1].module.as_ref().unwrap(),
         ));
         editor.undo(false);
         assert_eq!(editor.active_view_id(), view);
@@ -443,7 +443,7 @@ fn memory_viewer_displays_ram_outside_the_live_read_port(workbench: (Context, Wo
         })
         .collect();
     assert!(labels.iter().any(|label| label == "Browse memory…"));
-    editor.memory_viewer = Some(memory::Viewer::new(1, 0, editor.runtime.revision(), 2));
+    editor.memory_viewer = Some(memory::Viewer::new(1, 0, editor.session.runtime().revision(), 2));
     let mut labels = Vec::new();
     for _ in 0..2 {
         let mut frame = ctx.run_ui(
@@ -482,7 +482,7 @@ fn dip_switch_clicks_toggle_individual_bits_after_rotation(workbench: (Context, 
         zoom: 1.25,
     };
     let point = |editor: &Workbench, bit: u8| {
-        view.at(editor.circuit.nodes[0].transform(Point(-GRID * (i32::from(bit) + 1), 0)))
+        view.at(editor.circuit().nodes[0].transform(Point(-GRID * (i32::from(bit) + 1), 0)))
     };
     assert_eq!(editor.signal(1), Signal::Bits(0x259, 10));
     editor.canvas_click(&view, point(&editor, 0), false);
@@ -509,10 +509,10 @@ fn clock_icon_click_steps_only_the_target_clock_even_while_paused(workbench: (Co
         origin: pos2(300.0, 240.0),
         zoom: 1.0,
     };
-    let click_at = |index: usize| paint::node_rect(&view, &editor.circuit.nodes[index]).center();
+    let click_at = |index: usize| paint::node_rect(&view, &editor.circuit().nodes[index]).center();
     let manual_face = click_at(0);
     let automatic_face = click_at(1);
-    let output = view.at(editor.circuit.nodes[0].pos);
+    let output = view.at(editor.circuit().nodes[0].pos);
 
     editor.canvas_click(&view, manual_face, false);
     assert_eq!(editor.signal(0), Signal::Bits(1, 1));
@@ -706,9 +706,9 @@ fn independent_clocks_respect_mode_frequency_and_single_edge_steps(
     assert_eq!(editor.signal(1), Signal::Bits(0, 1));
     assert_eq!(editor.signal(2), Signal::Bits(0, 1));
 
-    editor.runtime.set_time(0.5);
+    editor.session.runtime_mut().set_time(0.5);
     editor.toggle_run();
-    editor.runtime.set_time(1.0);
+    editor.session.runtime_mut().set_time(1.0);
     editor.pulse_clock(2);
     assert_eq!(editor.advance_clocks(50.0), None);
     assert_eq!(editor.signal(0), Signal::Bits(1, 1));
@@ -725,7 +725,7 @@ fn clocks_with_expensive_catch_up_stay_running(workbench: (Context, Workbench)) 
     assert!(editor.running);
     assert!(editor.sample.clock_limited);
     assert_eq!(editor.sample.updates, 512);
-    let next = editor.runtime.next_edge();
+    let next = editor.session.runtime_mut().next_edge();
     editor.advance_clocks(next);
     assert_eq!(editor.sample.updates, 513);
 }
@@ -888,7 +888,7 @@ fn finder_selects_and_centers_a_matching_component(workbench: (Context, Workbenc
         origin: Pos2::ZERO,
         zoom: 1.0,
     };
-    let expected = paint::node_rect(&view, &editor.circuit.nodes[4]).center();
+    let expected = paint::node_rect(&view, &editor.circuit().nodes[4]).center();
     assert_eq!(editor.pan, -expected.to_vec2() * editor.zoom);
 }
 
@@ -1388,8 +1388,8 @@ fn button_face_presses_immediately_and_releases_after_dragging_outside(
     assert_eq!(editor.signal(0), Signal::Bits(1, 1));
     frame(&mut editor, vec![button(outside, false)]);
     assert_eq!(editor.signal(0), Signal::Bits(0, 1));
-    assert_eq!(editor.circuit.nodes[0].pos, Point(0, 0));
-    assert!(!editor.history.can_undo());
+    assert_eq!(editor.circuit().nodes[0].pos, Point(0, 0));
+    assert!(!editor.session.document().can_undo());
 }
 
 #[rstest]
@@ -1410,7 +1410,7 @@ fn an_imported_circuit_is_untitled_and_a_native_one_keeps_its_path(
     editor.open_path(foreign);
     assert_eq!(editor.title, "Adder");
     assert!(editor.path.is_none());
-    assert_eq!(editor.circuit.nodes[0].kind, Kind::And);
+    assert_eq!(editor.circuit().nodes[0].kind, Kind::And);
     assert_eq!(
         editor.import_report,
         Some(("Digital", vec!["Dropped “futureOption” on And.".to_owned()]))
@@ -1424,12 +1424,12 @@ fn an_imported_circuit_is_untitled_and_a_native_one_keeps_its_path(
     );
 
     let native = folder.path().join("Adder.logicraft");
-    editor.circuit.save(&native).unwrap();
+    editor.circuit().save(&native).unwrap();
     editor.import_report = None;
     editor.open_path(native.clone());
     assert_eq!(editor.path, Some(native));
     assert!(editor.import_report.is_none());
-    assert_eq!(editor.circuit.nodes[0].kind, Kind::And);
+    assert_eq!(editor.circuit().nodes[0].kind, Kind::And);
 
     let broken = folder.path().join("Broken.logicraft");
     std::fs::write(&broken, "{\"format\": \"logicraft\", \"version\": 99}").unwrap();
@@ -1563,19 +1563,19 @@ fn shortcuts_rotate_the_placement_preview_and_toggle_analysis(workbench: (Contex
         output.textures_delta.clear();
     };
     let none = egui::Modifiers::NONE;
-    let original = editor.circuit.nodes[2].rotation;
+    let original = editor.circuit().nodes[2].rotation;
     editor.change_tool(Tool::Place(Kind::Not));
     press(&mut editor, Key::R, none);
     assert_eq!(editor.placement_rotation, 1);
-    assert_eq!(editor.circuit.nodes[2].rotation, original);
+    assert_eq!(editor.circuit().nodes[2].rotation, original);
     let view = View {
         origin: Pos2::ZERO,
         zoom: 1.0,
     };
     editor.canvas_click(&view, pos2(500.0, 100.0), false);
-    assert_eq!(editor.circuit.nodes.last().unwrap().rotation, 1);
+    assert_eq!(editor.circuit().nodes.last().unwrap().rotation, 1);
     press(&mut editor, Key::R, egui::Modifiers::SHIFT);
-    assert_eq!(editor.circuit.nodes.last().unwrap().rotation, 0);
+    assert_eq!(editor.circuit().nodes.last().unwrap().rotation, 0);
     assert_eq!(editor.placement_rotation, 0);
 
     press(&mut editor, Key::W, none);
@@ -1600,7 +1600,7 @@ fn shortcuts_rotate_the_placement_preview_and_toggle_analysis(workbench: (Contex
 
     editor.load(Example::Counter.circuit(), "Counter".into(), None);
     let clock = editor
-        .circuit
+        .circuit()
         .nodes
         .iter()
         .position(|node| node.kind == Kind::Clock)

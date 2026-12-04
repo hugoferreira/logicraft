@@ -22,10 +22,10 @@ pub(super) fn pair() -> (Session, Session) {
 }
 
 pub(super) fn assert_same(person: &Session, agent: &Session) {
-    assert_eq!(person.editor.circuit, agent.editor.circuit);
+    assert_eq!(person.editor.circuit(), agent.editor.circuit());
     assert_eq!(
-        person.editor.history.undo_len(),
-        agent.editor.history.undo_len()
+        person.editor.session.document().undo_len(),
+        agent.editor.session.document().undo_len()
     );
     assert_eq!(person.editor.dirty(), agent.editor.dirty());
 }
@@ -90,12 +90,12 @@ fn removing_an_unused_definition_matches_the_library_action() {
         json!({"removed":"Holder"})
     );
     assert_same(&person, &agent);
-    assert_eq!(agent.editor.history.undo_len(), 1);
+    assert_eq!(agent.editor.session.document().undo_len(), 1);
     assert!(matches!(agent.editor.tool, Tool::Select));
     assert!(agent.editor.placing_module.is_none());
     assert!(agent.editor.dirty());
     agent.call("undo", json!({}));
-    assert_eq!(agent.editor.circuit, document);
+    assert_eq!(*agent.editor.circuit(), document);
     agent.call("redo", json!({}));
     assert_same(&person, &agent);
 
@@ -153,7 +153,7 @@ fn placing_a_library_part_matches_a_canvas_click(#[case] kind: Kind) {
     assert_same(&person, &agent);
     assert_eq!(
         added["added"][0]["label"],
-        person.editor.circuit.nodes[6].label
+        person.editor.circuit().nodes[6].label
     );
     assert!(matches!(agent.editor.selected, Some(Selected::Node(6))));
 }
@@ -197,7 +197,7 @@ fn invalid_display_refresh_leaves_analog_settings_and_run_state_unchanged() {
         "set_simulation",
         json!({"running": false, "display_refresh_hz": 30}),
     );
-    let circuit = session.editor.circuit.clone();
+    let circuit = session.editor.circuit().clone();
     for hz in [-1, 0, 59, 121] {
         let message = session.error(
             "set_simulation",
@@ -206,8 +206,8 @@ fn invalid_display_refresh_leaves_analog_settings_and_run_state_unchanged() {
         assert!(message.contains("display_refresh_hz"), "{message}");
         let current = session.call("set_simulation", json!({}));
         assert_eq!(current, original);
-        assert_eq!(session.editor.circuit, circuit);
-        assert_eq!(session.editor.history.undo_len(), 0);
+        assert_eq!(*session.editor.circuit(), circuit);
+        assert_eq!(session.editor.session.document().undo_len(), 0);
     }
 
     let updated = session.call(
@@ -217,9 +217,9 @@ fn invalid_display_refresh_leaves_analog_settings_and_run_state_unchanged() {
     assert_eq!(updated["integration"], "backwardEuler");
     assert_eq!(updated["step_ns"], 250);
     assert_eq!(updated["display_refresh_hz"], 60);
-    assert_eq!(session.editor.history.undo_len(), 1);
+    assert_eq!(session.editor.session.document().undo_len(), 1);
     session.call("undo", json!({}));
-    assert_eq!(session.editor.circuit, circuit);
+    assert_eq!(*session.editor.circuit(), circuit);
     assert_eq!(session.editor.sample_rate, 60);
 }
 
@@ -384,8 +384,8 @@ fn holding_and_releasing_a_tone_key_matches_the_canvas() {
         modifiers: egui::Modifiers::NONE,
     };
     frame(&mut person, 0.001, vec![egui::Event::PointerMoved(pos)]);
-    person.editor.runtime.set_time(0.002);
-    agent.editor.runtime.set_time(0.002);
+    person.editor.session.runtime_mut().set_time(0.002);
+    agent.editor.session.runtime_mut().set_time(0.002);
     frame(&mut person, 0.002, vec![pointer(true)]);
     agent.call(
         "press",
@@ -427,7 +427,7 @@ fn holding_and_releasing_a_tone_key_matches_the_canvas() {
 #[test]
 fn tapping_a_tone_key_keeps_the_short_tone_without_holding_the_key() {
     let mut session = telephone_keypad();
-    let initial = session.editor.circuit.clone();
+    let initial = session.editor.circuit().clone();
     assert!(
         session
             .error("press", json!({"component": 0}))
@@ -452,8 +452,8 @@ fn tapping_a_tone_key_keeps_the_short_tone_without_holding_the_key() {
     session.call("set_simulation", json!({"running": true}));
     assert_eq!(keypad_source(&session), Signal::Bits(0, 12));
     assert_eq!(session.editor.advance_clocks(0.052), None);
-    assert_eq!(session.editor.circuit, initial);
-    assert_eq!(session.editor.history.undo_len(), 0);
+    assert_eq!(*session.editor.circuit(), initial);
+    assert_eq!(session.editor.session.document().undo_len(), 0);
 }
 
 #[test]
@@ -474,5 +474,5 @@ fn the_bus_keypad_keeps_its_two_symbol_toggles_and_rejects_missing_keys() {
             .contains("below 12")
     );
     assert_eq!(keypad_source(&session), Signal::Bits(0x800, 12));
-    assert_eq!(session.editor.history.undo_len(), 1);
+    assert_eq!(session.editor.session.document().undo_len(), 1);
 }

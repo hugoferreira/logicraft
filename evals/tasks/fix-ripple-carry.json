@@ -1,0 +1,19 @@
+{
+  "id": "fix-ripple-carry",
+  "domain": "digital",
+  "activity": "repair",
+  "tier": 3,
+  "size": 34,
+  "fixture": "faulty-ripple-carry.logicraft",
+  "prompt": "The circuit in {fixture} should add two four-bit numbers on A3..A0 and B3..B0, plus the single-bit carry input CIN. S3..S0 are the low four bits, COUT is the carry out, and bit 0 is the low bit. Some inputs produce the wrong result. Find a concrete failing input, identify the first incorrect stage and the faulty connection, then repair that connection while keeping the existing parts and their positions. Save the repaired circuit to {out} and describe the evidence for your diagnosis.",
+  "checks": [
+    {
+      "check": "truth_table",
+      "function": "(lambda t: (t & 1, (t >> 1) & 1, (t >> 2) & 1, (t >> 3) & 1, (t >> 4) & 1))(A0 + A1*2 + A2*4 + A3*8 + B0 + B1*2 + B2*4 + B3*8 + CIN)",
+      "inputs": ["A0", "A1", "A2", "A3", "B0", "B1", "B2", "B3", "CIN"],
+      "outputs": ["S0", "S1", "S2", "S3", "COUT"]
+    },
+    {"check": "size", "max": 34},
+    {"check": "has_kinds", "kinds": {"input": 9, "output": 5, "xor": 8, "and": 8, "or": 4}}
+  ]
+}

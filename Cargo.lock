@@ -1751,6 +1751,8 @@ dependencies = [
  "logicraft-digital",
  "logicraft-formats",
  "logicraft-runtime",
+ "logicraft-schematic",
+ "logicraft-session",
  "logicraft-test-support",
  "logicraft-trace",
  "logicraft-ui",
@@ -1833,6 +1835,24 @@ dependencies = [
  "proptest",
  "rstest",
  "tempfile",
+]
+
+[[package]]
+name = "logicraft-schematic"
+version = "0.1.0"
+dependencies = [
+ "logicraft-circuit",
+ "logicraft-digital",
+]
+
+[[package]]
+name = "logicraft-session"
+version = "0.1.0"
+dependencies = [
+ "logicraft-circuit",
+ "logicraft-formats",
+ "logicraft-runtime",
+ "logicraft-schematic",
 ]
 
 [[package]]

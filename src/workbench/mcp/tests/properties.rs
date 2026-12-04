@@ -200,6 +200,7 @@ fn plausible(tool: &str, key: &str, schema: &Value) -> BoxedStrategy<Value> {
                 .boxed();
         }
         ("memory_write", "component") => return Just(json!(0)).boxed(),
+        ("update_component", "component") => return (0u64..3).prop_map(Value::from).boxed(),
         ("press", "component") => return (0u64..2).prop_map(Value::from).boxed(),
         ("type_text" | "press_key", "component") => return (0u64..2).prop_map(Value::from).boxed(),
         ("press_key", "key") => return word(&["ArrowUp", "Enter", "F1", "C", "nope"]),
@@ -344,6 +345,29 @@ fn plausible(tool: &str, key: &str, schema: &Value) -> BoxedStrategy<Value> {
 fn hostile_call() -> impl Strategy<Value = (String, Value)> {
     prop::sample::select(definitions()).prop_flat_map(|tool| {
         let name = tool["name"].as_str().unwrap().to_owned();
+        if name == "stimulus" {
+            return prop_oneof![
+                4 => Just(json!({"steps":[{"observe":{"components":[]}}]})),
+                1 => hostile_value(),
+            ].prop_map(move |arguments| (name.clone(), arguments)).boxed();
+        }
+        if name == "author" {
+            return prop_oneof![
+                4 => Just(json!({"components":[{"id":"A","kind":"input"},{"id":"Y","kind":"output"}],
+                    "nets":[{"id":"wire","pins":[{"component":"A"},{"component":"Y"}]}]})),
+                1 => hostile_value(),
+            ].prop_map(move |arguments| (name.clone(), arguments)).boxed();
+        }
+        if name == "arrange" {
+            return prop_oneof![
+                4 => word(&["horizontal", "vertical"]).prop_map(|axis| json!({
+                    "action": "align", "components": [0, 1], "axis": axis,
+                })),
+                1 => hostile_value(),
+            ]
+            .prop_map(move |arguments| (name.clone(), arguments))
+            .boxed();
+        }
         if name == "reroute" {
             return prop_oneof![
                 4 => word(&["horizontalFirst", "verticalFirst"]).prop_map(|bend| json!({
@@ -459,7 +483,7 @@ proptest! {
                 "{name} {arguments} returned {result}"
             );
         }
-        prop_assert!(Circuit::from_json(&session.editor.circuit.to_json()).is_ok());
+        prop_assert!(Circuit::from_json(&session.editor.circuit().to_json()).is_ok());
         session.draw();
     }
 }
@@ -561,7 +585,7 @@ fn picked(session: &Session, picks: u16) -> Value {
             .take(most)
             .collect()
     };
-    let circuit = &session.editor.circuit;
+    let circuit = &session.editor.circuit();
     json!({
         "components": choose(circuit.nodes.len(), picks, 3),
         "wires": choose(circuit.wires.len(), picks >> 8, 2),
@@ -627,7 +651,7 @@ fn apply(session: &mut Session, edit: &Edit) -> Value {
             label,
             rotation,
         } => {
-            let count = session.editor.circuit.nodes.len();
+            let count = session.editor.circuit().nodes.len();
             if count == 0 {
                 return Value::Null;
             }
@@ -650,23 +674,23 @@ proptest! {
         edits in prop::collection::vec(edit(), 1..12),
     ) {
         let mut session = Session::new();
-        let original = session.editor.circuit.clone();
+        let original = session.editor.circuit().clone();
         for edit in &edits {
-            let before = session.editor.history.undo_len();
+            let before = session.editor.session.document().undo_len();
             let result = apply(&mut session, edit);
-            let steps = session.editor.history.undo_len() - before;
+            let steps = session.editor.session.document().undo_len() - before;
             prop_assert!(steps <= 1, "{edit:?} took {steps} history steps: {result}");
             if result["isError"] == true {
                 prop_assert_eq!(steps, 0, "{:?} failed after editing: {}", edit, result);
             }
         }
-        let edited = session.editor.circuit.clone();
+        let edited = session.editor.circuit().clone();
 
         session.call("undo", json!({"steps": 100}));
-        prop_assert_eq!(&session.editor.circuit, &original);
+        prop_assert_eq!(session.editor.circuit(), &original);
         prop_assert!(!session.editor.dirty());
         session.call("redo", json!({"steps": 100}));
-        prop_assert_eq!(&session.editor.circuit, &edited);
+        prop_assert_eq!(session.editor.circuit(), &edited);
         session.draw();
     }
 }
@@ -717,6 +741,15 @@ fn completes_in_fixture(name: &str, arguments: &Value) -> bool {
             let mut session = Session::new();
             open_start(&mut session, 0);
             session.call("scope_configure", json!({"open": true}));
+            session
+        }
+        "arrange" => {
+            let mut session = Session::new();
+            session.call("new_circuit", json!({}));
+            session.call("add_components", json!({"components": [
+                {"kind": "not", "at": [0, 0]},
+                {"kind": "not", "at": [200, 160]},
+            ]}));
             session
         }
         "reroute" => {

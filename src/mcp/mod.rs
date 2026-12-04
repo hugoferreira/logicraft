@@ -1,7 +1,9 @@
 //! Model Context Protocol transports for the workbench tools: a session
 //! without a window over stdio, and the open window over loopback HTTP.
 use crate::workbench::Workbench;
-use crate::workbench::mcp::{Env, Gpu, INSTRUCTIONS, MAX_WAIT_MS, QUIT_DELAY, definitions, tool_definition};
+use crate::workbench::mcp::{
+    Env, Gpu, HeadlessSession, INSTRUCTIONS, MAX_WAIT_MS, QUIT_DELAY, definitions, tool_definition,
+};
 use eframe::egui::Context;
 use eframe::egui_wgpu::wgpu;
 use serde_json::{Value, json};
@@ -68,8 +70,8 @@ fn pause(name: &str, args: &Value) {
 // ---------------------------------------------------------------------------
 
 struct Headless {
-    editor: Workbench,
-    ctx: Context,
+    core: Option<HeadlessSession>,
+    presentation: Option<(Workbench, Context)>,
     /// Created by the first screenshot. `Err` records why none is available.
     gpu: Option<Result<Gpu, String>>,
     /// Whether the delayed exit for an acknowledged `quit` is already running.
@@ -124,6 +126,12 @@ impl Tools for Headless {
         _: Option<&ProgressReporter>,
     ) -> Value {
         pause(name, args);
+        let structured = structured_only(metadata);
+        if let Some(core) = &mut self.core
+            && let Some(reply) = core.call(name, args, structured)
+        {
+            return reply;
+        }
         let gpu = if name == "screenshot" {
             match self.gpu() {
                 Some(gpu) => Some(gpu),
@@ -138,15 +146,22 @@ impl Tools for Headless {
         } else {
             None
         };
+        let (editor, ctx) = self.presentation.get_or_insert_with(|| {
+            let ctx = Context::default();
+            let editor = self
+                .core
+                .take()
+                .expect("headless session is initialized")
+                .present(&ctx);
+            (editor, ctx)
+        });
         let env = Env {
-            ctx: &self.ctx,
+            ctx,
             gpu,
             headless: true,
         };
-        let result = self
-            .editor
-            .mcp_call_with_content(&env, name, args, structured_only(metadata));
-        if self.editor.mcp_quit_armed() && !self.quit_exit_spawned {
+        let result = editor.mcp_call_with_content(&env, name, args, structured);
+        if editor.mcp_quit_armed() && !self.quit_exit_spawned {
             // The transport writes the reply after this returns. Give it
             // a grace period before exiting.
             self.quit_exit_spawned = true;
@@ -166,7 +181,10 @@ impl Tools for Headless {
         (uri == CIRCUIT_RESOURCE).then(|| {
             Ok(Contents::Text {
                 mime_type: "application/json".into(),
-                text: self.editor.mcp_document(),
+                text: self.core.as_ref().map_or_else(
+                    || self.presentation.as_ref().unwrap().0.mcp_document(),
+                    HeadlessSession::document,
+                ),
             })
         })
     }
@@ -175,13 +193,11 @@ impl Tools for Headless {
 /// Serves the tools over stdin and stdout until stdin closes. `file` is the
 /// circuit to open first.
 pub fn serve_stdio(file: Option<PathBuf>) -> io::Result<()> {
-    let ctx = Context::default();
-    let editor = Workbench::headless(&ctx, file);
     let mut server = Server::new(
         info(),
         Headless {
-            editor,
-            ctx,
+            core: Some(HeadlessSession::new(file)),
+            presentation: None,
             gpu: None,
             quit_exit_spawned: false,
         },

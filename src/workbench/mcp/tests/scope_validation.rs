@@ -161,7 +161,7 @@ fn an_unpublished_batch_acknowledges_all_queued_additions() {
     let (published, first_frame) = mpsc::channel();
     let (resume, paused) = mpsc::channel();
     let first = Once::new();
-    session.editor.runtime = Runtime::spawn(session.editor.circuit.clone(), false, move || {
+    *session.editor.session.runtime_mut() = Runtime::spawn(session.editor.circuit().clone(), false, move || {
         first.call_once(|| {
             let _ = published.send(());
             let _ = paused.recv();

@@ -16,7 +16,7 @@ impl Workbench {
     pub(super) fn set_analysis(&mut self, action: Analysis) {
         let mode = (self.analysis != Some(action)).then_some(action);
         self.set_analysis_mode(mode);
-        if mode == Some(Analysis::Timing) && self.circuit.analog.is_some() && !self.has_selection()
+        if mode == Some(Analysis::Timing) && self.circuit().analog.is_some() && !self.has_selection()
         {
             self.show_analog_signals();
         }
@@ -29,7 +29,7 @@ impl Workbench {
                 self.scope_expanded = false;
                 self.scope_floating = false;
             }
-            if self.circuit.analog.is_none() {
+            if self.circuit().analog.is_none() {
                 if !trace {
                     self.timing_view.channels_changed();
                 }
@@ -114,29 +114,29 @@ impl Workbench {
     }
 
     pub(super) fn analyze_visible_truth_table(&self) -> Result<TruthTable, &'static str> {
-        if self.circuit.analog.is_some() {
+        if self.circuit().analog.is_some() {
             return Err("Truth tables apply to digital circuits.");
         }
         match self.module_view() {
             Some(view) => {
-                TruthTable::analyze_module(&view.module, view.parameter_overrides(&self.circuit))
+                TruthTable::analyze_module(&view.module, view.parameter_overrides(self.circuit()))
             }
-            None => TruthTable::analyze(&self.circuit),
+            None => TruthTable::analyze(self.circuit()),
         }
     }
 
     pub(super) fn truth_panel(&mut self, ui: &mut Ui) {
         if self.table.is_none() {
-            let revision = self.runtime.revision();
+            let revision = self.session.runtime().revision();
             let tab = self.active_view_id();
             self.table = match self.module_view().cloned() {
                 Some(view) => self.truth_task.poll_module(
                     revision,
                     tab,
                     &view.module,
-                    view.parameter_overrides(&self.circuit),
+                    view.parameter_overrides(self.session.document().circuit()),
                 ),
-                None => self.truth_task.poll(revision, &self.circuit),
+                None => self.truth_task.poll(revision, self.session.document().circuit()),
             };
             if self.table.is_none() {
                 ui.ctx().request_repaint_after(SAMPLE_INTERVAL);
@@ -190,7 +190,7 @@ impl Workbench {
     }
 
     pub(super) fn scope_window(&mut self, ctx: &Context) {
-        let title = if self.circuit.analog.is_some() {
+        let title = if self.circuit().analog.is_some() {
             "Logicraft · Analog scope"
         } else {
             "Logicraft · Digital scope"
@@ -223,7 +223,7 @@ impl Workbench {
         if self.analysis != Some(Analysis::Timing) {
             return;
         }
-        if self.circuit.analog.is_some() {
+        if self.circuit().analog.is_some() {
             if let Some(live) = &self.sample.analog {
                 self.analog_timing_view.measurement_panel(ui, live);
             }
@@ -241,7 +241,7 @@ impl Workbench {
     pub(super) fn scope_toolbar(&mut self, ui: &mut Ui) {
         use scope::ScopeAction;
 
-        let analog = self.circuit.analog.is_some();
+        let analog = self.circuit().analog.is_some();
         let action = if analog {
             let live = self.sample.analog.clone().unwrap_or_default();
             self.analog_timing_view.toolbar(
@@ -408,7 +408,7 @@ mod tests {
             }
         };
 
-        editor.table = Some(TruthTable::analyze(&editor.circuit));
+        editor.table = Some(TruthTable::analyze(editor.circuit()));
         editor.set_analysis_mode(Some(Analysis::Truth));
         render(&mut editor, 780.0, vec![]);
         let truth = render(&mut editor, 780.0, vec![]);
@@ -445,10 +445,10 @@ mod tests {
     fn csv_exports_quote_labels_and_keep_the_retained_update_numbers() {
         let ctx = Context::default();
         let mut editor = Workbench::new(&ctx, None, None);
-        let mut circuit = editor.circuit.clone();
+        let mut circuit = editor.circuit().clone();
         circuit.nodes[0].label = r#"A,"left""#.into();
         editor.load(circuit, "CSV test".into(), None);
-        editor.table = Some(TruthTable::analyze(&editor.circuit));
+        editor.table = Some(TruthTable::analyze(editor.circuit()));
         let capture = |editor: &Workbench, analysis| {
             let mut bytes = Vec::new();
             editor.write_analysis_csv(analysis, &mut bytes).unwrap();

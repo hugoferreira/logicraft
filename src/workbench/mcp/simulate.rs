@@ -1,6 +1,6 @@
 //! Tools that run the simulation, drive its inputs, and read its signals.
 use super::{
-    Args, Reply, flag, index_or, indices, integer, integration_id, kernel_id, node_index, point,
+    Args, Reply, flag, index_or, integer, integration_id, kernel_id, node_index, point,
     signal_value, text,
 };
 use crate::analog::{Integration, Part as AnalogPart, Settings, TraceTarget, format_quantity};
@@ -18,6 +18,7 @@ use std::sync::Arc;
 
 const MAX_STEPS: usize = 100_000;
 
+#[derive(Clone)]
 struct SignalProbes {
     components: Option<Vec<usize>>,
     points: Vec<Point>,
@@ -43,6 +44,14 @@ impl ClockStep {
             node: self.node,
             when_high,
         }
+    }
+
+    fn advance(&self, editor: &mut Workbench) {
+        // Leave the requested level first if necessary, then advance to it.
+        if self.edge_high.is_some() {
+            editor.command(self.toggle(self.edge_high));
+        }
+        editor.command(self.toggle(None));
     }
 }
 
@@ -120,31 +129,16 @@ impl Workbench {
     }
 
     fn simulation_summary(&mut self) -> Value {
-        let sample_current = self.settle();
-        let mut summary = json!({"running": self.running, "sample_current": sample_current});
-        if let Some(settings) = self.circuit.analog {
-            summary["step_ns"] = json!(settings.step_ns);
-            summary["integration"] = json!(integration_id(settings.integration));
-        } else {
-            summary["kernel"] = json!(kernel_id(self.kernel));
-        }
-        if sample_current {
-            summary["updates"] = json!(self.sample.updates);
-            if let Some(sample) = &self.sample.analog {
-                summary["time_s"] = json!(sample.time);
-                summary["solver_error"] = json!(sample.error);
-            } else {
-                summary["oscillating"] = json!(self.sample.signals.oscillating);
-            }
-        }
-        summary
+        let current = self.settle();
+        let sample = current.then_some(self.sample.as_ref());
+        simulation_values(self.circuit(), self.running, self.kernel, sample)
     }
 
     pub(super) fn tool_set_simulation(&mut self, a: &Args) -> Reply {
         use crate::runtime::SAMPLE_RATES_HZ;
 
         let kernel = if let Some(kernel) = text(a, "kernel")? {
-            if self.circuit.analog.is_some() {
+            if self.circuit().analog.is_some() {
                 return Err("`kernel` applies to digital circuits".into());
             }
             Some(match kernel {
@@ -165,7 +159,7 @@ impl Workbench {
         let analog = if integration.is_some() || step.is_some() {
             self.root_editable()?;
             let mut settings = self
-                .circuit
+                .circuit()
                 .analog
                 .ok_or("`integration` and `step_ns` apply to analog circuits")?;
             if let Some(integration) = integration {
@@ -213,7 +207,7 @@ impl Workbench {
             self.command(Command::SetKernel(kernel));
         }
         if let Some(settings) = analog
-            && Some(settings) != self.circuit.analog
+            && Some(settings) != self.circuit().analog
         {
             self.edit(|circuit| circuit.analog = Some(settings));
         }
@@ -226,7 +220,7 @@ impl Workbench {
             self.toggle_run();
         }
         if flag(a, "restart") {
-            self.rebuild(false, None);
+            self.restart_simulation();
         }
         let mut summary = self.simulation_summary();
         summary["display_refresh_hz"] = json!(self.sample_rate);
@@ -234,20 +228,8 @@ impl Workbench {
     }
 
     pub(super) fn tool_step(&mut self, a: &Args) -> Reply {
-        let count = index_or(a, "count", 1)?.clamp(1, MAX_STEPS);
-        let probes =
-            a.get("observe")
-                .filter(|value| !value.is_null())
-                .map(|value| {
-                    let selectors = value.as_object().ok_or("`observe` must be an object.")?;
-                    if let Some(key) = selectors.keys().find(|key| {
-                        !matches!(key.as_str(), "components" | "points" | "wire_currents")
-                    }) {
-                        return Err(format!("Unknown observation selector `{key}`."));
-                    }
-                    self.signal_probes(selectors)
-                })
-                .transpose()?;
+        let count = step_count(a)?;
+        let probes = self.observation(a)?;
         let clock = self.step_clock(a)?;
         let temporary_flow = probes
             .as_ref()
@@ -259,12 +241,7 @@ impl Workbench {
             self.running = false;
             self.rate = Default::default();
             for _ in 0..count {
-                // If the clock is already at the requested level, first leave it.
-                // Every edge gets its own worker timestamp, just like ordinary stepping.
-                if clock.edge_high.is_some() {
-                    self.command(clock.toggle(clock.edge_high));
-                }
-                self.command(clock.toggle(None));
+                clock.advance(self);
             }
         } else {
             for _ in 0..count {
@@ -289,6 +266,74 @@ impl Workbench {
         Ok(summary)
     }
 
+    fn observation(&self, a: &Args) -> Result<Option<SignalProbes>, String> {
+        a.get("observe")
+            .filter(|value| !value.is_null())
+            .map(|value| {
+                let selectors = value.as_object().ok_or("`observe` must be an object.")?;
+                if let Some(key) = selectors.keys().find(|key| {
+                    !matches!(key.as_str(), "components" | "points" | "wire_currents")
+                }) {
+                    return Err(format!("Unknown observation selector `{key}`."));
+                }
+                self.signal_probes(selectors)
+            })
+            .transpose()
+    }
+
+    /// Validate every stimulus before pausing or writing any input. There is
+    /// one selected transition per row. A stalled runtime returns the prefix
+    /// that actually published and identifies the row already queued.
+    pub(super) fn tool_stimulus(&mut self, a: &Args) -> Reply {
+        if self.circuit().analog.is_some() {
+            return Err("Clocked stimuli apply to digital circuits.".into());
+        }
+        let steps = a.get("steps").and_then(Value::as_array)
+            .filter(|steps| (1..=128).contains(&steps.len()))
+            .ok_or("Supply 1 to 128 stimulus steps.")?;
+        let default_watch = self.observation(a)?;
+        let plan = steps.iter().enumerate().map(|(index, step)| {
+            let step = step.as_object().ok_or_else(|| format!("Step {index} must be an object."))?;
+            if let Some(key) = step.keys().find(|key| !matches!(key.as_str(), "clock" | "edge" | "values" | "observe")) {
+                return Err(format!("Unknown field `{key}` in step {index}."));
+            }
+            let writes = if step.contains_key("values") {
+                self.prepare_inputs(step)?
+            } else {
+                Vec::new()
+            };
+            let clock = self.step_clock(step)?;
+            let watch = self.observation(step)?.or_else(|| default_watch.clone());
+            Ok((writes, clock, watch))
+        }).collect::<Result<Vec<_>, String>>()?;
+        if self.module_view().is_some() {
+            self.require_instance_sample()?;
+        }
+        if self.running {
+            self.toggle_run();
+        }
+        let mut rows = Vec::with_capacity(plan.len());
+        for (index, (writes, clock, watch)) in plan.into_iter().enumerate() {
+            self.apply_inputs(&writes);
+            if let Some(clock) = &clock {
+                clock.advance(self);
+            }
+            if !self.settle() {
+                return Ok(json!({"complete": false, "completed": rows.len(), "queued_step": index,
+                    "rows": rows, "diagnostic": "Timed out waiting for the queued step. Inspect live state before retrying."}));
+            }
+            let clock = clock.and_then(|clock| {
+                let scope = self.view_scope()?;
+                let level = self.sample.signals.scoped_at(scope, self.visible_circuit().nodes[clock.node].pos);
+                Some(json!({"component": clock.node, "value": signal_value(level),
+                    "edge": if level == Signal::Bits(1,1) { "rising" } else { "falling" }}))
+            });
+            let observation = watch.map(|probes| self.probe_readings(probes)).transpose()?;
+            rows.push(json!({"step":index,"clock":clock,"observation":observation}));
+        }
+        Ok(json!({"complete":true,"completed":rows.len(),"rows":rows}))
+    }
+
     fn step_clock(&self, a: &Args) -> Result<Option<ClockStep>, String> {
         let edge = text(a, "edge")?;
         let Some(clock) = a.get("clock").filter(|value| !value.is_null()) else {
@@ -298,7 +343,7 @@ impl Workbench {
             return Ok(None);
         };
         let nodes = &self.visible_circuit().nodes;
-        let node = node_index(clock, nodes.len())?;
+        let node = self.visible_component(clock)?;
         if nodes[node].kind != Kind::Clock {
             return Err(format!("Component {node} is not a digital clock."));
         }
@@ -351,8 +396,8 @@ impl Workbench {
     /// For W writes, P public ports, B bytes of parsed and formatted strings,
     /// and instance depth D, planning and serialization use expected
     /// O(W + P + B + D) time and space. Propagation is handled by the worker.
-    pub(super) fn tool_set_inputs(&mut self, a: &Args) -> Reply {
-        if self.circuit.analog.is_some() {
+    fn prepare_inputs(&self, a: &Args) -> Result<Vec<(usize,Signal)>, String> {
+        if self.circuit().analog.is_some() {
             return Err("set_inputs drives digital inputs. Use press for analog switches and update_component for source values.".into());
         }
         let values = a
@@ -360,7 +405,6 @@ impl Workbench {
             .and_then(Value::as_array)
             .ok_or("`values` must be an array of {component, value}")?;
         let circuit = self.visible_circuit();
-        let in_instance = self.module_view().is_some();
         let public_inputs: HashSet<_> = self
             .module_view()
             .into_iter()
@@ -368,11 +412,8 @@ impl Workbench {
             .collect();
         let mut writes = Vec::with_capacity(values.len());
         for entry in values {
-            let index = node_index(
-                entry
-                    .get("component")
-                    .ok_or("each entry needs `component`")?,
-                circuit.nodes.len(),
+            let index = self.visible_component(
+                entry.get("component").ok_or("each entry needs `component`")?,
             )?;
             let kind = circuit.nodes[index].kind;
             if !matches!(kind, Kind::Input | Kind::DipSwitch) {
@@ -387,16 +428,26 @@ impl Workbench {
             let value = entry.get("value").ok_or("each entry needs `value`")?;
             writes.push((index, self.source_signal(index, value)?));
         }
+        Ok(writes)
+    }
+
+    fn apply_inputs(&mut self, writes: &[(usize, Signal)]) {
+        if self.module_view().is_some() {
+            self.queue_instance_inputs(writes.iter().map(|&(i,s)| (i,Some(s))).collect());
+        } else {
+            self.set_live_inputs(writes);
+        }
+    }
+
+    pub(super) fn tool_set_inputs(&mut self, a: &Args) -> Reply {
+        let writes = self.prepare_inputs(a)?;
+        let in_instance = self.module_view().is_some();
         let mut instance_values = HashMap::new();
         if in_instance {
             self.require_instance_sample()?;
             instance_values.extend(writes.iter().copied());
-            self.queue_instance_inputs(
-                writes.iter().map(|&(index, signal)| (index, Some(signal))).collect(),
-            );
-        } else {
-            self.set_live_inputs(&writes);
         }
+        self.apply_inputs(&writes);
         let sample_current = self.settle();
         let circuit = self.visible_circuit();
         let unsaved = writes.iter().any(|&(index, signal)| {
@@ -601,7 +652,7 @@ impl Workbench {
         }
         if let Some(point) = scoped_output {
             reply["value"] = signal_value(self.visible_signal(point));
-        } else if self.circuit.analog.is_none() {
+        } else if self.circuit().analog.is_none() {
             reply["value"] = signal_value(self.signal(index));
         } else if let Some(position) = self
             .sample
@@ -847,16 +898,16 @@ impl Workbench {
             return Ok(Vec::new());
         };
         let probes = value.as_array().ok_or("`wire_currents` must be an array.")?;
-        if !probes.is_empty() && self.circuit.analog.is_none() {
+        if !probes.is_empty() && self.circuit().analog.is_none() {
             return Err("Wire current is available only in an analog circuit.".into());
         }
         probes
             .iter()
             .map(|probe| {
                 let wire_id = probe.get("wire").ok_or("Each wire current needs `wire`.")?;
-                let index = node_index(wire_id, self.circuit.wires.len())
+                let index = node_index(wire_id, self.circuit().wires.len())
                     .map_err(|_| format!("No wire {wire_id} in the circuit."))?;
-                let wire = self.circuit.wires[index];
+                let wire = self.circuit().wires[index];
                 let at = point(probe.get("at").ok_or("Each wire current needs `at`.")?)?;
                 if !wire.contains(at) {
                     return Err(format!("Point [{}, {}] is not on wire {index}.", at.0, at.1));
@@ -867,7 +918,7 @@ impl Workbench {
     }
 
     fn signal_probes(&self, a: &Args) -> Result<SignalProbes, String> {
-        let components = indices(a, "components", self.visible_circuit().nodes.len())?;
+        let components = self.component_indices(a, "components")?;
         let points = a
             .get("points")
             .filter(|value| !value.is_null())
@@ -921,15 +972,15 @@ impl Workbench {
         points: &[Point],
         wires: &[(usize, Point)],
     ) -> Value {
-        let analog = self.circuit.analog.is_some();
+        let analog = self.circuit().analog.is_some();
         let nodes = match listed {
             Some(nodes) => nodes,
             None if !points.is_empty() || !wires.is_empty() => Vec::new(),
-            None if analog => (0..self.circuit.nodes.len())
+            None if analog => (0..self.circuit().nodes.len())
                 .filter(|&index| {
                     self.sample.analog.as_ref().is_some_and(|sample| {
                         sample
-                            .part_reading(index, &self.circuit.nodes[index])
+                            .part_reading(index, &self.circuit().nodes[index])
                             .is_some()
                     })
                 })
@@ -955,7 +1006,7 @@ impl Workbench {
                 // The P probes scan F measured flow segments each, in O(P × F)
                 // time and O(P) reply space. Each lookup uses constant scratch.
                 reply["wire_currents"] = wires.iter().map(|&(index, at)| {
-                    let wire = self.circuit.wires[index];
+                    let wire = self.circuit().wires[index];
                     let from = wire.0.min(wire.1);
                     let to = wire.0.max(wire.1);
                     let coordinate = if from.0.abs_diff(to.0) >= from.1.abs_diff(to.1) {
@@ -1235,4 +1286,34 @@ fn key_for(character: char) -> Option<(egui::Key, egui::Modifiers)> {
         _ => return None,
     };
     Some((key, Modifiers::NONE))
+}
+
+pub(super) fn simulation_values(
+    circuit: &crate::circuit::Circuit,
+    running: bool,
+    kernel: crate::sim::Kernel,
+    sample: Option<&crate::runtime::SimulationFrame>,
+) -> Value {
+    let sample_current = sample.is_some();
+    let mut summary = json!({"running": running, "sample_current": sample_current});
+    if let Some(settings) = circuit.analog {
+        summary["step_ns"] = json!(settings.step_ns);
+        summary["integration"] = json!(integration_id(settings.integration));
+    } else {
+        summary["kernel"] = json!(kernel_id(kernel));
+    }
+    if let Some(frame) = sample {
+        summary["updates"] = json!(frame.updates);
+        if let Some(sample) = &frame.analog {
+            summary["time_s"] = json!(sample.time);
+            summary["solver_error"] = json!(sample.error);
+        } else {
+            summary["oscillating"] = json!(frame.signals.oscillating);
+        }
+    }
+    summary
+}
+
+pub(super) fn step_count(a: &Args) -> Result<usize, String> {
+    Ok(index_or(a, "count", 1)?.clamp(1, MAX_STEPS))
 }

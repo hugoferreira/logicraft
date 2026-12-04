@@ -3,6 +3,7 @@ use crate::widgets::menus;
 use crate::workbench::{
     AnalogTraceTarget, Analysis, Circuit, Command, Point, Pos2, Region, Response, Selected,
     TimingView, Tool, Ui, View, Workbench, egui,
+    arrange::{Arrangement, Axis, attach_tunnels},
 };
 
 #[derive(Clone, Default)]
@@ -64,6 +65,22 @@ impl Workbench {
         self.prepare_paste(&text, Some(at))
     }
 
+    fn arrange_selection(&mut self, action: Arrangement, tunnels: bool) {
+        let nodes = self.selection().nodes;
+        let mut groups = if tunnels { vec![nodes] } else {
+            nodes.into_iter().map(|id| vec![id]).collect()
+        };
+        if tunnels { attach_tunnels(self.circuit(), &mut groups); }
+        match self.plan_arrangement(&groups, action) {
+            Ok(draft) => {
+                if let Err(error) = self.apply_arrangement(draft, None) {
+                    self.notice = Some(error.into());
+                }
+            }
+            Err(error) => self.notice = Some(error.message),
+        }
+    }
+
     fn canvas_context_menu(&mut self, ui: &mut Ui, menu: CanvasMenu) {
         let editable = self.module_view().is_none();
         let analog = self.visible_circuit().analog.is_some();
@@ -106,6 +123,34 @@ impl Workbench {
             ui.separator();
         }
 
+        if editable && !analog && !self.selection().nodes.is_empty() {
+            ui.menu_button("Arrange", |ui| {
+                let nodes = self.selection().nodes;
+                let anchor = nodes[0];
+                for (label, axis) in [("Horizontal", Axis::Horizontal), ("Vertical", Axis::Vertical)] {
+                    if menus::action(ui, format!("Align {label}"), nodes.len() >= 2) {
+                        self.arrange_selection(Arrangement::Align { axis, anchor }, false);
+                    }
+                    if menus::action(ui, format!("Distribute {label}"), nodes.len() >= 3) {
+                        self.arrange_selection(Arrangement::Distribute(axis, false), false);
+                    }
+                    if menus::action(ui, format!("Equal {label} Gaps"), nodes.len() >= 3) {
+                        self.arrange_selection(Arrangement::Distribute(axis, true), false);
+                    }
+                }
+                ui.separator();
+                for (label, delta) in [
+                    ("Move Left with Tunnels", Point(-crate::circuit::GRID,0)),
+                    ("Move Right with Tunnels", Point(crate::circuit::GRID,0)),
+                    ("Move Up with Tunnels", Point(0,-crate::circuit::GRID)),
+                    ("Move Down with Tunnels", Point(0,crate::circuit::GRID)),
+                ] {
+                    if menus::action(ui, label, true) {
+                        self.arrange_selection(Arrangement::Move(delta), true);
+                    }
+                }
+            });
+        }
         if menus::action(ui, "Copy", has_selection) {
             self.copy_selection(ui.ctx());
         }
@@ -197,6 +242,7 @@ mod tests {
             );
         }
         assert_eq!(text_alpha(&empty, "Select all"), Some(255));
+        assert_eq!(text_alpha(&empty, "Arrange"), None);
         assert_eq!(separators(&empty), 1);
 
         editor.select(Some(Selected::Node(2)));
@@ -211,6 +257,7 @@ mod tests {
         });
         let multiple = render(&mut editor);
         assert_eq!(text_alpha(&multiple, "Create subcircuit…"), Some(255));
+        assert!(text_alpha(&multiple, "Arrange").is_some());
         assert_eq!(separators(&multiple), 2);
     }
 }

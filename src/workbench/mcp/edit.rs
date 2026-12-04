@@ -15,20 +15,32 @@ use crate::render::paint;
 use crate::workbench::canvas::region::{Region, Transform};
 use crate::workbench::{
     Tool, Workbench,
+    arrange::{Arrangement, Axis, attach_tunnels},
+    routing::{self, ConnectionChange},
     subcircuits::{Extraction, PortDirection},
 };
 use serde_json::{Value, json};
-use std::collections::{BTreeMap, HashMap, HashSet};
-use std::hash::{DefaultHasher, Hash, Hasher};
+use std::collections::{BTreeMap, HashSet};
 use std::path::Path;
 use std::sync::Arc;
 
 /// The keys that choose what a subcircuit refers to.
 const REFERENCE_KEYS: [&str; 3] = ["builtin", "definition", "file"];
 
+struct WireLink {
+    points: Vec<Point>,
+    auto: bool,
+}
+
+impl WireLink {
+    fn ends(&self) -> (Point,Point) {
+        (self.points[0], *self.points.last().unwrap())
+    }
+}
+
 impl Workbench {
     fn analog(&self) -> bool {
-        self.circuit.analog.is_some()
+        self.circuit().analog.is_some()
     }
 
     /// Resolves `{"component": index, "pin": name or index}` or `[x, y]`.
@@ -39,53 +51,14 @@ impl Workbench {
         let object = value
             .as_object()
             .ok_or("an endpoint is [x, y] or {\"component\": index, \"pin\": name or index}")?;
-        let circuit = self.visible_circuit();
-        let index = node_index(
-            object
-                .get("component")
-                .or_else(|| object.get("node"))
-                .ok_or("an endpoint needs `component`")?,
-            circuit.nodes.len(),
-        )?;
-        let node = &circuit.nodes[index];
-        let pins: Vec<_> = node.positioned_pins().collect();
-        let names = || {
-            pins.iter()
-                .map(|(pin, _)| node.pin_name(pin))
-                .collect::<Vec<_>>()
-                .join(", ")
-        };
-        match object.get("pin") {
-            None | Some(Value::Null) if pins.len() == 1 => Ok(pins[0].1),
-            None | Some(Value::Null) => Err(format!(
-                "component {index} has {} pins; name one of: {}",
-                pins.len(),
-                names()
-            )),
-            Some(Value::String(name)) => {
-                let mut matches = pins
-                    .iter()
-                    .filter(|(pin, _)| node.pin_name(pin).eq_ignore_ascii_case(name));
-                match (matches.next(), matches.next()) {
-                    (Some((_, at)), None) => Ok(*at),
-                    (Some(_), Some(_)) => Err(format!(
-                        "component {index} has several pins named `{name}`; use the pin index"
-                    )),
-                    _ => Err(format!(
-                        "component {index} has no pin `{name}`; its pins are: {}",
-                        names()
-                    )),
-                }
-            }
-            Some(pin) => usize::try_from(integer(pin, "`pin`")?)
-                .ok()
-                .and_then(|pin| pins.get(pin))
-                .map(|(_, at)| *at)
-                .ok_or_else(|| format!("component {index} has {} pins", pins.len())),
-        }
+        let component = object.get("component").or_else(|| object.get("node"))
+            .ok_or("an endpoint needs `component`")?;
+        let index = self.visible_component(component)?;
+        super::netlist::pin_location(self.visible_circuit(), index, object.get("pin"))
+
     }
 
-    fn new_component(&self, component: &Value, pending: &[Node]) -> Result<Node, String> {
+    pub(super) fn new_component(&self, component: &Value, pending: &[Node]) -> Result<Node, String> {
         let object = component
             .as_object()
             .ok_or("each component is an object with `kind` and `at`")?;
@@ -143,7 +116,7 @@ impl Workbench {
             if !labelled {
                 node.label = crate::workbench::canvas::placement_label(
                     node.kind,
-                    self.circuit.nodes.iter().chain(pending),
+                    self.circuit().nodes.iter().chain(pending),
                 );
             }
             if !timed && node.kind == Kind::Clock {
@@ -206,7 +179,7 @@ impl Workbench {
                 } else {
                     self.selection()
                 };
-                let draft = Extraction::prepare(&self.circuit, &region)?;
+                let draft = Extraction::prepare(self.circuit(), &region)?;
                 if super::flag(a, "preview") {
                     let ports: Vec<_> = draft
                         .ports()
@@ -233,7 +206,7 @@ impl Workbench {
                 let (circuit, index) = draft.finish(name, &names)?;
                 self.publish_extraction(circuit, index);
                 self.settle();
-                Ok(self.component_value(&self.circuit, index, false))
+                Ok(super::component_value(self.circuit(), index, false))
             }
             "edit" => {
                 let module = match (
@@ -262,7 +235,7 @@ impl Workbench {
                 self.confirm_discard(a)?;
                 let index = node_index(
                     a.get("component").ok_or("missing `component`")?,
-                    self.circuit.nodes.len(),
+                    self.circuit().nodes.len(),
                 )?;
                 self.open_module_document(index)?;
                 let mut status = self.tool_status(env)?;
@@ -275,10 +248,10 @@ impl Workbench {
                 self.root_editable()?;
                 let index = node_index(
                     a.get("component").ok_or("missing `component`")?,
-                    self.circuit.nodes.len(),
+                    self.circuit().nodes.len(),
                 )?;
                 self.make_definition_unique(index)?;
-                Ok(self.component_value(&self.circuit, index, false))
+                Ok(super::component_value(self.circuit(), index, false))
             }
             "remove_definition" => {
                 self.root_editable()?;
@@ -325,7 +298,7 @@ impl Workbench {
             instance.label = label.unwrap_or(name).to_owned();
             instance
         });
-        let index = instance.as_ref().map(|_| self.circuit.nodes.len());
+        let index = instance.as_ref().map(|_| self.circuit().nodes.len());
         self.edit(|circuit| {
             circuit.subcircuits.push(module.clone());
             circuit.nodes.extend(instance);
@@ -334,7 +307,7 @@ impl Workbench {
         Ok(json!({
             "definition": name,
             "ports": module_ports(&module),
-            "instance": index.map(|index| self.component_value(&self.circuit, index, false)),
+            "instance": index.map(|index| super::component_value(self.circuit(), index, false)),
         }))
     }
 
@@ -354,12 +327,12 @@ impl Workbench {
         if nodes.is_empty() {
             return Err("`components` is empty".into());
         }
-        let first = self.circuit.nodes.len();
-        let wires = self.circuit.wires.len();
+        let first = self.circuit().nodes.len();
+        let wires = self.circuit().wires.len();
         self.change_tool(Tool::Select);
         self.edit(|circuit| circuit.nodes.extend(nodes));
-        let joined = self.circuit.wires.len() > wires;
-        let added: Vec<usize> = (first..self.circuit.nodes.len()).collect();
+        let joined = self.circuit().wires.len() > wires;
+        let added: Vec<usize> = (first..self.circuit().nodes.len()).collect();
         self.select_region(selected_region(added.clone(), Vec::new()));
         if let [index] = added[..] {
             self.select(select_one(index));
@@ -369,7 +342,7 @@ impl Workbench {
             "added": added
                 .iter()
                 .map(|&index| {
-                    let node = &self.circuit.nodes[index];
+                    let node = &self.circuit().nodes[index];
                     json!({
                         "index": index,
                         "kind": crate::format::kind_id(node.kind),
@@ -389,27 +362,24 @@ impl Workbench {
 
     pub(super) fn tool_update_component(&mut self, a: &Args) -> Reply {
         self.root_editable()?;
-        let index = node_index(
-            a.get("component").ok_or("missing `component`")?,
-            self.circuit.nodes.len(),
-        )?;
+        let index = self.visible_component(a.get("component").ok_or("missing `component`")?)?;
         let set = a
             .get("set")
             .and_then(Value::as_object)
             .ok_or("`set` must be an object of properties")?;
-        let replacement = patch_node(self.analog(), &self.circuit.nodes[index], set)?;
-        let changed = replacement != self.circuit.nodes[index];
+        let replacement = patch_node(self.analog(), &self.circuit().nodes[index], set)?;
+        let changed = replacement != self.circuit().nodes[index];
         self.edit_node(index, replacement);
         self.property = None;
         self.settle();
-        let mut value = self.component_value(&self.circuit.clone(), index, false);
+        let mut value = super::component_value(self.circuit(), index, false);
         value["changed"] = json!(changed);
         Ok(value)
     }
 
     fn region_arg(&self, a: &Args) -> Result<Region, String> {
         let circuit = self.visible_circuit();
-        let nodes = indices(a, "components", circuit.nodes.len())?.unwrap_or_default();
+        let nodes = self.component_indices(a, "components")?.unwrap_or_default();
         let wires = indices(a, "wires", circuit.wires.len())?.unwrap_or_default();
         if nodes.is_empty() && wires.is_empty() {
             return Err("name at least one item in `components` or `wires`".into());
@@ -493,7 +463,7 @@ impl Workbench {
             (Some(reverse), Point(0, 0)) => self.rotate(reverse),
             (Some(reverse), delta) => {
                 let pivot = if let Some(Selected::Node(index)) = self.selected {
-                    self.circuit.nodes[index].pos
+                    self.circuit().nodes[index].pos
                 } else {
                     let center = self.selection().bounds(&self.scene).center().to_vec2();
                     let offset = eframe::egui::vec2(delta.0 as f32, delta.1 as f32);
@@ -516,7 +486,7 @@ impl Workbench {
                 .nodes
                 .iter()
                 .map(|&index| {
-                    let node = &self.circuit.nodes[index];
+                    let node = &self.circuit().nodes[index];
                     json!({
                         "index": index,
                         "at": [node.pos.0, node.pos.1],
@@ -525,9 +495,152 @@ impl Workbench {
                     })
                 })
                 .collect::<Vec<_>>(),
-            "wire_count": self.circuit.wires.len(),
+            "wire_count": self.circuit().wires.len(),
             "note": "Attached wires were stretched; wire indices may have changed.",
         }))
+    }
+
+    pub(super) fn tool_arrange(&mut self, a: &Args) -> Reply {
+        self.root_editable()?;
+        let parts = self.component_indices(a, "components")?;
+        let mut groups = match (parts, a.get("groups").filter(|value| !value.is_null())) {
+            (Some(parts), None) => parts.into_iter().map(|id| vec![id]).collect::<Vec<_>>(),
+            (None, Some(groups)) => groups.as_array().ok_or("groups must be arrays of components")?
+                .iter().map(|group| self.component_list(group)).collect::<Result<_, _>>()?,
+            _ => return Err("Give components or groups.".into()),
+        };
+        let anchor = groups.first().and_then(|group| group.first()).copied()
+            .ok_or("Name at least one component to arrange.")?;
+        if super::flag(a, "include_tunnels") {
+            attach_tunnels(self.circuit(), &mut groups);
+        }
+        let action = required_text(a, "action")?;
+        let axis = || match required_text(a, "axis")? {
+            "horizontal" => Ok(Axis::Horizontal),
+            "vertical" => Ok(Axis::Vertical),
+            _ => Err("Axis must be horizontal or vertical.".to_owned()),
+        };
+        let allowed: &[&str] = match action {
+            "align" => &["axis", "anchor"],
+            "distribute" => &["axis", "spacing"],
+            "move" => &["direction", "steps"],
+            _ => return Err("Action must be align, distribute or move.".into()),
+        };
+        let common = ["components", "groups", "action", "include_tunnels", "preview", "expected_revision", "quality"];
+        if let Some((key, _)) = a.iter().find(|(key, val)| {
+            !val.is_null() && !common.contains(&key.as_str()) && !allowed.contains(&key.as_str())
+        }) {
+            return Err(format!("`{key}` does not apply to `{action}`."));
+        }
+        let arrangement = match action {
+            "align" => Arrangement::Align {
+                axis: axis()?,
+                anchor: a.get("anchor").filter(|value| !value.is_null())
+                    .map(|value| self.visible_component(value)).transpose()?.unwrap_or(anchor),
+            },
+            "distribute" => {
+                let gaps = match text(a, "spacing")? {
+                    None | Some("anchors") => false,
+                    Some("gaps") => true,
+                    _ => return Err("Spacing must be anchors or gaps.".into()),
+                };
+                Arrangement::Distribute(axis()?, gaps)
+            }
+            _ => {
+                let steps = index_or(a, "steps", 1)?;
+                if !(1..=crate::format::MAX_COORDINATE as usize / crate::circuit::GRID as usize)
+                    .contains(&steps)
+                {
+                    return Err("Steps must be positive and fit within the circuit limits.".into());
+                }
+                let distance = steps as i32 * crate::circuit::GRID;
+                let delta = match required_text(a, "direction")? {
+                    "left" => Point(-distance, 0),
+                    "right" => Point(distance, 0),
+                    "up" => Point(0, -distance),
+                    "down" => Point(0, distance),
+                    _ => return Err("Direction must be left, right, up or down.".into()),
+                };
+                Arrangement::Move(delta)
+            }
+        };
+
+        let preview = super::flag(a, "preview");
+        let revision = self.document_revision();
+        if text(a, "expected_revision")?.is_some_and(|expected| expected != revision) {
+            return Err("The circuit revision has changed. Preview the arrangement again.".into());
+        }
+        let quality = a.get("quality").filter(|value| !value.is_null()).map(|value| {
+            value.as_object().ok_or("quality must be an object")
+        }).transpose()?;
+        let draft = match self.plan_arrangement(&groups, arrangement) {
+            Ok(draft) => draft,
+            Err(error) if error.blocked.is_some() || preview => {
+                let (code, details) = error.blocked.map_or(("invalidArrangement", Value::Null), |(from, to, pins)| {
+                    let fixed_tunnels = pins.iter().filter(|pin| pin.tunnel && !pin.moving)
+                        .map(|pin| pin.component).collect::<Vec<_>>();
+                    let group = groups.iter().flatten().copied().chain(fixed_tunnels.iter().copied())
+                        .collect::<std::collections::BTreeSet<_>>();
+                    (
+                        "blockedRoute",
+                        json!({"from": [from.0,from.1], "to": [to.0,to.1],
+                            "pins": pins.iter().map(|pin| json!({
+                                "component": pin.component, "label": pin.label, "pin": pin.pin,
+                                "at": [pin.at.0,pin.at.1], "moving":pin.moving
+                            })).collect::<Vec<_>>(),
+                            "suggested_group": (!fixed_tunnels.is_empty()).then_some(group)
+                        }),
+                    )
+                });
+                return Ok(json!({"applied": false, "safe_to_apply": false, "revision": revision,
+                    "diagnostics": [{"code": code, "message": error.message, "details": details}]}));
+            }
+            Err(error) => return Err(error.message),
+        };
+        let wire_count = draft.circuit.wires.len();
+        let changed = draft.changed;
+        let mut reply = json!({"changed": changed, "wire_count": wire_count, "revision": revision});
+        let mut safe = true;
+        if preview || quality.is_some() {
+            let before = arrangement_quality(self.circuit());
+            let after = arrangement_quality(&draft.circuit);
+            let mut diagnostics = Vec::new();
+            if let Some(limits) = quality {
+                for (key, value) in limits {
+                    let metric = match key.as_str() {
+                        "max_added_crossings" => "crossings",
+                        "max_added_bends" => "bends",
+                        "max_added_wire_length" => "wire_length",
+                        "max_added_warnings" => "warnings",
+                        _ => return Err(format!("Unknown quality limit `{key}`.")),
+                    };
+                    let limit = integer(value, key)?;
+                    if limit < 0 { return Err(format!("`{key}` must be non-negative.")); }
+                    let delta = after[metric].as_i64().unwrap() - before[metric].as_i64().unwrap();
+                    if delta > limit {
+                        diagnostics.push(json!({"code": "qualityLimit", "metric": metric, "added": delta, "limit": limit}));
+                    }
+                }
+            }
+            safe = diagnostics.is_empty();
+            reply["before"] = before;
+            reply["after"] = after;
+            reply["diagnostics"] = json!(diagnostics);
+        }
+        if preview {
+            reply["positions"] = json!(draft.circuit.nodes.iter().enumerate()
+                .filter(|(i, node)| self.circuit().nodes[*i].pos != node.pos)
+                .map(|(i, node)| json!({"component": i, "at": [node.pos.0,node.pos.1]}))
+                .collect::<Vec<_>>());
+        }
+        let applied = safe && !preview && changed != 0;
+        if applied {
+            self.apply_arrangement(draft, text(a, "expected_revision")?)?;
+            self.settle();
+        }
+        reply["safe_to_apply"] = json!(safe);
+        reply["applied"] = json!(applied);
+        Ok(reply)
     }
 
     pub(super) fn tool_remove_items(&mut self, a: &Args) -> Reply {
@@ -541,8 +654,8 @@ impl Workbench {
         self.settle();
         Ok(json!({
             "removed": removed,
-            "components": self.circuit.nodes.len(),
-            "wires": self.circuit.wires.len(),
+            "components": self.circuit().nodes.len(),
+            "wires": self.circuit().wires.len(),
             "note": "Indices above each removed item shifted down.",
         }))
     }
@@ -571,15 +684,15 @@ impl Workbench {
             self.apply_wiring_preset(a, action)?
         };
         self.settle();
-        Ok(self.component_value(&self.circuit, component, true))
+        Ok(super::component_value(self.circuit(), component, true))
     }
 
     fn apply_wiring_preset(&mut self, a: &Args, action: &str) -> Result<usize, String> {
         let index = node_index(
             a.get("component").ok_or("missing `component`")?,
-            self.circuit.nodes.len(),
+            self.circuit().nodes.len(),
         )?;
-        let mut node = self.circuit.nodes[index].clone();
+        let mut node = self.circuit().nodes[index].clone();
         match (action, node.kind) {
             ("wire_preset", Kind::Analog(Part::PhysicalWire)) => {
                 let material = text(a, "material")?.ok_or("missing `material`")?;
@@ -610,7 +723,7 @@ impl Workbench {
                 ));
             }
         }
-        if node != self.circuit.nodes[index] {
+        if node != self.circuit().nodes[index] {
             self.edit_node(index, node);
             self.property = None;
         }
@@ -626,7 +739,7 @@ impl Workbench {
             a.get("dy")
                 .map_or(Ok(crate::circuit::GRID), super::coordinate)?,
         );
-        let fragment = region.fragment(&self.circuit);
+        let fragment = region.fragment(self.circuit());
         self.insert_region(fragment, delta);
         self.settle();
         let copy = self.selection();
@@ -662,7 +775,7 @@ impl Workbench {
     /// is checked against the circuit with the routes before it drawn.
     fn unintended_joins(&self, routes: &[Vec<Point>]) -> Vec<RouteContact> {
         let mut drawn = Circuit {
-            wires: self.circuit.wires.clone(),
+            wires: self.circuit().wires.clone(),
             ..Circuit::default()
         };
         let mut warnings = Vec::new();
@@ -676,7 +789,7 @@ impl Workbench {
                     continue;
                 }
                 let pin = self
-                    .circuit
+                    .circuit()
                     .nodes
                     .iter()
                     .enumerate()
@@ -724,7 +837,7 @@ impl Workbench {
             .map(|&at| nets.at(at))
             .collect();
         let pins = self
-            .circuit
+            .circuit()
             .nodes
             .iter()
             .enumerate()
@@ -764,7 +877,7 @@ impl Workbench {
             .into_iter()
             .map(RouteContact::legacy_warning)
             .collect();
-        let before = self.circuit.wires.len();
+        let before = self.circuit().wires.len();
         self.edit(|circuit| {
             for route in &routes {
                 circuit.wire_path(route);
@@ -776,8 +889,8 @@ impl Workbench {
             .flat_map(|route| route.windows(2))
             .any(|pair| pair[0].0 != pair[1].0 && pair[0].1 != pair[1].1);
         let mut reply = json!({
-            "wires": self.circuit.wires.len(),
-            "added": self.circuit.wires.len().saturating_sub(before),
+            "wires": self.circuit().wires.len(),
+            "added": self.circuit().wires.len().saturating_sub(before),
             "routes": routes
                 .iter()
                 .map(|route| route.iter().map(|p| json!([p.0, p.1])).collect::<Vec<_>>())
@@ -796,7 +909,8 @@ impl Workbench {
 
     pub(super) fn tool_connect(&mut self, a: &Args) -> Reply {
         self.root_editable()?;
-        let routes = self.link_routes(a)?;
+        let links = self.wire_links(a)?;
+        let routes = plan_routes(self.circuit(), links)?;
         if !super::flag(a, "require_clean") {
             return self.add_routes(routes);
         }
@@ -804,9 +918,9 @@ impl Workbench {
             return Err("`require_clean` applies to digital circuits.".into());
         }
 
-        let before = self.circuit.wires.len();
-        let mut candidate = self.circuit.clone();
-        complete_routes(&mut candidate, &self.circuit, &routes);
+        let before = self.circuit().wires.len();
+        let mut candidate = self.circuit().clone();
+        complete_routes(&mut candidate, self.circuit(), &routes);
         let mut diagnostics = route_diagnostics(&candidate, self.kernel, &route_pins(&candidate));
         diagnostics.extend(self.unintended_joins(&routes).into_iter().map(|contact| {
             let Point(x, y) = contact.at;
@@ -821,14 +935,14 @@ impl Workbench {
             self.edit(|circuit| *circuit = candidate);
             self.settle();
         }
-        let wires = self.circuit.wires.len();
+        let wires = self.circuit().wires.len();
         Ok(json!({
             "applied": applied, "wires": wires,
             "added": wires.saturating_sub(before), "diagnostics": diagnostics,
         }))
     }
 
-    fn link_routes(&self, a: &Args) -> Result<Vec<Vec<Point>>, String> {
+    fn wire_links(&self, a: &Args) -> Result<Vec<WireLink>, String> {
         let links = a
             .get("links")
             .and_then(Value::as_array)
@@ -850,16 +964,23 @@ impl Workbench {
             if start == finish {
                 return Err(format!("links[{position}] joins a point to itself"));
             }
-            let bend = match text(link, "bend")
-                .map_err(|error| format!("links[{position}].bend: {error}"))?
-            {
+            let bend_name = text(link, "bend").map_err(|e| format!("links[{position}].bend: {e}"))?;
+            if bend_name == Some("auto") {
+                if self.analog() {
+                    return Err("Automatic routing is available for digital circuits.".into());
+                }
+                if link.get("via").is_some_and(|value| !value.is_null()) {
+                    return Err("An automatic route cannot also specify via points.".into());
+                }
+                routes.push(WireLink { points: vec![start, finish], auto: true });
+                continue;
+            }
+            let bend = match bend_name {
                 None | Some("horizontalFirst") => Point(finish.0, start.1),
                 Some("verticalFirst") => Point(start.0, finish.1),
-                Some(other) => {
-                    return Err(format!(
-                        "links[{position}].bend must be horizontalFirst or verticalFirst, not `{other}`"
-                    ));
-                }
+                Some(other) => return Err(format!(
+                    "links[{position}].bend must be auto, horizontalFirst or verticalFirst, not `{other}`"
+                )),
             };
             let mut route = vec![start];
             let via = link.get("via").filter(|value| !value.is_null());
@@ -878,7 +999,7 @@ impl Workbench {
             }
             route.push(finish);
             route.dedup();
-            routes.push(route);
+            routes.push(WireLink { points: route, auto: false });
         }
         if routes.is_empty() {
             return Err("`links` is empty".into());
@@ -886,21 +1007,22 @@ impl Workbench {
         Ok(routes)
     }
 
+    pub(super) fn document_revision(&self) -> String {
+        self.session.preview_revision()
+    }
+
     pub(super) fn tool_reroute(&mut self, a: &Args) -> Reply {
         self.root_editable()?;
         if self.analog() {
             return Err("Route replacement is available for digital circuits.".into());
         }
-        let mut hash = DefaultHasher::new();
-        self.runtime.revision().hash(&mut hash);
-        self.circuit.to_json().hash(&mut hash);
-        let revision = format!("{:016x}", hash.finish());
+        let revision = self.document_revision();
         let expected = text(a, "expected_revision")?;
         if expected.is_some_and(|expected| expected != revision) {
             return Err("The circuit revision has changed. Preview the route again.".into());
         }
-        let routes = self.link_routes(a)?;
-        let before = Connectivity::new(&ExpandedCircuit::new(&self.circuit));
+        let links = self.wire_links(a)?;
+        let before = Connectivity::new(&ExpandedCircuit::new(self.circuit()));
         let old_net = |point| before.points.get(&(ROOT_SCOPE, point)).copied();
         let anchors = a.get("nets").and_then(Value::as_array)
             .filter(|nets| !nets.is_empty())
@@ -909,15 +1031,16 @@ impl Workbench {
         let selected = anchors.iter().map(|&at| {
             old_net(at).ok_or_else(|| format!("No net at [{}, {}]. Choose a pin or wire endpoint.", at.0, at.1))
         }).collect::<Result<HashSet<_>, _>>()?;
-        for (index, route) in routes.iter().enumerate() {
-            let from = old_net(route[0]);
-            let to = old_net(*route.last().unwrap());
+        for (index, link) in links.iter().enumerate() {
+            let (start, end) = link.ends();
+            let from = old_net(start);
+            let to = old_net(end);
             if from != to || !from.is_some_and(|net| selected.contains(&net)) {
                 return Err(format!("Link {index} must join endpoints of the same selected net."));
             }
         }
 
-        let mut candidate = self.circuit.clone();
+        let mut candidate = self.circuit().clone();
         let mut found = HashSet::new();
         candidate.wires.retain(|wire| {
             let Some(net) = old_net(wire.0).filter(|net| selected.contains(net)) else {
@@ -929,9 +1052,15 @@ impl Workbench {
         if found != selected {
             return Err("Every selected net must have wires to replace.".into());
         }
-        let removed = self.circuit.wires.len() - candidate.wires.len();
+        let removed = self.circuit().wires.len() - candidate.wires.len();
         let retained_points = candidate.wires.iter().flat_map(|wire| [wire.0, wire.1]).collect::<Vec<_>>();
-        complete_routes(&mut candidate, &self.circuit, &routes);
+        let routes = match plan_routes(&candidate, links) {
+            Ok(routes) => routes,
+            Err(error) => return Ok(json!({"revision":revision,"applied":false,"safe_to_apply":false,
+                "routes":[],"removed_wires":0,"wire_count":self.circuit().wires.len(),
+                "diagnostics":[{"code":"blockedRoute","category":"layout","severity":"error","message":error}]})),
+        };
+        complete_routes(&mut candidate, self.circuit(), &routes);
 
         let after = Connectivity::new(&ExpandedCircuit::new(&candidate));
         let pins = route_pins(&candidate);
@@ -966,22 +1095,11 @@ impl Workbench {
 
     pub(super) fn tool_replace_circuit(&mut self, a: &Args) -> Reply {
         self.root_editable()?;
-        let document = native_document(a)?;
-        let replacement =
-            crate::format::decode_replacement(&document, self.path.as_deref(), &self.circuit)?;
-        if replacement.analog.is_some() != self.circuit.analog.is_some() {
-            return Err(
-                "The document has the other simulation domain. Use new_circuit first.".into(),
-            );
-        }
+        let replacement = replacement_circuit(a, self.path.as_deref(), self.circuit())?;
         self.select(None);
-        self.edit(|circuit| *circuit = replacement);
+        self.apply_document_draft(replacement, None)?;
         self.settle();
-        Ok(json!({
-            "components": self.circuit.nodes.len(),
-            "wires": self.circuit.wires.len(),
-            "unsupported_parts": self.circuit.unsupported(),
-        }))
+        Ok(replacement_reply(self.circuit()))
     }
 
     pub(super) fn tool_chip_layout(&mut self, a: &Args) -> Reply {
@@ -989,7 +1107,7 @@ impl Workbench {
         if self.analog() {
             return Err("Chip pin layouts apply to digital circuits.".into());
         }
-        let mut editor = crate::workbench::ChipEditor::new(&self.circuit);
+        let mut editor = crate::workbench::ChipEditor::new(self.circuit());
         let enabled = a.get("enabled").and_then(Value::as_bool);
         if let Some(enabled) = enabled {
             editor.enabled = enabled;
@@ -1019,7 +1137,7 @@ impl Workbench {
         for entry in pins.into_iter().flatten() {
             let index = node_index(
                 entry.get("component").ok_or("each pin needs `component`")?,
-                self.circuit.nodes.len(),
+                self.circuit().nodes.len(),
             )?;
             let number = entry
                 .get("number")
@@ -1071,9 +1189,9 @@ impl Workbench {
         let mut done = 0;
         for _ in 0..steps {
             let available = if redo {
-                self.history.can_redo()
+                self.session.document().can_redo()
             } else {
-                self.history.can_undo()
+                self.session.document().can_undo()
             };
             if !available {
                 break;
@@ -1082,14 +1200,7 @@ impl Workbench {
             done += 1;
         }
         self.settle();
-        Ok(json!({
-            "steps": done,
-            "components": self.circuit.nodes.len(),
-            "wires": self.circuit.wires.len(),
-            "can_undo": self.history.can_undo(),
-            "can_redo": self.history.can_redo(),
-            "unsaved_changes": self.dirty(),
-        }))
+        Ok(history_reply(self.session.document(), done))
     }
 }
 
@@ -1260,11 +1371,43 @@ fn check_embedded_references(document: &Circuit) -> Result<(), String> {
     Ok(())
 }
 
+fn plan_routes(circuit: &Circuit, links: Vec<WireLink>) -> Result<Vec<Vec<Point>>, String> {
+    if links.iter().all(|link| !link.auto) {
+        return Ok(links.into_iter().map(|link| link.points).collect());
+    }
+    let mut draft = circuit.clone();
+    let mut router = routing::Router::new(&draft);
+    let mut routes = Vec::with_capacity(links.len());
+    for (index, link) in links.into_iter().enumerate() {
+        let route = if link.auto {
+            router.best_path(&draft, &[link.ends()])
+                .ok_or_else(|| format!("No clear route for link {index}. Move the components or specify a path."))?
+        } else {
+            link.points
+        };
+        router.add_path(&mut draft, &route);
+        routes.push(route);
+    }
+    Ok(routes)
+}
+
 fn complete_routes(candidate: &mut Circuit, before: &Circuit, routes: &[Vec<Point>]) {
     for route in routes {
         candidate.wire_path(route);
     }
     candidate.join_new_contacts(before);
+}
+
+fn arrangement_quality(circuit: &Circuit) -> Value {
+    let metrics = crate::workbench::lint::metrics(circuit);
+    let findings = crate::workbench::lint::lint(circuit);
+    let errors = findings.iter().filter(|item| item.rule.is_error()).count();
+    json!({"crossings": metrics.crossings, "bends": metrics.bends, "wire_length": metrics.wire_length,
+        "errors": errors, "warnings": findings.len() - errors,
+        "findings": findings.iter().map(|item| json!({
+            "rule": item.rule.id(), "severity": if item.rule.is_error() { "error" } else { "warning" },
+            "components": item.components, "at": [item.at.0, item.at.1], "message": item.message
+        })).collect::<Vec<_>>()})
 }
 
 fn route_pins(circuit: &Circuit) -> BTreeMap<Point, Vec<Value>> {
@@ -1285,34 +1428,34 @@ fn route_connectivity(
     points: impl IntoIterator<Item = Point>,
     pins: &BTreeMap<Point, Vec<Value>>,
 ) -> Vec<Value> {
-    let mut previous = HashMap::new();
-    let mut next = HashMap::new();
-    let mut problems = BTreeMap::new();
-    for at in points {
-        let key = (ROOT_SCOPE, at);
-        let Some(&old) = before.points.get(&key) else { continue };
-        let issue = match after.points.get(&key).copied() {
-            None => Some(("lostEndpoint", "The route would remove a preserved endpoint.")),
-            Some(new) => {
-                let merged = previous.insert(new, old).is_some_and(|known| known != old);
-                let split = next.insert(old, new).is_some_and(|known| known != new);
-                if merged {
-                    Some(("joinedNets", "The route would join previously separate nets."))
-                } else if split {
-                    Some(("splitNet", "The route would disconnect an existing branch."))
-                } else {
-                    None
+    let points = points.into_iter().map(|at| (at, at));
+    let problems: BTreeMap<_, _> = routing::connection_changes(before, after, points)
+        .map(|(at, change)| {
+            let (code, message) = match change {
+                ConnectionChange::Lost => (
+                    "lostEndpoint",
+                    "The route would remove a preserved endpoint.",
+                ),
+                ConnectionChange::Merged => (
+                    "joinedNets",
+                    "The route would join previously separate nets.",
+                ),
+                ConnectionChange::Split => {
+                    ("splitNet", "The route would disconnect an existing branch.")
                 }
-            }
-        };
-        if let Some((code, message)) = issue {
-            problems.insert((at, code), message);
-        }
-    }
-    problems.into_iter().map(|((Point(x, y), code), message)| json!({
-        "at": [x, y], "code": code, "category": "connectivity", "severity": "error",
-        "message": message, "pins": pins.get(&Point(x, y)),
-    })).collect()
+            };
+            ((at, code), message)
+        })
+        .collect();
+    problems
+        .into_iter()
+        .map(|((Point(x, y), code), message)| {
+            json!({
+                "at": [x, y], "code": code, "category": "connectivity", "severity": "error",
+                "message": message, "pins": pins.get(&Point(x, y)),
+            })
+        })
+        .collect()
 }
 
 struct ElectricalRouteIssue {
@@ -1380,4 +1523,36 @@ fn route_diagnostics(
         "pins": finding.pins, "wires": finding.wires, "message": finding.issue.message(),
     })));
     diagnostics
+}
+
+pub(super) fn history_reply(document: &logicraft_session::Document, done: usize) -> Value {
+    json!({
+        "steps": done,
+        "components": document.circuit().nodes.len(),
+        "wires": document.circuit().wires.len(),
+        "can_undo": document.can_undo(),
+        "can_redo": document.can_redo(),
+        "unsaved_changes": document.dirty(),
+    })
+}
+
+pub(super) fn replacement_circuit(
+    a: &Args,
+    path: Option<&std::path::Path>,
+    current: &Circuit,
+) -> Result<Circuit, String> {
+    let document = native_document(a)?;
+    let replacement = crate::format::decode_replacement(&document, path, current)?;
+    if replacement.analog.is_some() != current.analog.is_some() {
+        return Err("The document has the other simulation domain. Use new_circuit first.".into());
+    }
+    Ok(replacement)
+}
+
+pub(super) fn replacement_reply(circuit: &Circuit) -> Value {
+    json!({
+        "components": circuit.nodes.len(),
+        "wires": circuit.wires.len(),
+        "unsupported_parts": circuit.unsupported(),
+    })
 }

@@ -6,7 +6,7 @@ use crate::circuit::Point;
 use crate::render::paint::CanvasBackground;
 use crate::render::snapshot;
 use crate::workbench::{
-    Analysis, ComponentFinder, Region, Selected, Tool, Workbench, analog_ui::ELECTRON_SPEED,
+    Analysis, Circuit, ComponentFinder, Region, Selected, Tool, Workbench, analog_ui::ELECTRON_SPEED,
     configure, shortcuts::keyboard_shortcuts,
 };
 use eframe::egui::{self, Context, Pos2, Rect, Vec2, pos2};
@@ -112,14 +112,24 @@ impl Workbench {
             })
             .transpose()?
             .unwrap_or_else(|| self.active_tab());
+        let resolve = |circuit: &Circuit, path: &[usize], value: &Value| {
+            if let Some(at) = value.get("path")
+                && super::netlist::scope_path(self.circuit(), at)?.0 != path
+            {
+                return Err("The component reference belongs to a different subcircuit.".into());
+            }
+            super::netlist::component_index(circuit, value)
+        };
         let mut active = tab;
         let mut circuit = self.circuit_in_tab(tab);
+        let mut path = self.instance_path_in_tab(tab).to_vec();
         let open = a
             .get("open_subcircuit")
             .filter(|value| !value.is_null())
-            .map(|value| node_index(value, circuit.nodes.len()))
+            .map(|value| resolve(circuit, &path, value))
             .transpose()?;
         if let Some(index) = open {
+            path.push(index);
             let node = &circuit.nodes[index];
             let module = node
                 .module
@@ -141,6 +151,7 @@ impl Workbench {
                 .checked_sub(1)
                 .ok_or("The main tab cannot be closed.")?;
             circuit = self.circuit_in_tab(previous);
+            path = self.instance_path_in_tab(previous).to_vec();
         }
         let background = text(a, "canvas_background")?
             .map(|id| {
@@ -164,11 +175,11 @@ impl Workbench {
         let focus = a
             .get("focus_component")
             .filter(|value| !value.is_null())
-            .map(|value| node_index(value, circuit.nodes.len()))
+            .map(|value| resolve(circuit, &path, value))
             .transpose()?;
         let analysis = match text(a, "analysis")? {
             Some("scope") => Some(Some(Analysis::Timing)),
-            Some("truth") if self.circuit.analog.is_none() => Some(Some(Analysis::Truth)),
+            Some("truth") if self.circuit().analog.is_none() => Some(Some(Analysis::Truth)),
             Some("truth") => return Err("Truth tables apply to digital circuits.".into()),
             Some("none") => Some(None),
             Some(other) => {
@@ -222,7 +233,13 @@ impl Workbench {
             panels.show_bus_widths = show;
         }
         let selection = if let Some(select) = select.filter(|_| !select_all) {
-            let nodes = indices(select, "components", circuit.nodes.len())?.unwrap_or_default();
+            let mut nodes = select.get("components").filter(|value| !value.is_null()).map(|value| {
+                value.as_array().ok_or("Expected component references.")?.iter()
+                    .map(|reference| resolve(circuit, &path, reference))
+                    .collect::<Result<Vec<_>, _>>()
+            }).transpose()?.unwrap_or_default();
+            nodes.sort_unstable();
+            nodes.dedup();
             let wires = indices(select, "wires", circuit.wires.len())?.unwrap_or_default();
             Some((nodes, wires))
         } else {
@@ -296,7 +313,7 @@ impl Workbench {
                 self.set_electron_display(electrons);
             }
         }
-        let analog_display = self.circuit.analog.as_ref().map(|_| {
+        let analog_display = self.circuit().analog.as_ref().map(|_| {
             json!({
                 "mode": if self.electron_display.enabled {
                     ELECTRON_DISPLAY
@@ -363,7 +380,7 @@ impl Workbench {
     }
 
     pub(super) fn tool_next_conflict(&mut self) -> Reply {
-        if self.circuit.analog.is_some() {
+        if self.circuit().analog.is_some() {
             return Err("Next conflict applies to digital circuit tabs.".into());
         }
         if !self.settle() {

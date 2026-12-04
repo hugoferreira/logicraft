@@ -25,7 +25,7 @@ fn subcircuit_commands_live_in_the_canvas_context_menu() {
         origin: bounds.center(),
         zoom: 1.0,
     };
-    let node = paint::node_rect(&view, &editor.circuit.nodes[0]).center();
+    let node = paint::node_rect(&view, &editor.circuit().nodes[0]).center();
     let mut render = |events| {
         let mut output = ctx.run_ui(
             egui::RawInput {
@@ -159,21 +159,21 @@ fn canvas_paste_checks_clipboard_on_open_and_again_on_click() {
         zoom: 1.0,
     }.world(anchor);
     let (fragment, delta) = editor.prepare_paste(&text, Some(at)).unwrap();
-    let before = editor.circuit.nodes.len();
+    let before = editor.circuit().nodes.len();
     *clipboard.borrow_mut() = Some(text.clone());
     let (paste, enabled) = open(&mut editor);
     assert!(enabled);
     *clipboard.borrow_mut() = None;
     click(&mut editor, paste, PointerButton::Primary);
-    assert_eq!(editor.circuit.nodes.len(), before);
+    assert_eq!(editor.circuit().nodes.len(), before);
     assert!(editor.notice.as_deref().unwrap().contains("clipboard"));
 
     *clipboard.borrow_mut() = Some(text);
     let (paste, enabled) = open(&mut editor);
     assert!(enabled);
     click(&mut editor, paste, PointerButton::Primary);
-    assert_eq!(editor.circuit.nodes.len(), before + 1);
-    assert_eq!(editor.circuit.nodes[before].pos, fragment.nodes[0].pos + delta);
+    assert_eq!(editor.circuit().nodes.len(), before + 1);
+    assert_eq!(editor.circuit().nodes[before].pos, fragment.nodes[0].pos + delta);
 }
 
 #[test]
@@ -195,7 +195,7 @@ fn rotated_rectangle_resizes_from_a_corner_and_keeps_its_style() {
     editor.fit = false;
     editor.zoom = 1.0;
     editor.select(Some(Selected::Node(0)));
-    let revision = editor.runtime.revision();
+    let revision = editor.session.runtime().revision();
     let screen = Rect::from_min_size(Pos2::ZERO, vec2(800.0, 600.0));
     let press = screen.center() + vec2(60.0, -60.0);
     let moved = press + vec2(40.0, -20.0);
@@ -226,16 +226,16 @@ fn rotated_rectangle_resizes_from_a_corner_and_keeps_its_style() {
         vec![egui::Event::PointerMoved(press), button(press, true)],
     );
     frame(&mut editor, vec![egui::Event::PointerMoved(moved)]);
-    assert_eq!(editor.circuit.nodes[0], rectangle);
+    assert_eq!(editor.circuit().nodes[0], rectangle);
     assert!(editor.gestures.rectangle_resize.is_some());
     frame(&mut editor, vec![button(moved, false)]);
-    assert_eq!(editor.circuit.nodes[0].dimensions, Point(4, 5));
-    assert_eq!(editor.circuit.nodes[0].pos, rectangle.pos);
-    assert_eq!(editor.circuit.nodes[0].rectangle, rectangle.rectangle);
-    assert_eq!(editor.runtime.revision(), revision);
-    assert_eq!(editor.history.undo_len(), 1);
+    assert_eq!(editor.circuit().nodes[0].dimensions, Point(4, 5));
+    assert_eq!(editor.circuit().nodes[0].pos, rectangle.pos);
+    assert_eq!(editor.circuit().nodes[0].rectangle, rectangle.rectangle);
+    assert_eq!(editor.session.runtime().revision(), revision);
+    assert_eq!(editor.session.document().undo_len(), 1);
     editor.undo(false);
-    assert_eq!(editor.circuit.nodes[0], rectangle);
+    assert_eq!(editor.circuit().nodes[0], rectangle);
 }
 
 #[test]
@@ -312,7 +312,7 @@ fn canvas_marquee_moves_connected_parts_and_supports_clipboard_edits() {
     render(&mut editor, vec![pointer(to, false)], none);
     assert_eq!(editor.region.nodes, [0, 1]);
     assert_eq!(editor.region.wires, [0]);
-    assert_eq!(editor.circuit, circuit);
+    assert_eq!(*editor.circuit(), circuit);
 
     let shift = egui::Modifiers::SHIFT;
     let output_pos = origin + editor.scene.parts[2].body.center().to_vec2();
@@ -342,15 +342,15 @@ fn canvas_marquee_moves_connected_parts_and_supports_clipboard_edits() {
     );
     render(&mut editor, vec![egui::Event::PointerMoved(to)], none);
     assert_eq!(editor.gestures.drag.as_ref().unwrap().delta, Point(40, 80));
-    assert_eq!(editor.circuit, circuit);
+    assert_eq!(*editor.circuit(), circuit);
     render(&mut editor, vec![pointer(to, false)], none);
-    assert_eq!(editor.circuit.nodes[0].pos, Point(-120, 80));
-    assert_eq!(editor.circuit.nodes[1].pos, Point(0, 80));
-    assert_eq!(editor.circuit.nodes[2], circuit.nodes[2]);
+    assert_eq!(editor.circuit().nodes[0].pos, Point(-120, 80));
+    assert_eq!(editor.circuit().nodes[1].pos, Point(0, 80));
+    assert_eq!(editor.circuit().nodes[2], circuit.nodes[2]);
     assert_eq!(editor.signal(2), Signal::Bits(1, 1));
-    assert_eq!(editor.history.undo_len(), 1);
+    assert_eq!(editor.session.document().undo_len(), 1);
 
-    let moved = editor.circuit.clone();
+    let moved = editor.circuit().clone();
     let command = egui::Modifiers::COMMAND;
     let key = |key, modifiers| egui::Event::Key {
         key,
@@ -360,12 +360,12 @@ fn canvas_marquee_moves_connected_parts_and_supports_clipboard_edits() {
         modifiers,
     };
     render(&mut editor, vec![key(Key::R, none)], none);
-    assert_eq!(editor.circuit.nodes[1].rotation, 1);
+    assert_eq!(editor.circuit().nodes[1].rotation, 1);
     assert_eq!(editor.signal(2), Signal::Bits(1, 1));
     render(&mut editor, vec![key(Key::Z, command)], command);
-    assert_eq!(editor.circuit, moved);
+    assert_eq!(*editor.circuit(), moved);
     render(&mut editor, vec![key(Key::Z, command)], command);
-    assert_eq!(editor.circuit, circuit);
+    assert_eq!(*editor.circuit(), circuit);
 
     render(&mut editor, vec![key(Key::A, command)], command);
     let output = render(&mut editor, vec![egui::Event::Copy], command);
@@ -387,9 +387,9 @@ fn canvas_marquee_moves_connected_parts_and_supports_clipboard_edits() {
         );
         assert_eq!(editor.region.nodes, [3, 4, 5]);
         assert_eq!(editor.region.wires, [2, 3]);
-        assert_eq!(editor.circuit.nodes[3].pos, Point(-160 + GRID, GRID));
+        assert_eq!(editor.circuit().nodes[3].pos, Point(-160 + GRID, GRID));
         render(&mut editor, vec![egui::Event::Cut], command);
-        assert_eq!(editor.circuit, circuit);
+        assert_eq!(*editor.circuit(), circuit);
         assert!(!editor.has_selection());
     }
 }
@@ -425,7 +425,7 @@ fn a_part_or_wire_that_an_edit_puts_on_a_wire_is_connected_to_it() {
         editor.change_tool(Tool::Place(kind));
         editor.canvas_click(&view, view.at(Point(100, 0)), false);
         assert_eq!(
-            editor.circuit.wires,
+            editor.circuit().wires,
             [
                 Wire(Point(0, 0), Point(100, 0)),
                 Wire(Point(100, 0), Point(400, 0)),
@@ -434,7 +434,7 @@ fn a_part_or_wire_that_an_edit_puts_on_a_wire_is_connected_to_it() {
             "the resting wire end stays as it was"
         );
         assert_eq!(editor.scene.junctions, [(Point(100, 0), 3)]);
-        assert_eq!(editor.history.undo_len(), 1);
+        assert_eq!(editor.session.document().undo_len(), 1);
 
         // Moving a part so that its pin lands on a wire connects it as well.
         editor.edit(|circuit| circuit.nodes.push(Node::new(kind, Point(200, 200), "")));
@@ -442,7 +442,7 @@ fn a_part_or_wire_that_an_edit_puts_on_a_wire_is_connected_to_it() {
         editor.transform_region(Transform::Translate(Point(0, -200)));
         assert!(
             editor
-                .circuit
+                .circuit()
                 .wires
                 .contains(&Wire(Point(100, 0), Point(200, 0)))
         );
@@ -451,7 +451,7 @@ fn a_part_or_wire_that_an_edit_puts_on_a_wire_is_connected_to_it() {
         editor.edit(|circuit| circuit.wire_path(&[Point(260, 80), Point(340, 80)]));
         assert!(
             editor
-                .circuit
+                .circuit()
                 .wires
                 .contains(&Wire(Point(260, 80), Point(300, 80)))
         );
@@ -461,7 +461,7 @@ fn a_part_or_wire_that_an_edit_puts_on_a_wire_is_connected_to_it() {
         editor.undo(false);
         editor.undo(false);
         editor.undo(false);
-        assert_eq!(editor.circuit.wires.len(), 2);
+        assert_eq!(editor.circuit().wires.len(), 2);
         assert!(!editor.dirty());
     }
 }

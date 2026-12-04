@@ -75,7 +75,7 @@ fn mcp_typing_echoes_in_only_the_active_nested_terminal() {
         json!(["Left"])
     );
     assert_eq!(session.editor.mcp_document(), document);
-    assert_eq!(session.editor.history.undo_len(), 0);
+    assert_eq!(session.editor.session.document().undo_len(), 0);
     assert!(!session.editor.dirty());
 }
 

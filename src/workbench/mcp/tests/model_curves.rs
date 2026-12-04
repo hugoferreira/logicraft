@@ -43,7 +43,7 @@ fn assert_number(actual: &Value, expected: f64) {
 #[test]
 fn op_amp_curves_match_the_inspector_sampling_and_units() {
     let mut session = fixture();
-    let settings = session.editor.circuit.nodes[0].analog.op_amp();
+    let settings = session.editor.circuit().nodes[0].analog.op_amp();
     let reply = session.call("model_curve", json!({"component":0,"reference":true}));
     assert_eq!(reply["plot"], "output_swing");
     assert_eq!(reply["plots"].as_array().unwrap().len(), 2);
@@ -147,7 +147,7 @@ fn semiconductor_curves_report_each_family_and_use_the_requested_fixture() {
             None,
         ),
     ] {
-        let mut settings = session.editor.circuit.nodes[index]
+        let mut settings = session.editor.circuit().nodes[index]
             .semiconductor_settings()
             .unwrap();
         let plots = Plot::for_family(settings.family());
@@ -302,7 +302,7 @@ fn requested_previews_reveal_and_persist_in_the_inspector_without_editing() {
     );
     assert!(matches!(session.editor.selected, Some(Selected::Node(1))));
     assert_eq!(session.editor.mcp_document(), original);
-    assert_eq!(session.editor.history.undo_len(), 0);
+    assert_eq!(session.editor.session.document().undo_len(), 0);
     assert!(!session.editor.dirty());
 }
 

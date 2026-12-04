@@ -17,7 +17,7 @@ impl Workbench {
             return Err("Timed out waiting for the scope capture.".into());
         }
         let now = env.scope_time();
-        let mut state = if self.circuit.analog.is_some() {
+        let mut state = if self.circuit().analog.is_some() {
             let live = self
                 .sample
                 .analog

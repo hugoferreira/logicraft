@@ -20,7 +20,7 @@ impl Workbench {
         }
         let channel = source.map(|source| self.scope_trigger_channel(source)).transpose()?;
         let now = env.scope_time();
-        let state = if self.circuit.analog.is_some() {
+        let state = if self.circuit().analog.is_some() {
             let live = self
                 .sample
                 .analog
@@ -62,7 +62,7 @@ impl Workbench {
                 channels.iter().position(|ch| {
                     ch.bits == 1 && (ch.added_net() == Some((scope, net))
                         || ch.root_component().is_some_and(|index| {
-                            self.circuit.nodes[index].positioned_pins().any(|(_, point)| {
+                            self.circuit().nodes[index].positioned_pins().any(|(_, point)| {
                                 signals.scoped_net(ROOT_SCOPE, point) == Some(net)
                             })
                         }))

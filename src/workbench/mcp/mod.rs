@@ -17,12 +17,17 @@ mod analyse;
 mod definitions;
 mod edit;
 mod model_library;
+mod author;
+mod netlist;
 mod outputs;
 mod scope_control;
 mod scope_view;
 mod simulate;
 mod speaker_audio;
 mod view;
+
+mod headless;
+pub(crate) use headless::HeadlessSession;
 
 pub use definitions::{INSTRUCTIONS, definitions};
 pub(crate) use definitions::tool_definition;
@@ -88,16 +93,7 @@ impl Workbench {
         let args = args.as_object().unwrap_or(&empty);
         let mut result = match self.mcp_dispatch(env, name, args) {
             Ok(Outcome::Json(value)) => {
-                let structured = outputs::schema(name).is_some();
-                let mut result = if structured && structured_only {
-                    json!({"content": []})
-                } else {
-                    text_result(value.to_string(), false)
-                };
-                if structured {
-                    result["structuredContent"] = value;
-                }
-                result
+                json_result(name, value, structured_only)
             }
             Ok(Outcome::Image(png, caption)) => image_result(&png, "image/png", caption),
             Err(message) => text_result(message, true),
@@ -155,11 +151,14 @@ impl Workbench {
             "open_example" => self.tool_open_example(env, a),
             "quit" => self.tool_quit(a),
             "get_circuit" => self.tool_get_circuit(a),
+            "netlist" => self.tool_netlist(a),
             "list_components" => self.tool_list_components(a),
             "describe_component" => self.tool_describe_component(a),
             "add_components" => self.tool_add_components(a),
+            "author" => self.tool_author(a),
             "update_component" => self.tool_update_component(a),
             "move_items" => self.tool_move_items(a),
+            "arrange" => self.tool_arrange(a),
             "remove_items" => self.tool_remove_items(a),
             "duplicate_items" => self.tool_duplicate_items(a),
             "clipboard" => self.tool_clipboard(a),
@@ -175,6 +174,7 @@ impl Workbench {
             "set_simulation" => self.tool_set_simulation(a),
             "mount_sd_image" => self.tool_mount_sd_image(a),
             "step" => self.tool_step(a),
+            "stimulus" => self.tool_stimulus(a),
             "set_inputs" => self.tool_set_inputs(a),
             "press" => self.tool_press(a),
             "type_text" => self.tool_type_text(a),
@@ -253,18 +253,11 @@ impl Workbench {
     /// Waits until the simulation worker has applied every command sent so
     /// far and adopts its frame. Returns whether the frame is current.
     fn settle(&mut self) -> bool {
-        let deadline = Instant::now() + SETTLE_TIMEOUT;
-        loop {
-            if let Some(sample) = self.runtime.sample()
-                && self.runtime.is_current(&sample)
-            {
-                self.sample = sample;
-                return true;
-            }
-            if Instant::now() >= deadline {
-                return false;
-            }
-            std::thread::sleep(Duration::from_millis(1));
+        if let Some(frame) = self.session.current_frame(SETTLE_TIMEOUT) {
+            self.sample = frame;
+            true
+        } else {
+            false
         }
     }
 
@@ -304,29 +297,23 @@ impl Workbench {
         if self.has_dirty_subcircuit_tabs() && !flag(a, "discard_changes") {
             return Err("There are unsaved changes in an open subcircuit group.".into());
         }
-        if self.dirty() && !flag(a, "discard_changes") {
-            return Err(format!(
-                "“{}” has unsaved edits. Save it with save_circuit, or pass discard_changes: true.",
-                self.title
-            ));
-        }
-        Ok(())
+        confirm_dirty(self.dirty(), &self.title, a)
     }
 
     fn tool_status(&mut self, env: &Env<'_>) -> Reply {
         let sample_current = self.settle();
-        let analog = self.circuit.analog;
+        let analog = self.circuit().analog;
         let mut status = json!({
             "title": self.title,
             "path": self.path.as_ref().map(|path| path.display().to_string()),
             "domain": if analog.is_some() { "analog" } else { "digital" },
             "unsaved_changes": self.dirty(),
-            "components": self.circuit.nodes.len(),
-            "wires": self.circuit.wires.len(),
+            "components": self.circuit().nodes.len(),
+            "wires": self.circuit().wires.len(),
             "running": self.running,
             "sample_current": sample_current,
-            "can_undo": self.history.can_undo(),
-            "can_redo": self.history.can_redo(),
+            "can_undo": self.session.document().can_undo(),
+            "can_redo": self.session.document().can_redo(),
             "notice": self.notice,
             "window": !env.headless,
             "view": {
@@ -359,7 +346,7 @@ impl Workbench {
                 status["clock_limited"] = json!(self.sample.clock_limited);
             }
         }
-        let unsupported = self.circuit.unsupported();
+        let unsupported = self.circuit().unsupported();
         if unsupported > 0 {
             status["unsupported_parts"] = json!(unsupported);
         }
@@ -390,9 +377,9 @@ impl Workbench {
         Ok(json!({
             "title": self.title,
             "format": format.name(),
-            "domain": if self.circuit.analog.is_some() { "analog" } else { "digital" },
-            "components": self.circuit.nodes.len(),
-            "wires": self.circuit.wires.len(),
+            "domain": if self.circuit().analog.is_some() { "analog" } else { "digital" },
+            "components": self.circuit().nodes.len(),
+            "wires": self.circuit().wires.len(),
             "sample_current": sample_current,
             "import_report": report,
             "notice": self.notice,
@@ -417,12 +404,11 @@ impl Workbench {
         if !path.is_absolute() {
             return Err("path must be absolute".into());
         }
-        self.circuit.save(&path)?;
+        self.circuit().save(&path)?;
         self.title = document::file_title(&path);
         self.path = Some(path.clone());
         self.example = None;
-        self.saved = self.circuit.clone();
-        self.dirty_cache.set(Some(false));
+        self.session.mark_saved();
         self.notice = Some("Circuit saved.".into());
         Ok(json!({"saved": path.display().to_string()}))
     }
@@ -574,91 +560,15 @@ impl Workbench {
         Ok(status)
     }
 
-    fn component_value(&self, circuit: &Circuit, index: usize, explicit: bool) -> Value {
-        let node = &circuit.nodes[index];
-        let mut value: Value = serde_json::from_str(&crate::format::component_json(node, explicit))
-            .unwrap_or_else(|_| json!({}));
-        value["index"] = json!(index);
-        value["name"] = json!(node.name());
-        value["pins"] = pins_value(node);
-        if value.get("file").is_some() && let Some(module) = &node.module {
-            value["file"] = json!(module.path.to_string_lossy());
-        }
-        if let Some(error) = &node.module_error {
-            value["error"] = json!(error);
-        }
-        value
-    }
-
-    /// Listing reads only the requested items. For K explicit component indices and B bytes
-    /// of serialized item data, time is O(K log(K + 1) + B) and space is O(K + B).
     fn tool_get_circuit(&self, a: &Args) -> Reply {
-        let circuit = self.visible_circuit();
-        let node_count = circuit.nodes.len();
-        let wire_count = circuit.wires.len();
-        let nodes = indices(a, "components", node_count)?;
-        let component_page = circuit_page(a, "component_page", node_count)?;
-        let wire_page = circuit_page(a, "wire_page", wire_count)?;
-        let include_wires = a.get("wires").and_then(Value::as_bool).unwrap_or(true);
-        if flag(a, "document") {
-            if component_page.is_some() || wire_page.is_some() {
-                return Err("Circuit pages apply to listing, not to document exports.".into());
-            }
-            return Ok(json!({"document": crate::format::encode_with_links(circuit)}));
-        }
-        if nodes.is_some() && component_page.is_some() {
-            return Err("Choose either `components` or `component_page`.".into());
-        }
-        if !include_wires && wire_page.is_some() {
-            return Err("`wire_page` requires `wires` to be enabled.".into());
-        }
-
-        let explicit = flag(a, "all_properties");
-        let item = |index| self.component_value(circuit, index, explicit);
-        let components: Vec<_> = match nodes {
-            Some(nodes) => nodes.into_iter().map(item).collect(),
-            None => component_page
-                .clone()
-                .unwrap_or(0..node_count)
-                .map(item)
-                .collect(),
-        };
-        let mut reply = json!({
-            "domain": if circuit.analog.is_some() { "analog" } else { "digital" },
-            "grid": crate::circuit::GRID,
-            "component_count": node_count,
-            "wire_count": wire_count,
-            "components": components,
-        });
-        if let Some(page) = component_page
-            && page.end < node_count
-        {
-            reply["next_component_offset"] = json!(page.end);
-        }
-        if include_wires {
-            let range = wire_page.clone().unwrap_or(0..wire_count);
-            reply["wires"] = circuit.wires[range.clone()]
-                .iter()
-                .map(|wire| json!([wire.0.0, wire.0.1, wire.1.0, wire.1.1]))
-                .collect();
-            if wire_page.is_some() {
-                reply["wire_offset"] = json!(range.start);
-                if range.end < wire_count {
-                    reply["next_wire_offset"] = json!(range.end);
-                }
-            }
-        }
-        if let Some(view) = self.module_view() {
-            reply["subcircuit_path"] = json!(view.path);
-        }
-        Ok(reply)
+        get_circuit(self.visible_circuit(), self.module_view().map(|view| view.path.as_slice()), a)
     }
 
     fn tool_list_components(&mut self, a: &Args) -> Reply {
         let analog = match text(a, "domain")? {
             Some("analog") => true,
             Some("digital") => false,
-            None => self.circuit.analog.is_some(),
+            None => self.circuit().analog.is_some(),
             Some(other) => return Err(format!("domain must be digital or analog, not `{other}`")),
         };
         let query = text(a, "query")?.unwrap_or_default().to_lowercase();
@@ -762,7 +672,7 @@ impl Workbench {
             nodes: vec![node],
             ..Circuit::default()
         };
-        let mut value = self.component_value(&circuit, 0, true);
+        let mut value = component_value(&circuit, 0, true);
         let node = &circuit.nodes[0];
         let applicable = component_property_keys(node);
         properties.retain(|key, _| applicable.contains(key.as_str()));
@@ -807,7 +717,7 @@ impl Workbench {
     /// The open circuit as a native document.
     pub fn mcp_document(&self) -> String {
         self.definition_tabs.active().map_or_else(
-            || crate::format::encode_with_links(&self.circuit),
+            || self.session.native_document(),
             |edit| edit.editor.mcp_document(),
         )
     }
@@ -818,6 +728,98 @@ impl Workbench {
             "titles": self.tab_titles(),
         })
     }
+}
+
+fn json_result(name: &str, value: Value, structured_only: bool) -> Value {
+    let structured = outputs::schema(name).is_some();
+    let mut result = if structured && structured_only {
+        json!({"content": []})
+    } else {
+        text_result(value.to_string(), false)
+    };
+    if structured {
+        result["structuredContent"] = value;
+    }
+    result
+}
+
+fn component_value(circuit: &Circuit, index: usize, explicit: bool) -> Value {
+    let node = &circuit.nodes[index];
+    let mut value: Value = serde_json::from_str(&crate::format::component_json(node, explicit))
+        .unwrap_or_else(|_| json!({}));
+    value["index"] = json!(index);
+    value["name"] = json!(node.name());
+    value["pins"] = pins_value(node);
+    if value.get("file").is_some() && let Some(module) = &node.module {
+        value["file"] = json!(module.path.to_string_lossy());
+    }
+    if let Some(error) = &node.module_error {
+        value["error"] = json!(error);
+    }
+    value
+}
+
+/// Listing reads only the requested items. For K explicit component indices and B bytes
+/// of serialized item data, time is O(K log(K + 1) + B) and space is O(K + B).
+fn get_circuit(circuit: &Circuit, subcircuit_path: Option<&[usize]>, a: &Args) -> Reply {
+    let node_count = circuit.nodes.len();
+    let wire_count = circuit.wires.len();
+    let nodes = indices(a, "components", node_count)?;
+    let component_page = circuit_page(a, "component_page", node_count)?;
+    let wire_page = circuit_page(a, "wire_page", wire_count)?;
+    let include_wires = a.get("wires").and_then(Value::as_bool).unwrap_or(true);
+    if flag(a, "document") {
+        if component_page.is_some() || wire_page.is_some() {
+            return Err("Circuit pages apply to listing, not to document exports.".into());
+        }
+        return Ok(json!({"document": crate::format::encode_with_links(circuit)}));
+    }
+    if nodes.is_some() && component_page.is_some() {
+        return Err("Choose either `components` or `component_page`.".into());
+    }
+    if !include_wires && wire_page.is_some() {
+        return Err("`wire_page` requires `wires` to be enabled.".into());
+    }
+
+    let explicit = flag(a, "all_properties");
+    let item = |index| component_value(circuit, index, explicit);
+    let components: Vec<_> = match nodes {
+        Some(nodes) => nodes.into_iter().map(item).collect(),
+        None => component_page
+            .clone()
+            .unwrap_or(0..node_count)
+            .map(item)
+            .collect(),
+    };
+    let mut reply = json!({
+        "domain": if circuit.analog.is_some() { "analog" } else { "digital" },
+        "grid": crate::circuit::GRID,
+        "component_count": node_count,
+        "wire_count": wire_count,
+        "components": components,
+    });
+    if let Some(page) = component_page
+        && page.end < node_count
+    {
+        reply["next_component_offset"] = json!(page.end);
+    }
+    if include_wires {
+        let range = wire_page.clone().unwrap_or(0..wire_count);
+        reply["wires"] = circuit.wires[range.clone()]
+            .iter()
+            .map(|wire| json!([wire.0.0, wire.0.1, wire.1.0, wire.1.1]))
+            .collect();
+        if wire_page.is_some() {
+            reply["wire_offset"] = json!(range.start);
+            if range.end < wire_count {
+                reply["next_wire_offset"] = json!(range.end);
+            }
+        }
+    }
+    if let Some(path) = subcircuit_path {
+        reply["subcircuit_path"] = json!(path);
+    }
+    Ok(reply)
 }
 
 // ---------------------------------------------------------------------------
@@ -1104,3 +1106,12 @@ fn select_one(index: usize) -> Option<Selected> {
 
 #[cfg(test)]
 mod tests;
+
+fn confirm_dirty(dirty: bool, title: &str, a: &Args) -> Result<(), String> {
+    if dirty && !flag(a, "discard_changes") {
+        return Err(format!(
+            "“{title}” has unsaved edits. Save it with save_circuit, or pass discard_changes: true."
+        ));
+    }
+    Ok(())
+}

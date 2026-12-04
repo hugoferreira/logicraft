@@ -11,7 +11,7 @@ fn stall_worker(session: &mut Session) -> mpsc::Sender<()> {
     let (first_frame, published) = mpsc::channel();
     let (resume, suspended) = mpsc::channel();
     let first = Once::new();
-    session.editor.runtime = Runtime::spawn(session.editor.circuit.clone(), false, move || {
+    *session.editor.session.runtime_mut() = Runtime::spawn(session.editor.circuit().clone(), false, move || {
         first.call_once(|| {
             let _ = first_frame.send(());
             let _ = suspended.recv();
@@ -38,7 +38,7 @@ fn simulation_reads_reject_a_stale_frame(#[case] name: &str, #[case] args: Value
         );
     }
     let resume = stall_worker(&mut session);
-    session.editor.runtime.send(Command::Run(false));
+    session.editor.session.send(Command::Run(false));
 
     let error = session.error(name, args);
     assert!(
@@ -56,7 +56,7 @@ fn scope_export_refuses_a_stale_frame_before_touching_the_file() {
     let mut session = Session::new();
     session.call("scope_configure", json!({"open": true}));
     let resume = stall_worker(&mut session);
-    session.editor.runtime.send(Command::Run(false));
+    session.editor.session.send(Command::Run(false));
     let directory = tempfile::tempdir().unwrap();
     let path = directory.path().join("scope.csv");
     std::fs::write(&path, b"existing capture").unwrap();
@@ -83,7 +83,7 @@ fn input_acknowledgement_omits_the_old_value_and_recovers_after_the_command() {
 
     let latest = session.call("read_signals", json!({"components": [0]}));
     assert_eq!(latest["components"][0]["value"]["value"], 0);
-    assert!(session.editor.runtime.is_current(&session.editor.sample));
+    assert!(session.editor.session.runtime().is_current(&session.editor.sample));
 }
 
 #[test]

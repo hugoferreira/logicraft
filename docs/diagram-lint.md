@@ -1,6 +1,6 @@
 # Proposed schematic lint rules
 
-Status: thirteen rules are implemented. G1 (intersection only), G2, C1, and the error case of P5 are errors. C2, R5, R6, R7, S7, A1, A2, O1, and O2 are warnings. `list_issues` also returns `layout_metrics`, the bends, crossings, and wire length of the schematic, so two layouts of one circuit can be compared. The MCP `list_issues` tool returns their findings under `layout`, and the extraction tests assert that generated circuits are clean under them. The other rules are proposals. [Lint](../src/workbench/lint.rs) · [MCP tools](mcp.md#tools)
+Status: fourteen rules are implemented. G1 (intersection only), G2, C1, and the error case of P5 are errors. C2, R5, R6, R7, R8, S7, A1, A2, O1, and O2 are warnings. `list_issues` also returns `layout_metrics`, the bends, crossings, and wire length of the schematic, so two layouts of one circuit can be compared. The MCP `list_issues` tool returns their findings under `layout`, and the extraction tests assert that generated circuits are clean under them. The other rules are proposals. [Lint](../crates/logicraft-schematic/src/lint.rs) · [MCP tools](mcp.md#tools)
 
 The built-in examples were reworked against the rules. At this head they report nothing in 36 of 40 circuits. What remains: a wire that leaves a terminal sideways (R5), once each in the Bit selector, 2-to-4 decoder, and Tri-state buffer examples, where the terminal stands straight below or above the select pin, reviewed and left as a warning; and, in the Signal router, the PICK wire under the SEND terminal (G2, two segments) with four A1 and two A2 warnings, all removed by the layout in the change that moves the select pin to the body edge. A wire that reaches a select pin inside the body head-on is not a finding. Print the counts with `cargo test --release --locked --lib built_in_examples_are_linted -- --nocapture`.
 
@@ -125,6 +125,7 @@ Lengths are in grid steps, `g`, of 20 units. A body is the bounding box of a com
 | R5 | Wires meet pins head-on | The segment that ends on a pin runs along the pin's outward direction, the side of the body the pin is on. A pin on the left edge is entered from the left, never from above or below. | Warning | V6 |
 | R6 | Pins are not junctions | At most one wire end touches a pin. A net that fans out branches on the wire, at least 1g from the pin. A pull resistor, whose one pin sits on the wire it pulls, is exempt from R5 and R6. | Warning | V6 |
 | R7 | A net does not cross itself | Two wires joined end to end into one group do not cross. A crossing means a branch went around its own trunk when it could have joined it. | Warning | None in the first captures |
+| R8 | Equivalent gate inputs can avoid a crossing | An input feed crosses the final approach to another input of the same AND, NAND, OR, NOR, XOR, or XNOR gate. A clear local detour can exchange the pins and remove the crossing. The finding names the pin indices used by `get_circuit`. | Warning | Carry OR in the authored full adder |
 | S7 | Wires keep clear of bodies | A wire that does not end on a pin of a body runs at least 1g from it. Reported when more than 1g of the wire is closer. | Warning | Clocked ROM display example |
 | R4 | Routes are direct | A connection between two pins has at most two bends and is at most 1.5 times their Manhattan distance. | Warning | 19 |
 
@@ -241,7 +242,7 @@ A bend is not a defect by itself: a net that fans out needs them. Two cases are 
 
 ## Order of work
 
-1. Done: G1, G2, C1, C2, the error case of P5, R5, R6, R7, S7, A1, A2, O1, and O2, reported through `list_issues`, and extraction made clean under them. G3 is covered only where a tunnel label is involved, because the label is part of the tunnel's bounds. R2 no longer arises in the fixture because no tunnel is generated.
+1. Done: G1, G2, C1, C2, the error case of P5, R5, R6, R7, S7, A1, A2, O1, and O2, reported through `list_issues`, and extraction made clean under them. R8 also reports a safe swap of equivalent gate inputs. G3 is covered only where a tunnel label is involved, because the label is part of the tunnel's bounds. R2 no longer arises in the fixture because no tunnel is generated.
 2. G3 for component names, which needs their label boxes, and N3.
 3. P2 for subcircuit blocks. The default block layout puts pins one grid step apart, and changing it moves the pins of every existing instance, so it needs a migration or a per-definition setting.
 4. Show the findings in the window, beside conflict navigation.

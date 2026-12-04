@@ -18,15 +18,15 @@ fn opening_an_embedded_copy_matches_the_inspector_and_respects_document_guards()
     };
     let instance = extract(&mut person);
     assert_eq!(instance, extract(&mut agent));
-    let parent = agent.editor.circuit.clone();
-    let history = agent.editor.history.undo_len();
+    let parent = agent.editor.circuit().clone();
+    let history = agent.editor.session.document().undo_len();
     let rejected = agent.error(
         "subcircuit",
         json!({"action": "open_document", "component": instance}),
     );
     assert!(rejected.contains("unsaved edits"), "{rejected}");
-    assert_eq!(agent.editor.circuit, parent);
-    assert_eq!(agent.editor.history.undo_len(), history);
+    assert_eq!(*agent.editor.circuit(), parent);
+    assert_eq!(agent.editor.session.document().undo_len(), history);
 
     let opening =
         json!({"action": "open_document", "component": instance, "discard_changes": true});
@@ -45,11 +45,11 @@ fn opening_an_embedded_copy_matches_the_inspector_and_respects_document_guards()
     assert_eq!(agent.editor.mcp_document(), draft);
     assert!(agent.editor.definition_tabs.active().is_some());
     agent.call("subcircuit", json!({"action": "cancel"}));
-    assert_eq!(agent.editor.circuit, parent);
+    assert_eq!(*agent.editor.circuit(), parent);
 
     let index = usize::try_from(instance).unwrap();
     person.editor.open_module_group(index, &person.ctx);
-    assert_eq!(person.editor.circuit, parent);
+    assert_eq!(*person.editor.circuit(), parent);
     assert!(person.editor.definition_tabs.active().is_some());
     let inspector_copy = person.editor.innermost_editor();
     assert_eq!(inspector_copy.title, "Half adder copy");
@@ -70,7 +70,7 @@ fn opening_an_embedded_copy_matches_the_inspector_and_respects_document_guards()
     assert_eq!(opened["unsaved_changes"], false);
     assert_eq!(opened["can_undo"], false);
     assert!(opened["notice"].as_str().unwrap().contains("Opened a copy"));
-    assert_eq!(agent.editor.circuit, inspector_copy.circuit);
+    assert_eq!(agent.editor.circuit(), inspector_copy.circuit());
     assert!(agent.editor.pending.is_none());
     assert!(agent.editor.import_report.is_none());
 }
@@ -96,7 +96,7 @@ fn opening_a_linked_subcircuit_reloads_the_file_and_preserves_the_parent_on_erro
             {"kind": "subcircuit", "at": [1000, 0], "builtin": "7400"},
         ]}),
     );
-    let parent = agent.editor.circuit.clone();
+    let parent = agent.editor.circuit().clone();
     let linked = added["added"][0]["index"].as_u64().unwrap();
     let builtin = added["added"][1]["index"].as_u64().unwrap();
     let rejected = agent.error(
@@ -104,12 +104,12 @@ fn opening_a_linked_subcircuit_reloads_the_file_and_preserves_the_parent_on_erro
         json!({"action": "open_document", "component": builtin, "discard_changes": true}),
     );
     assert!(rejected.contains("built-in"), "{rejected}");
-    assert_eq!(agent.editor.circuit, parent);
+    assert_eq!(*agent.editor.circuit(), parent);
 
     let opening = json!({"action": "open_document", "component": linked, "discard_changes": true});
     std::fs::remove_file(&path).unwrap();
     agent.error("subcircuit", opening.clone());
-    assert_eq!(agent.editor.circuit, parent);
+    assert_eq!(*agent.editor.circuit(), parent);
     assert!(agent.editor.dirty());
 
     definition.nodes[0].label = "New input from disk".into();
@@ -120,7 +120,7 @@ fn opening_a_linked_subcircuit_reloads_the_file_and_preserves_the_parent_on_erro
         opened["path"],
         path.canonicalize().unwrap().display().to_string()
     );
-    assert_eq!(agent.editor.circuit.nodes[0].label, "New input from disk");
+    assert_eq!(agent.editor.circuit().nodes[0].label, "New input from disk");
     assert_eq!(opened["can_undo"], false);
     assert!(!agent.editor.dirty());
 }
@@ -143,10 +143,10 @@ fn define_embeds_and_places_a_native_document_as_one_edit() {
     let saved = Circuit::from_json(&session.editor.mcp_document()).unwrap();
     assert!(saved.nodes[0].module_usable());
     session.call("undo", json!({}));
-    assert!(session.editor.circuit.nodes.is_empty());
-    assert!(session.editor.circuit.subcircuits.is_empty());
+    assert!(session.editor.circuit().nodes.is_empty());
+    assert!(session.editor.circuit().subcircuits.is_empty());
     session.call("redo", json!({}));
-    assert!(session.editor.circuit.nodes[0].module_usable());
+    assert!(session.editor.circuit().nodes[0].module_usable());
 }
 
 #[test]
@@ -161,6 +161,6 @@ fn define_rejects_unresolved_links_without_creating_an_edit() {
         },
     }));
     assert!(error.contains("self-contained"), "{error}");
-    assert!(session.editor.circuit.subcircuits.is_empty());
-    assert_eq!(session.editor.history.undo_len(), 0);
+    assert!(session.editor.circuit().subcircuits.is_empty());
+    assert_eq!(session.editor.session.document().undo_len(), 0);
 }

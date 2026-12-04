@@ -42,8 +42,8 @@ fn snapshots_revisions_and_undo_preserve_effective_model_settings() {
             {"kind":"analog.configurableDiode", "at":[200,0]}
         ]}),
     );
-    let initial = session.editor.circuit.clone();
-    let history = session.editor.history.undo_len();
+    let initial = session.editor.circuit().clone();
+    let history = session.editor.session.document().undo_len();
     session.call(TOOL, json!({"action":"create", "library":"Bench"}));
     let saved = session.call(
         TOOL,
@@ -52,18 +52,18 @@ fn snapshots_revisions_and_undo_preserve_effective_model_settings() {
     let id = saved["preset"]["id"].as_u64().unwrap();
     assert!(id >= 256);
     assert_eq!(saved["preset"]["revision"], 1);
-    assert_eq!(session.editor.circuit, initial);
-    assert_eq!(session.editor.history.undo_len(), history);
+    assert_eq!(*session.editor.circuit(), initial);
+    assert_eq!(session.editor.session.document().undo_len(), history);
 
     let apply = json!({"action":"apply_preset", "library":"Bench", "family":"opAmp", "preset_id":id, "component":0});
     let applied = session.call(TOOL, apply.clone());
     assert_eq!(applied["changed"], true);
     assert_eq!(applied["preset"], saved["preset"]);
-    let from_first_revision = session.editor.circuit.clone();
+    let from_first_revision = session.editor.circuit().clone();
     let settings = Model::OpAmp(from_first_revision.nodes[0].analog.op_amp());
     assert_eq!(settings.write("From part"), saved["preset"]);
     assert_eq!(session.call(TOOL, apply.clone())["changed"], false);
-    assert_eq!(session.editor.history.undo_len(), history + 1);
+    assert_eq!(session.editor.session.document().undo_len(), history + 1);
 
     let revised = session.call(
         TOOL,
@@ -73,9 +73,9 @@ fn snapshots_revisions_and_undo_preserve_effective_model_settings() {
     assert_eq!(revised["preset"]["id"], id);
     assert_eq!(revised["preset"]["revision"], 2);
     assert_eq!(revised["preset"]["parameters"], builtin["parameters"]);
-    assert_eq!(session.editor.circuit, from_first_revision);
+    assert_eq!(*session.editor.circuit(), from_first_revision);
     assert_eq!(session.call(TOOL, apply.clone())["changed"], true);
-    let applied_revision = session.editor.circuit.clone();
+    let applied_revision = session.editor.circuit().clone();
     let settings = Model::OpAmp(applied_revision.nodes[0].analog.op_amp());
     assert_eq!(settings.write("From built-in"), revised["preset"]);
     assert_eq!(
@@ -87,12 +87,12 @@ fn snapshots_revisions_and_undo_preserve_effective_model_settings() {
     let mut incompatible = apply;
     incompatible["component"] = json!(1);
     assert!(session.error(TOOL, incompatible).contains("family"));
-    assert_eq!(session.editor.circuit, applied_revision);
-    assert_eq!(session.editor.history.undo_len(), history + 2);
+    assert_eq!(*session.editor.circuit(), applied_revision);
+    assert_eq!(session.editor.session.document().undo_len(), history + 2);
     session.call("undo", json!({"steps":2}));
-    assert_eq!(session.editor.circuit, initial);
+    assert_eq!(*session.editor.circuit(), initial);
     session.call("redo", json!({"steps":2}));
-    assert_eq!(session.editor.circuit, applied_revision);
+    assert_eq!(*session.editor.circuit(), applied_revision);
 }
 
 #[test]

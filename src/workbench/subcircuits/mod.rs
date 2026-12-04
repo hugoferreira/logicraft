@@ -14,7 +14,8 @@ mod workspace;
 #[cfg(test)]
 mod tests;
 
-pub(super) use definitions::{DefinitionRevision, DefinitionUse};
+pub(super) use logicraft_session::DefinitionRevision;
+pub(super) use definitions::DefinitionUse;
 use definitions::{definition_usage, embedded_definitions, instance_count};
 pub(super) use workspace::{
     DefinitionAction, DefinitionControls, DefinitionDocument, DefinitionSave, DefinitionTabs,
@@ -125,16 +126,16 @@ fn unique_name(names: &mut BTreeSet<String>, base: &str) -> String {
 
 impl Workbench {
     pub(super) fn embedded_modules(&self) -> Vec<Arc<Module>> {
-        embedded_definitions(&self.circuit)
+        embedded_definitions(self.circuit())
     }
 
     pub(super) fn definition_usage(&self) -> Vec<DefinitionUse> {
-        definition_usage(&self.circuit)
+        definition_usage(self.circuit())
     }
 
     /// Instances of `target` in the expanded hierarchy of the document.
     pub(super) fn definition_instances(&self, target: &Arc<Module>) -> usize {
-        instance_count(&self.circuit, target)
+        instance_count(self.circuit(), target)
     }
 
     /// Drop a definition that no component uses from the document.
@@ -188,7 +189,7 @@ impl Workbench {
     }
 
     pub(super) fn make_definition_unique(&mut self, index: usize) -> Result<(), String> {
-        let mut instance = self.circuit.nodes[index].clone();
+        let mut instance = self.circuit().nodes[index].clone();
         let source = instance
             .module
             .as_ref()
@@ -238,7 +239,7 @@ impl Workbench {
         if ui.checkbox(&mut checked, title).changed() {
             if checked {
                 let latest = self
-                    .circuit
+                    .circuit()
                     .nodes
                     .iter()
                     .filter_map(|node| node.port_id().or_else(|| node.parameter_id()))
@@ -258,10 +259,10 @@ impl Workbench {
     pub(super) fn can_extract_selection(&self) -> bool {
         self.region.nodes.len() >= 2
             && self.module_view().is_none()
-            && self.circuit.analog.is_none()
+            && self.circuit().analog.is_none()
             // Public pins and exposed parameters stay in their definition.
             && self.region.nodes.iter().all(|&index| {
-                self.circuit.nodes.get(index).is_some_and(|node| {
+                self.circuit().nodes.get(index).is_some_and(|node| {
                     node.port_id().is_none() && node.parameter_id().is_none()
                 })
             })
@@ -272,7 +273,7 @@ impl Workbench {
             return;
         }
         let region = self.selection();
-        match Extraction::prepare(&self.circuit, &region) {
+        match Extraction::prepare(self.circuit(), &region) {
             Ok(draft) => {
                 let taken: BTreeSet<_> = self
                     .embedded_modules()
@@ -280,7 +281,7 @@ impl Workbench {
                     .map(|module| module.path.to_string_lossy().into_owned())
                     .collect();
                 self.extraction = Some(ExtractionDialog {
-                    original: self.circuit.clone(),
+                    original: self.circuit().clone(),
                     names: draft.names(),
                     draft,
                     name: unique_name(&mut taken.clone(), "Subcircuit"),
@@ -377,7 +378,7 @@ impl Workbench {
             });
         });
         if create && !cancel {
-            if dialog.original != self.circuit {
+            if &dialog.original != self.circuit() {
                 self.notice = Some("The circuit changed. Select the region again.".into());
                 return;
             }

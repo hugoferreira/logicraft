@@ -27,11 +27,11 @@ fn replacing_an_exported_document_keeps_links_with_the_same_basename_distinct() 
             {"kind": "subcircuit", "at": [200, 0], "file": second}
         ]}),
     );
-    let history = session.editor.history.undo_len();
+    let history = session.editor.session.document().undo_len();
     let document = session.call("get_circuit", json!({"document": true}));
     assert_eq!(document["document"], session.editor.mcp_document());
     session.call("replace_circuit", json!({"document": document["document"]}));
-    let links = &session.editor.circuit.nodes;
+    let links = &session.editor.circuit().nodes;
     assert_eq!(
         links[0].module.as_ref().unwrap().path,
         first.canonicalize().unwrap()
@@ -40,12 +40,12 @@ fn replacing_an_exported_document_keeps_links_with_the_same_basename_distinct() 
         links[1].module.as_ref().unwrap().path,
         second.canonicalize().unwrap()
     );
-    assert_eq!(session.editor.history.undo_len(), history);
+    assert_eq!(session.editor.session.document().undo_len(), history);
 
     let mut destination = Session::new();
     let reply = destination.call("replace_circuit", json!({"document": document["document"]}));
     assert_eq!(reply["unsupported_parts"], 0);
-    assert_eq!(destination.editor.circuit, session.editor.circuit);
+    assert_eq!(destination.editor.circuit(), session.editor.circuit());
     let components = destination.call("get_circuit", json!({}));
     assert_eq!(
         components["components"][0]["file"],
@@ -72,20 +72,20 @@ fn new_relative_links_resolve_from_the_saved_document_and_undo_as_one_edit() {
     let root = files.write("Root.logicraft", digital(json!([])).to_string());
     let mut session = Session::new();
     session.call("open_circuit", json!({"path": root}));
-    let before = session.editor.circuit.clone();
+    let before = session.editor.circuit().clone();
 
     let replacement = digital(json!([
         {"kind": "subcircuit", "at": [0, 0], "file": "parts/Middle.logicraft"},
     ]));
     let reply = session.call("replace_circuit", json!({"document": replacement}));
     assert_eq!(reply["unsupported_parts"], 0);
-    let module = session.editor.circuit.nodes[0].module.as_ref().unwrap();
+    let module = session.editor.circuit().nodes[0].module.as_ref().unwrap();
     let leaf_module = module.circuit.nodes[0].module.as_ref().unwrap();
     assert_eq!(leaf_module.path, leaf.canonicalize().unwrap());
     assert_eq!(session.editor.path.as_deref(), Some(root.as_path()));
-    assert_eq!(session.editor.history.undo_len(), 1);
+    assert_eq!(session.editor.session.document().undo_len(), 1);
     session.call("undo", json!({}));
-    assert_eq!(session.editor.circuit, before);
+    assert_eq!(*session.editor.circuit(), before);
     assert_eq!(
         std::fs::read_to_string(root).unwrap(),
         digital(json!([])).to_string()
@@ -104,7 +104,7 @@ fn an_already_loaded_link_survives_a_missing_file_and_a_unique_legacy_name() {
             {"kind": "subcircuit", "at": [0, 0], "file": file}
         ]}),
     );
-    let before = session.editor.circuit.clone();
+    let before = session.editor.circuit().clone();
     let document = session.editor.mcp_document();
     std::fs::remove_file(file).unwrap();
     let legacy = digital(json!([
@@ -115,9 +115,9 @@ fn an_already_loaded_link_survives_a_missing_file_and_a_unique_legacy_name() {
             session.call("replace_circuit", json!({"document": document}))["unsupported_parts"],
             0
         );
-        assert_eq!(session.editor.circuit, before);
+        assert_eq!(*session.editor.circuit(), before);
     }
-    assert_eq!(session.editor.history.undo_len(), 1);
+    assert_eq!(session.editor.session.document().undo_len(), 1);
 }
 
 #[test]
@@ -134,22 +134,22 @@ fn ambiguous_legacy_names_never_reuse_the_wrong_link() {
             {"kind": "subcircuit", "at": [200, 0], "file": second}
         ]}),
     );
-    let before = session.editor.circuit.clone();
+    let before = session.editor.circuit().clone();
     let legacy = digital(json!([
         {"kind": "subcircuit", "at": [0, 0], "file": "Block.logicraft"}
     ]));
     let result = session.call("replace_circuit", json!({"document": legacy}));
     assert_eq!(result["unsupported_parts"], 1);
-    assert!(session.editor.circuit.nodes[0].module.is_none());
+    assert!(session.editor.circuit().nodes[0].module.is_none());
     assert!(
-        session.editor.circuit.nodes[0]
+        session.editor.circuit().nodes[0]
             .module_error
             .as_deref()
             .unwrap()
             .contains("ambiguous")
     );
     session.call("undo", json!({}));
-    assert_eq!(session.editor.circuit, before);
+    assert_eq!(*session.editor.circuit(), before);
 }
 
 #[test]
@@ -164,7 +164,7 @@ fn missing_and_cyclic_links_are_reported_without_attaching_a_definition() {
     ]));
     let result = session.call("replace_circuit", json!({"document": replacement}));
     assert_eq!(result["unsupported_parts"], 2);
-    let nodes = &session.editor.circuit.nodes;
+    let nodes = &session.editor.circuit().nodes;
     assert!(
         nodes[0]
             .module_error
