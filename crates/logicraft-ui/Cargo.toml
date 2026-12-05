@@ -5,6 +5,9 @@ edition = "2024"
 license = "MIT AND GPL-2.0-or-later"
 description = "Reusable egui controls from Logicraft"
 
+[features]
+neutral-palette = []
+
 [dependencies]
 egui = "=0.36.2"
 
