@@ -1,7 +1,7 @@
 //! Shared inspector and settings fields.
 
 use super::segments::{paint_toggle, segments};
-use super::{CONTROL_HEIGHT, CONTROL_PADDING, CONTROL_RADIUS, control_stroke, text};
+use super::{CONTROL_HEIGHT, CONTROL_PADDING, CONTROL_RADIUS, buttons, control_stroke, text};
 use crate::theme::{MUTED, SURFACE};
 use egui::{
     Align, Color32, FontId, Layout, Margin, Rect, Response, RichText, Sense, Ui, Vec2, pos2, vec2,
@@ -241,7 +241,9 @@ impl<'a> Property<'a> {
         self.enabled(self.enabled && !options.is_empty())
             .menu(ui, selected, |ui| {
                 for (option, name) in &options {
-                    ui.selectable_value(value, *option, name.as_ref());
+                    if buttons::selectable(ui, *value == *option, name.as_ref()).clicked() {
+                        *value = *option;
+                    }
                 }
             });
         *value != before

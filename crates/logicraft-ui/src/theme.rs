@@ -2,27 +2,39 @@
 use egui::{Align2, Color32, FontId, Painter, Pos2};
 
 macro_rules! palette {
-    ($($token:ident, $name:literal, [$red:literal, $green:literal, $blue:literal];)+) => {
-        $(pub const $token: Color32 = Color32::from_rgb($red, $green, $blue);)+
+    ($($token:ident, $name:literal, $color:expr;)+) => {
+        $(pub const $token: Color32 = $color;)+
 
         pub const PALETTE: &[(&str, Color32)] = &[$(($name, $token)),+];
     };
 }
 
+const fn rgb([red, green, blue]: [u8; 3]) -> Color32 {
+    Color32::from_rgb(red, green, blue)
+}
+
+const fn chrome(blue: [u8; 3], neutral: [u8; 3]) -> Color32 {
+    rgb(if cfg!(feature = "neutral-palette") {
+        neutral
+    } else {
+        blue
+    })
+}
+
 palette! {
-    BG, "Background", [13, 19, 29];
-    PANEL, "Panel", [20, 28, 41];
-    TOP, "Toolbar", [18, 25, 37];
-    SURFACE, "Surface", [24, 35, 50];
-    BORDER, "Border", [43, 57, 76];
-    TEXT, "Text", [234, 240, 250];
-    MUTED, "Muted", [155, 173, 198];
-    DIM, "Dim", [111, 132, 161];
-    MINT, "Mint", [93, 229, 190];
-    MINT_BG, "Selection fill", [24, 59, 56];
-    BLUE, "Blue", [107, 153, 221];
-    ORANGE, "Warning", [244, 186, 107];
-    RED, "Error", [243, 125, 140];
+    BG, "Background", chrome([13, 19, 29], [18, 18, 20]);
+    PANEL, "Panel", chrome([20, 28, 41], [24, 24, 27]);
+    TOP, "Toolbar", chrome([18, 25, 37], [22, 22, 25]);
+    SURFACE, "Surface", chrome([24, 35, 50], [32, 32, 36]);
+    BORDER, "Border", chrome([43, 57, 76], [53, 53, 58]);
+    TEXT, "Text", chrome([234, 240, 250], [235, 235, 238]);
+    MUTED, "Muted", chrome([155, 173, 198], [164, 164, 173]);
+    DIM, "Dim", chrome([111, 132, 161], [117, 117, 128]);
+    MINT, "Mint", rgb([93, 229, 190]);
+    MINT_BG, "Selection fill", chrome([24, 59, 56], [29, 52, 48]);
+    BLUE, "Blue", rgb([107, 153, 221]);
+    ORANGE, "Warning", rgb([244, 186, 107]);
+    RED, "Error", rgb([243, 125, 140]);
 }
 
 pub fn label(p: &Painter, pos: Pos2, align: Align2, text: &str, size: f32, color: Color32) {

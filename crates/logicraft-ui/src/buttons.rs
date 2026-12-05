@@ -2,7 +2,38 @@
 use super::{CONTROL_RADIUS, focus_outline, focus_outline_with_color};
 use crate::icons::{Icon, icon};
 use crate::theme::{DIM, MINT, MINT_BG, MUTED, ORANGE, SURFACE, TEXT, label};
-use egui::{Align2, Color32, Response, RichText, Sense, Stroke, StrokeKind, Ui, Vec2, pos2, vec2};
+use egui::{
+    Align2, Button, Color32, IntoAtoms, Response, RichText, Sense, Stroke, StrokeKind, Ui, Vec2,
+    pos2, vec2, widget_style::WidgetState,
+};
+
+/// Hide an idle button's frame while reserving its border in every state.
+/// Call before adding the button so egui's next widget ID identifies it.
+pub fn quiet_frame<'a>(ui: &Ui, button: Button<'a>) -> Button<'a> {
+    let state = ui
+        .ctx()
+        .read_response(ui.next_auto_id())
+        .map_or(WidgetState::Inactive, |response| response.widget_state());
+    if state == WidgetState::Inactive {
+        let width = ui.visuals().widgets.inactive.bg_stroke.width;
+        button
+            .fill(Color32::TRANSPARENT)
+            .stroke(Stroke::new(width, Color32::TRANSPARENT))
+    } else {
+        button
+    }
+}
+
+/// A selectable row with a stable size when an unselected item is hovered.
+pub fn selectable<'a>(ui: &mut Ui, selected: bool, title: impl IntoAtoms<'a>) -> Response {
+    let button = Button::new(title).selected(selected).frame(true);
+    let button = if selected {
+        button
+    } else {
+        quiet_frame(ui, button)
+    };
+    ui.add(button)
+}
 
 pub const TOOLBAR_BUTTON_HEIGHT: f32 = if cfg!(target_os = "macos") {
     28.0
