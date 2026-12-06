@@ -63,7 +63,7 @@ pub(super) fn subcircuit_pin_rows(
             }
             let bits = if port.bits == 1 { "bit" } else { "bits" };
             let details = format!("{name} · {direction} · {} {bits} · {value}", port.bits);
-            row.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Label, true, &details));
+            row.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Label, true, &details));
             row.on_hover_text(details);
         }
     });
@@ -77,7 +77,7 @@ impl Workbench {
         };
         let mut accept = false;
         let mut cancel = false;
-        let dialog = egui::Modal::new(egui::Id::new("chip pin layout")).show(ctx, |ui| {
+        let dialog = egui::Modal::new(egui::Id::unique("chip pin layout")).show(ctx, |ui| {
             ui.set_width(526.0);
             ui.heading("Chip pin layout");
             text(

@@ -447,7 +447,10 @@ impl Workbench {
         use egui_winit::winit::raw_window_handle::HasDisplayHandle;
 
         let display = window.display_handle().ok().map(|handle| handle.as_raw());
-        let clipboard = RefCell::new(egui_winit::clipboard::Clipboard::new(display));
+        // SAFETY: the display handle must outlive the clipboard. The workbench
+        // and its sub-editors hold the only references to the clipboard, and
+        // eframe drops the application before it closes the display.
+        let clipboard = RefCell::new(unsafe { egui_winit::clipboard::Clipboard::new(display) });
         self.read_clipboard = Some(Rc::new(move || clipboard.borrow_mut().get()));
     }
 

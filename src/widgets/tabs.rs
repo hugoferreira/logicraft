@@ -51,7 +51,7 @@ impl ViewTab {
             editing_definition,
             closable,
         } = state;
-        let id = ui.id().with(self.id);
+        let id = ui.scope_id().with(self.id);
         let title = self.label();
         let TabResponse {
             body: selected,

@@ -121,7 +121,7 @@ fn waveform_gestures_zoom_at_pointer_and_select_a_range() {
             |ui| {
                 view.measurement_panel(ui, &frame);
                 let range = view.visible_range(frame.sample_count());
-                view.cursor_area(ui, &frame, plot, ui.id().with("waveform"), |pos| {
+                view.cursor_area(ui, &frame, plot, ui.scope_id().with("waveform"), |pos| {
                     let fraction = ((pos.x - plot.left()) / plot.width()).clamp(0.0, 1.0);
                     range.start + (fraction * (range.len() - 1) as f32).round() as usize
                 });

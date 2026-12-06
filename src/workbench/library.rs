@@ -416,7 +416,7 @@ impl Workbench {
                                     );
                                     response.widget_info(|| {
                                         egui::WidgetInfo::labeled(
-                                            egui::WidgetType::Button,
+                                            egui::Role::Button,
                                             true,
                                             kind.name(),
                                         )
@@ -648,7 +648,7 @@ fn chip_library_item(ui: &mut Ui, chip: &chips::Chip, selected: bool) -> Respons
         TEXT,
     );
     library_row_detail(&painter, rect, chip.description);
-    response.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, true, chip.number));
+    response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, chip.number));
     response.on_hover_text(format!("{} · {}", chip.number, chip.description))
 }
 
@@ -696,7 +696,7 @@ fn definition_library_item(ui: &mut Ui, name: &str, detail: &str, selected: bool
         );
         library_row_detail(&painter, rect, detail);
     }
-    response.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, true, name));
+    response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, name));
     response.on_hover_text(format!(
         "{name} · {detail}\nClick to place. Right-click to edit or remove."
     ))

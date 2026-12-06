@@ -59,7 +59,7 @@ pub(super) fn effect_row(ui: &mut Ui, label: &str, mut enabled: bool, open: bool
         enabled = !enabled;
     }
     tick.widget_info(|| {
-        egui::WidgetInfo::selected(egui::WidgetType::Checkbox, ui.is_enabled(), enabled, label)
+        egui::WidgetInfo::selected(egui::Role::CheckBox, ui.is_enabled(), enabled, label)
     });
     let details_label = format!("{label} parameters");
     let disclosure = details
@@ -67,7 +67,7 @@ pub(super) fn effect_row(ui: &mut Ui, label: &str, mut enabled: bool, open: bool
         .on_hover_text(&details_label);
     disclosure.widget_info(|| {
         egui::WidgetInfo::selected(
-            egui::WidgetType::Button,
+            egui::Role::Button,
             ui.is_enabled(),
             details.is_open(),
             details_label.as_str(),
@@ -159,12 +159,7 @@ fn disclosure_section(
     let response =
         state.show_toggle_button(&mut button_ui, egui::collapsing_header::paint_default_icon);
     response.widget_info(|| {
-        egui::WidgetInfo::selected(
-            egui::WidgetType::Button,
-            ui.is_enabled(),
-            state.is_open(),
-            title,
-        )
+        egui::WidgetInfo::selected(egui::Role::Button, ui.is_enabled(), state.is_open(), title)
     });
     state.show_body_unindented(ui, contents).is_some()
 }
@@ -190,7 +185,7 @@ impl PlotFrame {
     ) -> Option<Self> {
         let (bounds, response) =
             ui.allocate_exact_size(vec2(ui.available_width().max(1.0), 156.0), Sense::hover());
-        response.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Other, true, name));
+        response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Unknown, true, name));
         let painter = ui.painter_at(bounds);
         painter.rect_filled(bounds, 5.0, BG);
         let font = FontId::proportional(10.0);

@@ -119,7 +119,7 @@ pub(super) fn characteristics(
 ) -> bool {
     model_inspector::curves(ui, requested.is_some(), |ui| {
         let plots = Plot::for_family(settings.family());
-        let selection = ui.id().with("semiconductor plot");
+        let selection = ui.scope_id().with("semiconductor plot");
         let mut index = requested
             .and_then(|(cache, _)| plots.iter().position(|&plot| plot == cache.plot))
             .or_else(|| ui.data(|data| data.get_temp::<usize>(selection)))

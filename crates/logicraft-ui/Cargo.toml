@@ -9,7 +9,7 @@ description = "Reusable egui controls from Logicraft"
 neutral-palette = []
 
 [dependencies]
-egui = "=0.36.2"
+egui = "=0.38.0"
 
 [lints]
 workspace = true

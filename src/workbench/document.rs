@@ -136,7 +136,7 @@ impl Workbench {
             return;
         };
         let mut close = false;
-        let dialog = egui::Modal::new(egui::Id::new("import report")).show(ctx, |ui| {
+        let dialog = egui::Modal::new(egui::Id::unique("import report")).show(ctx, |ui| {
             ui.set_width(520.0);
             ui.heading(format!("Imported from {format}"));
             ui.label(format!(
@@ -336,7 +336,7 @@ impl Workbench {
 
     pub(super) fn save_changes_dialog(&mut self, ctx: &Context) {
         if let Some(action) = self.pending.clone() {
-            egui::Modal::new(egui::Id::new("save changes")).show(ctx, |ui| {
+            egui::Modal::new(egui::Id::unique("save changes")).show(ctx, |ui| {
                 ui.heading("Save changes?");
                 ui.label(format!("“{}” has unsaved edits.", self.title));
                 ui.add_space(9.0);

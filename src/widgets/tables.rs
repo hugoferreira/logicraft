@@ -120,25 +120,42 @@ mod tests {
         let table = TruthTable::analyze(&circuit).unwrap();
         assert_eq!(table.rows.len(), 1024);
         let ctx = Context::default();
-        let render = |offset| {
+        let frame = |events| {
             let mut output = ctx.run_ui(
                 egui::RawInput {
                     screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(250.0, 220.0))),
+                    events,
                     ..Default::default()
                 },
-                |ui| {
-                    let id = ui.make_persistent_id(egui::IdSalt::new("truth rows"));
-                    if let Some(offset) = offset {
-                        let mut state =
-                            egui::scroll_area::State::load(&ctx, id).unwrap_or_default();
-                        state.offset = offset;
-                        state.store(&ctx, id);
-                    }
-                    truth_table(ui, &table);
-                },
+                |ui| truth_table(ui, &table),
             );
             output.textures_delta.clear();
             output
+        };
+        // Scrolls the content by `distance` with the pointer over the table,
+        // then draws frames until the scroll animation has settled.
+        let render = |distance: Option<egui::Vec2>| {
+            let Some(distance) = distance else {
+                return frame(Vec::new());
+            };
+            frame(vec![
+                egui::Event::PointerMoved(Pos2::new(125.0, 110.0)),
+                egui::Event::MouseWheel {
+                    source: egui::MouseWheelSource::Unknown,
+                    unit: egui::MouseWheelUnit::Point,
+                    delta: -distance,
+                    modifiers: egui::Modifiers::NONE,
+                    phase: egui::TouchPhase::Move,
+                },
+            ]);
+            let mut settled = frame(Vec::new());
+            for _ in 0..600 {
+                if !ctx.has_requested_repaint() {
+                    break;
+                }
+                settled = frame(Vec::new());
+            }
+            settled
         };
         let contains = |frame: &egui::FullOutput, value| {
             frame.shapes.iter().any(|entry| {

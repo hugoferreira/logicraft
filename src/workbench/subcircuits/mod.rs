@@ -308,7 +308,7 @@ impl Workbench {
         };
         let mut create = false;
         let mut cancel = false;
-        let response = egui::Modal::new(egui::Id::new("extract subcircuit")).show(ctx, |ui| {
+        let response = egui::Modal::new(egui::Id::unique("extract subcircuit")).show(ctx, |ui| {
             ui.set_width(388.0);
             ui.heading("Create subcircuit");
             text(

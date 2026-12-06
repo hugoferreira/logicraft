@@ -156,7 +156,7 @@ impl Workbench {
         }
         let mut open = true;
         egui::Window::new(format!("{label} · Instruction trace"))
-            .id(egui::Id::new("6502 instruction trace"))
+            .id(egui::Id::unique("6502 instruction trace"))
             .open(&mut open)
             .default_width(400.0)
             .show(ctx, |ui| {

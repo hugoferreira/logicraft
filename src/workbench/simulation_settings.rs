@@ -74,7 +74,7 @@ impl Workbench {
         let (_, dismiss) = settings_window(
             ui.ctx(),
             SettingsWindow {
-                id: ui.id().with("simulation settings"),
+                id: ui.scope_id().with("simulation settings"),
                 title: "Simulation settings",
                 default_pos: origin,
                 width,

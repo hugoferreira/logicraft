@@ -170,7 +170,7 @@ impl Viewer {
         let height = (screen.height() - 250.0).clamp(132.0, 418.0);
         let mut open = true;
         egui::Window::new(format!("{} · Memory", node.display_label()))
-            .id(egui::Id::new(("memory viewer", self.tab, self.index)))
+            .id(egui::Id::unique(("memory viewer", self.tab, self.index)))
             .open(&mut open)
             .collapsible(false)
             .resizable([true, false])
@@ -455,7 +455,8 @@ impl Viewer {
                             ),
                             vec2(cell_width, ROW_HEIGHT),
                         );
-                        let response = ui.interact(cell, ui.id().with(address), Sense::click());
+                        let response =
+                            ui.interact(cell, ui.scope_id().with(address), Sense::click());
                         let response = response.on_hover_cursor(egui::CursorIcon::PointingHand);
                         if response.clicked() {
                             self.select(address, digits, false);

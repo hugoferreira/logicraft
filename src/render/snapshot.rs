@@ -11,7 +11,7 @@ pub fn write(path: &Path, image: &ColorImage) -> Result<(), String> {
     write_png(
         path,
         image.as_raw(),
-        image.size.map(|dimension| dimension as u32),
+        image.resolution().map(|dimension| dimension as u32),
     )
 }
 

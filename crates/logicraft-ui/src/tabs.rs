@@ -58,11 +58,7 @@ impl TabFace<'_> {
             }
             focus_outline(&painter, close_rect, &response);
             response.widget_info(|| {
-                egui::WidgetInfo::labeled(
-                    egui::WidgetType::Button,
-                    response.enabled(),
-                    "Close view",
-                )
+                egui::WidgetInfo::labeled(egui::Role::Button, response.enabled(), "Close view")
             });
             response.on_hover_text("Close view").clicked() || body.middle_clicked()
         });
@@ -117,12 +113,7 @@ impl TabFace<'_> {
             painter.galley(position, layout, tint);
         }
         body.widget_info(|| {
-            egui::WidgetInfo::selected(
-                egui::WidgetType::SelectableLabel,
-                body.enabled(),
-                self.active,
-                self.title,
-            )
+            egui::WidgetInfo::selected(egui::Role::Button, body.enabled(), self.active, self.title)
         });
         focus_outline(&painter, surface.intersect(body.rect), body);
         hot
