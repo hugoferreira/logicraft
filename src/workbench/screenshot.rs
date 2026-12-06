@@ -1,4 +1,6 @@
 //! Screenshot view selection and native or offscreen capture.
+use std::sync::Mutex;
+
 use super::{
     AnalogTraceTarget, Analysis, Arc, Context, Duration, Instant, PathBuf, Pos2, Rect, Selected,
     Vec2, Workbench, configure, egui, snapshot,
@@ -14,6 +16,8 @@ pub(super) struct Snapshot {
     path: PathBuf,
     frames: u16,
     started: Instant,
+    /// The window's pixels, once the native capture delivers them.
+    captured: Arc<Mutex<Option<Arc<egui::ColorImage>>>>,
 }
 
 impl Snapshot {
@@ -22,6 +26,7 @@ impl Snapshot {
             path,
             frames: 0,
             started: Instant::now(),
+            captured: Arc::default(),
         }
     }
 }
@@ -132,21 +137,24 @@ impl Workbench {
             return;
         };
         shot.frames += 1;
-        let image = ctx.input(|input| {
-            input.events.iter().find_map(|event| {
-                if let egui::Event::Screenshot { image, .. } = event {
-                    Some(Arc::clone(image))
-                } else {
-                    None
-                }
-            })
-        });
+        let image = shot
+            .captured
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .take();
         if let Some(image) = image {
             let result = snapshot::write(&shot.path, &image);
             self.shot = None;
             self.finish_snapshot(ctx, result);
         } else if shot.frames == NATIVE_RETRY_FRAME {
-            ctx.send_viewport_cmd(egui::ViewportCommand::Screenshot(egui::UserData::default()));
+            let captured = Arc::clone(&shot.captured);
+            let repaint = ctx.clone();
+            ctx.request_screenshot(move |image| {
+                *captured
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(image);
+                repaint.request_repaint();
+            });
         } else if shot.frames >= OFFSCREEN_FALLBACK_FRAME {
             // An occluded Metal window can refuse drawable textures. Capture
             // the same egui view with wgpu even when the surface is unavailable.

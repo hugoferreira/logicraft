@@ -128,7 +128,7 @@ fn clock_number(
     max: u32,
 ) -> u32 {
     const SET_WIDTH: f32 = 30.0;
-    let id = ui.id().with((caption, index));
+    let id = ui.scope_id().with((caption, index));
     let mut entry = ui
         .data_mut(|data| data.get_temp::<(u64, String)>(id))
         .filter(|(saved_revision, _)| *saved_revision == revision)
@@ -171,8 +171,7 @@ fn clock_number(
                 .frame(Frame::NONE)
                 .desired_width(inner.width())
                 .min_size(inner.size())
-                .horizontal_align(Align::Max)
-                .vertical_align(Align::Center)
+                .align(egui::Align2::RIGHT_CENTER)
                 .margin(Margin::ZERO)
                 .font(font),
         );
@@ -181,11 +180,7 @@ fn clock_number(
             control_frame_shape(field, response.hovered(), response.has_focus()),
         );
         response.widget_info(|| {
-            egui::WidgetInfo::labeled(
-                egui::WidgetType::TextEdit,
-                true,
-                format!("{caption} ({unit})"),
-            )
+            egui::WidgetInfo::labeled(egui::Role::TextInput, true, format!("{caption} ({unit})"))
         });
         let response = response.on_hover_text(hint);
         let enter = (response.has_focus() || response.lost_focus())

@@ -1474,7 +1474,11 @@ impl Workbench {
             origin,
             zoom: scale,
         };
-        let response = ui.interact(map, ui.id().with("navigation map"), Sense::click_and_drag());
+        let response = ui.interact(
+            map,
+            ui.scope_id().with("navigation map"),
+            Sense::click_and_drag(),
+        );
         if let Some(pointer) = response
             .interact_pointer_pos()
             .filter(|p| inner.contains(*p))
@@ -1547,12 +1551,16 @@ impl Workbench {
     }
 
     fn canvas_footer(&mut self, ui: &mut Ui, painter: &Painter, rect: Rect, nav: Rect) {
-        ui.interact(nav, ui.id().with("canvas controls options"), Sense::click())
-            .context_menu(|ui| self.canvas_controls_menu(ui));
+        ui.interact(
+            nav,
+            ui.scope_id().with("canvas controls options"),
+            Sense::click(),
+        )
+        .context_menu(|ui| self.canvas_controls_menu(ui));
         let legend_left = rect.left() + 17.0;
         let legend = Rect::from_min_size(pos2(legend_left, nav.top()), vec2(244.0, nav.height()));
         if legend.right() + 8.0 < nav.left() {
-            ui.interact(legend, ui.id().with("legend options"), Sense::click())
+            ui.interact(legend, ui.scope_id().with("legend options"), Sense::click())
                 .context_menu(|ui| self.canvas_controls_menu(ui));
             painter.rect(
                 legend,
@@ -1625,7 +1633,7 @@ impl Workbench {
         ] {
             let center = pos2(nav.left() + offset, nav.center().y);
             let rect_button = Rect::from_center_size(center, vec2(25.0, 26.0));
-            let res = ui.interact(rect_button, ui.id().with(tip), Sense::click());
+            let res = ui.interact(rect_button, ui.scope_id().with(tip), Sense::click());
             if res.hovered() {
                 painter.rect_filled(rect_button, 4.0, SURFACE);
             }

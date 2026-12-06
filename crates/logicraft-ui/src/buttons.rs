@@ -153,7 +153,7 @@ pub fn styled_bar_button(
     focus_outline_with_color(p, rect, &response, accent.map_or(MINT, |(tint, _, _)| tint));
     response.widget_info(|| {
         egui::WidgetInfo::selected(
-            egui::WidgetType::Button,
+            egui::Role::Button,
             enabled,
             style == BarButtonStyle::Selected,
             tip,
@@ -229,9 +229,8 @@ pub fn run_button(ui: &mut Ui, running: bool) -> Response {
         tint,
     );
     focus_outline(ui.painter(), rect, &response);
-    response.widget_info(|| {
-        egui::WidgetInfo::labeled(egui::WidgetType::Button, response.enabled(), title)
-    });
+    response
+        .widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, response.enabled(), title));
     response
         .on_hover_cursor(egui::CursorIcon::PointingHand)
         .on_hover_text(action)

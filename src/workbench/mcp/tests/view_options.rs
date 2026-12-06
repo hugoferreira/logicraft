@@ -255,6 +255,7 @@ fn view_options_opens_a_floating_shortcut_reference_with_platform_keys() {
         vec![
             egui::Event::PointerMoved(locate(&reference, "Select all").unwrap()),
             egui::Event::MouseWheel {
+                source: egui::MouseWheelSource::Unknown,
                 unit: egui::MouseWheelUnit::Point,
                 delta: egui::vec2(0.0, -96.0),
                 modifiers: egui::Modifiers::NONE,

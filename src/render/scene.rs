@@ -246,7 +246,10 @@ fn map_symbols<'a>(
         return;
     }
     let ctx = painter.ctx();
-    let layer = egui::LayerId::new(egui::Order::Background, egui::Id::new("map symbol capture"));
+    let layer = egui::LayerId::new(
+        egui::Order::Background,
+        egui::Id::unique("map symbol capture"),
+    );
     let capture = Painter::new(ctx.clone(), layer, Rect::EVERYTHING);
     // Render at unit scale, then project the finished shapes. Drawing directly
     // at map zoom would apply the canvas's minimum sizes for strokes and pins.

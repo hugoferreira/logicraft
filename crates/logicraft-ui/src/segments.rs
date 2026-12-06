@@ -208,12 +208,7 @@ fn segment_choices<T: Copy + PartialEq>(
             );
         }
         segment.widget_info(|| {
-            egui::WidgetInfo::selected(
-                egui::WidgetType::RadioButton,
-                segment.enabled(),
-                selected,
-                title,
-            )
+            egui::WidgetInfo::selected(egui::Role::RadioButton, segment.enabled(), selected, title)
         });
         if !hint.is_empty() {
             segment.on_hover_text(hint);

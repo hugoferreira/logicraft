@@ -330,7 +330,7 @@ impl DesignReference {
             let (rect, _) =
                 ui.allocate_exact_size(vec2(ui.available_width(), 100.0), Sense::hover());
             let plot = rect.shrink(6.0);
-            let id = ui.id().with("reference waveform");
+            let id = ui.scope_id().with("reference waveform");
             let range = self.waveform.range(window);
             let first = samples[range.start].0;
             let last = samples[range.end - 1].0;
@@ -512,7 +512,7 @@ fn signals(ui: &mut Ui) {
                 .show(ui)
                 .response;
                 row.widget_info(|| {
-                    egui::WidgetInfo::labeled(egui::WidgetType::Button, row.enabled(), &action)
+                    egui::WidgetInfo::labeled(egui::Role::Button, row.enabled(), &action)
                 });
                 if row.on_hover_text(action).clicked() {
                     ui.ctx().copy_text(value);

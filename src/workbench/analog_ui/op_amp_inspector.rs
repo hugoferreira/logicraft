@@ -246,7 +246,7 @@ pub(super) fn characteristics(
     requested: Option<(&Arc<CachedPreview>, bool)>,
 ) -> bool {
     model_inspector::curves(ui, requested.is_some(), |ui| {
-        let id = ui.id().with("op-amp preview");
+        let id = ui.scope_id().with("op-amp preview");
         let cached = requested
             .map(|(preview, _)| Arc::clone(preview))
             .or_else(|| ui.data(|data| data.get_temp::<Arc<CachedPreview>>(id)));

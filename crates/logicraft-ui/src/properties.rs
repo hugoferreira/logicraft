@@ -187,7 +187,7 @@ impl<'a> Property<'a> {
         contents(&mut child, row.with_max_x(field.left() - gap))
     }
 
-    fn describe(self, response: Response, kind: egui::WidgetType) -> Response {
+    fn describe(self, response: Response, kind: egui::Role) -> Response {
         response.widget_info(|| egui::WidgetInfo::labeled(kind, response.enabled(), self.title));
         self.hint(response)
     }
@@ -218,9 +218,9 @@ impl<'a> Property<'a> {
                     .margin(Margin::symmetric(CONTROL_PADDING as i8, 0))
                     .desired_width(size.x - 2.0 * CONTROL_PADDING)
                     .min_size(size)
-                    .vertical_align(Align::Center),
+                    .align(egui::Align2::LEFT_CENTER),
             );
-            self.describe(response, egui::WidgetType::TextEdit)
+            self.describe(response, egui::Role::TextInput)
         })
     }
 
@@ -253,7 +253,7 @@ impl<'a> Property<'a> {
     pub fn menu(self, ui: &mut Ui, selected: &str, contents: impl FnOnce(&mut Ui)) {
         self.show(ui, |ui| {
             let response = combo(ui, self.title, selected, contents);
-            self.describe(response, egui::WidgetType::ComboBox);
+            self.describe(response, egui::Role::ComboBox);
         });
     }
 
@@ -272,12 +272,7 @@ impl<'a> Property<'a> {
             let on = *value;
             paint_toggle(ui, rect, &response, on);
             response.widget_info(|| {
-                egui::WidgetInfo::selected(
-                    egui::WidgetType::Checkbox,
-                    response.enabled(),
-                    on,
-                    self.title,
-                )
+                egui::WidgetInfo::selected(egui::Role::CheckBox, response.enabled(), on, self.title)
             });
             self.hint(response);
             changed
@@ -301,7 +296,7 @@ impl<'a> Property<'a> {
             let editing = ui.memory(|memory| memory.has_focus(ui.next_auto_id()));
             let response = control(ui, editing);
             response.widget_info(|| {
-                egui::WidgetInfo::labeled(egui::WidgetType::DragValue, response.enabled(), name)
+                egui::WidgetInfo::labeled(egui::Role::SpinButton, response.enabled(), name)
             });
             self.disabled_hint(response.on_hover_text(format!("{name}\n{hint}")))
         })
@@ -327,7 +322,7 @@ impl<'a> Property<'a> {
                 field = field.suffix(unit);
             }
             let response = ui.add(field);
-            self.describe(response, egui::WidgetType::DragValue)
+            self.describe(response, egui::Role::SpinButton)
         })
     }
 

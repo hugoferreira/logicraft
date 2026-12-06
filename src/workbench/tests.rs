@@ -593,7 +593,8 @@ fn clock_frequency_accepts_typed_values_and_fast_status_stays_steady() {
                 ..Default::default()
             },
             |ui| {
-                fields = ["Frequency", "High time"].map(|name| ui.id().with((name, identity.0)));
+                fields =
+                    ["Frequency", "High time"].map(|name| ui.scope_id().with((name, identity.0)));
                 clock_controls(
                     ui,
                     crate::widgets::Form::Settings,
@@ -1179,6 +1180,7 @@ fn wheel_scroll_pans_the_canvas_and_explicit_zoom_changes_scale(workbench: (Cont
     frame(
         &mut editor,
         vec![egui::Event::MouseWheel {
+            source: egui::MouseWheelSource::Unknown,
             unit: egui::MouseWheelUnit::Point,
             delta: vec2(4.0, -5.0),
             modifiers: egui::Modifiers::NONE,

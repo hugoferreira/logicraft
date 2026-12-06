@@ -95,7 +95,7 @@ impl Workbench {
                     self.status(ui);
                     ui.interact(
                         ui.max_rect(),
-                        ui.id().with("status options"),
+                        ui.scope_id().with("status options"),
                         Sense::click(),
                     )
                     .context_menu(|ui| {
@@ -465,7 +465,7 @@ impl Workbench {
             return;
         };
         let mut found = None;
-        let response = egui::Modal::new(egui::Id::new("find component")).show(ctx, |ui| {
+        let response = egui::Modal::new(egui::Id::unique("find component")).show(ctx, |ui| {
             ui.set_width(388.0);
             ui.heading("Find component");
             let field = ui.add(

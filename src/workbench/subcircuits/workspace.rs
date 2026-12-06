@@ -167,7 +167,7 @@ impl WorkspaceGroups {
                 Cow::Borrowed(group.title.as_str())
             };
             let subcircuit = !group.path.is_empty();
-            let id = ui.id().with(("circuit group", &group.path));
+            let id = ui.scope_id().with(("circuit group", &group.path));
             let response = TabFace {
                 title: &caption,
                 active: group.active,
@@ -622,7 +622,7 @@ impl Workbench {
         };
         let action = if edit.confirm_discard {
             let dialog =
-                egui::Modal::new(egui::Id::new("discard subcircuit changes")).show(&ctx, |ui| {
+                egui::Modal::new(egui::Id::unique("discard subcircuit changes")).show(&ctx, |ui| {
                     ui.heading("Discard the changes?");
                     ui.label("This subcircuit has unapplied changes.");
                     ui.add_space(6.0);
@@ -641,7 +641,7 @@ impl Workbench {
             discard.then_some(DefinitionAction::Close)
         } else if let Some(error) = &edit.error {
             let dialog =
-                egui::Modal::new(egui::Id::new("subcircuit edit error")).show(&ctx, |ui| {
+                egui::Modal::new(egui::Id::unique("subcircuit edit error")).show(&ctx, |ui| {
                     ui.set_width(360.0);
                     warning(ui, error);
                     ui.button("OK").clicked()

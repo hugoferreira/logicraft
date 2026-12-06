@@ -275,11 +275,7 @@ impl Workbench {
             "Plot on scope"
         };
         response.widget_info(|| {
-            egui::WidgetInfo::labeled(
-                egui::WidgetType::Button,
-                enabled,
-                format!("{action}: {name}"),
-            )
+            egui::WidgetInfo::labeled(egui::Role::Button, enabled, format!("{action}: {name}"))
         });
         if response
             .on_hover_text(if enabled {
@@ -937,11 +933,17 @@ impl Workbench {
             ui,
             &sample,
             plot,
-            ui.id().with("analog waveforms"),
+            ui.scope_id().with("analog waveforms"),
             nearest,
         );
         self.analog_timing_view
-            .cursor_area(ui, &sample, ruler, ui.id().with("scope ruler"), nearest)
+            .cursor_area(
+                ui,
+                &sample,
+                ruler,
+                ui.scope_id().with("scope ruler"),
+                nearest,
+            )
             .on_hover_text(scope::CURSOR_HELP);
 
         let painter = ui.painter();

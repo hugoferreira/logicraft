@@ -196,7 +196,7 @@ impl Workbench {
         }
         let mut chosen = None;
         let mut close = false;
-        let response = egui::Modal::new(egui::Id::new("subcircuit library")).show(ctx, |ui| {
+        let response = egui::Modal::new(egui::Id::unique("subcircuit library")).show(ctx, |ui| {
             ui.set_width(388.0);
             ui.heading("Subcircuit library");
             section(ui, "FOLDER");

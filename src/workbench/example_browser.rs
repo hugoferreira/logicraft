@@ -110,7 +110,7 @@ impl Browser {
         }
         let width = (ctx.content_rect().width() - 48.0).min(748.0);
         let height = (ctx.content_rect().height() - 170.0).clamp(230.0, 430.0);
-        let modal = egui::Modal::new(egui::Id::new(("example browser", self.library.title())))
+        let modal = egui::Modal::new(egui::Id::unique(("example browser", self.library.title())))
             .backdrop_color(Color32::from_black_alpha(155))
             .frame(
                 Frame::NONE
@@ -301,7 +301,7 @@ impl Browser {
 }
 
 fn header_button(ui: &Ui, rect: egui::Rect, glyph: Icon, title: &str, tip: &str) -> bool {
-    let response = ui.interact(rect, ui.id().with(tip), Sense::click());
+    let response = ui.interact(rect, ui.scope_id().with(tip), Sense::click());
     let highlighted = response.hovered() || response.has_focus();
     let painter = ui.painter();
     if highlighted {
@@ -329,7 +329,7 @@ fn header_button(ui: &Ui, rect: egui::Rect, glyph: Icon, title: &str, tip: &str)
             rect.width() - 28.0,
         );
     }
-    response.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, true, tip));
+    response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, tip));
     response.on_hover_text(tip).clicked()
 }
 
@@ -367,9 +367,7 @@ fn category_row(ui: &mut Ui, name: &str, count: usize, active: bool) -> bool {
         FontId::monospace(10.5),
         if active { MINT } else { MUTED },
     );
-    response.widget_info(|| {
-        egui::WidgetInfo::selected(egui::WidgetType::SelectableLabel, true, active, name)
-    });
+    response.widget_info(|| egui::WidgetInfo::selected(egui::Role::Button, true, active, name));
     response.clicked()
 }
 
@@ -440,7 +438,7 @@ fn example_row(ui: &mut Ui, entry: &logicraft_formats::example_catalog::Entry) -
         if highlighted { MINT } else { MUTED },
         Icon::Next,
     );
-    response.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, true, title));
+    response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, title));
     response
         .on_hover_text(format!("{} / {}", entry.category, entry.title))
         .clicked()

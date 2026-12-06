@@ -364,15 +364,19 @@ pub(super) fn show(
                 color,
             );
         }
-        ui.interact(rect, ui.id().with(("decoded", event.first)), Sense::hover())
-            .on_hover_text(format!(
-                "{} · {}",
-                event.label,
-                format_quantity(
-                    frame.event_time(event.first) - trigger_time.unwrap_or(0.0),
-                    "s"
-                )
-            ));
+        ui.interact(
+            rect,
+            ui.scope_id().with(("decoded", event.first)),
+            Sense::hover(),
+        )
+        .on_hover_text(format!(
+            "{} · {}",
+            event.label,
+            format_quantity(
+                frame.event_time(event.first) - trigger_time.unwrap_or(0.0),
+                "s"
+            )
+        ));
     }
 }
 

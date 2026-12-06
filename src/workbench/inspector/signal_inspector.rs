@@ -18,7 +18,7 @@ impl Workbench {
         let title = format!("Set {}", node.display_label());
         let edit = self.live_input.as_mut().unwrap();
         let mut result = None;
-        let dialog = egui::Modal::new(egui::Id::new("live input value")).show(ctx, |ui| {
+        let dialog = egui::Modal::new(egui::Id::unique("live input value")).show(ctx, |ui| {
             ui.set_min_width(265.0);
             ui.heading(title);
             text(ui, format!("{width}-bit value"), 13.0, MUTED);
@@ -111,11 +111,7 @@ impl Workbench {
                     "Select this component"
                 };
                 response.widget_info(|| {
-                    egui::WidgetInfo::labeled(
-                        egui::WidgetType::Button,
-                        true,
-                        format!("{name}: {tip}"),
-                    )
+                    egui::WidgetInfo::labeled(egui::Role::Button, true, format!("{name}: {tip}"))
                 });
                 let response = if toggling {
                     response.on_hover_text(toggling_label(node))

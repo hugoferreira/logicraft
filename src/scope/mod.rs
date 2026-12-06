@@ -410,7 +410,7 @@ impl<T: Capture> ScopeView<T> {
 
     fn inspection_panel(&mut self, ui: &mut Ui, body: impl FnOnce(&mut Self, &mut Ui)) {
         let width = (ui.available_width() * 0.33).clamp(195.0, 300.0);
-        egui::Panel::right(ui.id().with("scope tools"))
+        egui::Panel::right(ui.scope_id().with("scope tools"))
             .exact_size(width)
             .resizable(false)
             .frame(crate::widgets::panel_frame(BG, 10, 8))
@@ -599,7 +599,7 @@ impl<T: Capture> ScopeView<T> {
         let armed = self.acquisition.latest.is_none();
         let rearm = trigger_panel::show(
             ui.ctx(),
-            ui.id().with("trigger settings"),
+            ui.scope_id().with("trigger settings"),
             anchor,
             &mut self.trigger_open,
             &mut trigger,
@@ -886,7 +886,7 @@ impl TimingView {
         let (ruler, _) = ui.allocate_exact_size(vec2(width, 20.0), Sense::hover());
         let axis = waveform_rect(ruler);
         let ruler_response = self
-            .cursor_area(ui, &frame, axis, ui.id().with("scope ruler"), |pos| {
+            .cursor_area(ui, &frame, axis, ui.scope_id().with("scope ruler"), |pos| {
                 axis_scale.index_at(axis, pos)
             })
             .on_hover_text(CURSOR_HELP);
@@ -1038,7 +1038,7 @@ impl TimingView {
                     ui,
                     &frame,
                     plot,
-                    ui.id().with(("waveform", column)),
+                    ui.scope_id().with(("waveform", column)),
                     |pos| axis_scale.index_at(plot, pos),
                 );
                 let hover = response
@@ -1063,7 +1063,7 @@ impl TimingView {
                 let name_area = Rect::from_min_max(rect.min, pos2(plot.left(), rect.bottom()));
                 ui.interact(
                     name_area,
-                    ui.id().with(("channel actions", column)),
+                    ui.scope_id().with(("channel actions", column)),
                     Sense::click(),
                 )
                 .on_hover_text(format!("{}  ·  {value_text}", node.label))

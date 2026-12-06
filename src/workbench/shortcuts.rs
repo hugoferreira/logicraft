@@ -78,14 +78,14 @@ pub(super) fn keyboard_shortcuts() -> impl Iterator<Item = (&'static str, Cow<'s
 }
 
 pub(super) fn open(ctx: &Context) {
-    let id = egui::Id::new(TITLE);
+    let id = egui::Id::unique(TITLE);
     ctx.data_mut(|data| data.insert_temp(id, true));
     ctx.move_to_top(egui::LayerId::new(egui::Order::Middle, id));
     ctx.request_repaint();
 }
 
 pub(super) fn show(ctx: &Context) {
-    let id = egui::Id::new(TITLE);
+    let id = egui::Id::unique(TITLE);
     let mut open = ctx.data(|data| data.get_temp::<bool>(id)).unwrap_or(false);
     if !open {
         return;
@@ -249,7 +249,7 @@ fn shortcut_row(ui: &mut Ui, entry: &ReferenceRow, key_column: f32) {
     }
     response.widget_info(|| {
         egui::WidgetInfo::labeled(
-            egui::WidgetType::Label,
+            egui::Role::Label,
             true,
             format!("{}, {}", entry.action, entry.keys),
         )
