@@ -13,7 +13,7 @@ mod segments;
 
 pub use buttons::{bar_button, bar_button_sized, icon_button};
 pub use properties::{CONTROL_NUMBER, Form, Property, menu_field, multiline};
-pub use segments::{segments, vertical_segments};
+pub use segments::{segments, segments_sized, vertical_segments};
 
 use egui::{
     Align, Color32, Context, FontId, Frame, Id, Layout, Margin, Painter, Pos2, Rect, Response,

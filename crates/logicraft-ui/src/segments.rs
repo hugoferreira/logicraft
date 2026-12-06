@@ -98,10 +98,22 @@ pub fn segments<T: Copy + PartialEq>(
     value: &mut T,
     options: &[(T, &str, &str)],
 ) -> bool {
+    segments_sized(ui, CONTROL_HEIGHT, value, options)
+}
+
+/// [`segments`] in a control `height` points tall, for a row that leads a
+/// window, such as its tabs. The text keeps its size.
+/// Per draw: O(n + L) time and auxiliary space for n options and L label characters.
+pub fn segments_sized<T: Copy + PartialEq>(
+    ui: &mut Ui,
+    height: f32,
+    value: &mut T,
+    options: &[(T, &str, &str)],
+) -> bool {
     if options.is_empty() {
         return false;
     }
-    let Some((id, inner)) = segment_strip(ui, CONTROL_HEIGHT) else {
+    let Some((id, inner)) = segment_strip(ui, height) else {
         return false;
     };
     let equal_width = inner.width() / options.len() as f32;
@@ -215,4 +227,28 @@ fn segment_choices<T: Copy + PartialEq>(
         }
     }
     *value != before
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_sized_control_takes_the_height_it_is_given() {
+        let ctx = egui::Context::default();
+        let mut heights = Vec::new();
+        let mut output = ctx.run_ui(egui::RawInput::default(), |ui| {
+            let mut value = 0;
+            let options = [(0, "One", ""), (1, "Two", "")];
+            ui.spacing_mut().item_spacing.y = 0.0;
+            let top = ui.cursor().top();
+            segments(ui, &mut value, &options);
+            heights.push(ui.min_rect().bottom() - top);
+            let top = ui.min_rect().bottom();
+            segments_sized(ui, 32.0, &mut value, &options);
+            heights.push(ui.min_rect().bottom() - top);
+        });
+        output.textures_delta.clear();
+        assert_eq!(heights, [CONTROL_HEIGHT, 32.0]);
+    }
 }
