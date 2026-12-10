@@ -39,22 +39,27 @@ palette! {
     RED, "Error", rgb([243, 125, 140]);
 }
 
-/// The accent of the controls: the tint of selected and accented controls
-/// and the fill behind a selection. [`Accent::MINT`] unless an application
+/// The accent of the controls: the tint of selected and accented controls,
+/// the fill behind a selection, and the colour of a title on that fill. [`Accent::MINT`] unless an application
 /// sets another with [`set_accent`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Accent {
-    /// Marks, outlines, and text of selected and accented controls.
+    /// Marks and outlines of selected and accented controls.
     pub tint: Color32,
     /// The fill behind a selection.
     pub fill: Color32,
+    /// The title of a selected segment or a primary button, drawn on
+    /// `fill`. An application may set it apart from `tint`, such as white
+    /// or black by its contrast with `fill`.
+    pub text: Color32,
 }
 
 impl Accent {
-    /// [`MINT`] over [`MINT_BG`].
+    /// [`MINT`] over [`MINT_BG`], with titles in [`MINT`].
     pub const MINT: Self = Self {
         tint: MINT,
         fill: MINT_BG,
+        text: MINT,
     };
 }
 
@@ -106,6 +111,7 @@ mod tests {
         let violet = Accent {
             tint: Color32::from_rgb(191, 150, 242),
             fill: Color32::from_rgb(52, 39, 66),
+            text: Color32::WHITE,
         };
         set_accent(violet);
         assert_eq!(accent(), violet);

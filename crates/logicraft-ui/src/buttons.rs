@@ -255,6 +255,6 @@ pub fn run_button(ui: &mut Ui, running: bool) -> Response {
 pub fn primary_button(ui: &mut Ui, enabled: bool, title: &str) -> egui::Response {
     ui.add_enabled(
         enabled,
-        egui::Button::new(RichText::new(title).color(accent().tint)).fill(accent().fill),
+        egui::Button::new(RichText::new(title).color(accent().text)).fill(accent().fill),
     )
 }

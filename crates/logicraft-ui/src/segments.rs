@@ -63,12 +63,12 @@ fn paint_segment(
         Segment::Selected if emphasis => (
             accent().fill.lerp_to_gamma(accent().tint, 0.14),
             accent().tint,
-            accent().tint,
+            accent().text,
         ),
         Segment::Selected => (
             accent().fill,
             accent().tint.gamma_multiply(0.45),
-            accent().tint,
+            accent().text,
         ),
         Segment::Neutral => (BORDER, BORDER, MUTED),
         Segment::Idle if emphasis => (BORDER.gamma_multiply(0.6), Color32::TRANSPARENT, TEXT),
