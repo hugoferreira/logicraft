@@ -1,7 +1,7 @@
 //! Tab faces and overflow layout.
 use super::{CONTROL_RADIUS, focus_outline};
 use crate::icons::{Icon, icon};
-use crate::theme::{BG, BORDER, MINT, MINT_BG, MUTED, SURFACE, TEXT, one_line};
+use crate::theme::{BG, BORDER, MUTED, SURFACE, TEXT, accent, one_line};
 use egui::{Align2, FontId, Id, Rect, Response, Sense, Stroke, Ui, pos2, vec2};
 
 pub const TAB_HEIGHT: f32 = 30.0;
@@ -78,7 +78,7 @@ impl TabFace<'_> {
         let surface = rect.shrink2(vec2(1.5, 1.0));
         if surface.is_positive() && (self.active || hot) {
             let fill = match (self.active, self.accented) {
-                (true, true) => MINT_BG,
+                (true, true) => accent().fill,
                 (true, false) => SURFACE,
                 _ => BG,
             };
@@ -88,7 +88,7 @@ impl TabFace<'_> {
             painter.hline(
                 (surface.left() + 7.0)..=(surface.right() - 7.0),
                 surface.bottom() - 1.0,
-                Stroke::new(2.0, MINT),
+                Stroke::new(2.0, accent().tint),
             );
         }
         let mut start = rect.left_center() + vec2(10.0, 0.0);
@@ -96,7 +96,7 @@ impl TabFace<'_> {
         if let Some(symbol) = self.symbol
             && body.rect.width() >= 32.0
         {
-            let icon_tint = if self.accented { MINT } else { tint };
+            let icon_tint = if self.accented { accent().tint } else { tint };
             icon(&painter, start + vec2(7.0, 0.0), 14.0, icon_tint, symbol);
             start.x += 20.0;
         }

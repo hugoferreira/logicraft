@@ -1,6 +1,6 @@
 //! Shared segmented choices and switch rendering.
 use super::{CONTROL_HEIGHT, CONTROL_PADDING, CONTROL_RADIUS, control_frame_shape};
-use crate::theme::{BORDER, MINT, MINT_BG, MUTED, TEXT, one_line};
+use crate::theme::{BORDER, MUTED, TEXT, accent, one_line};
 use egui::emath::GuiRounding;
 use egui::{
     Align2, Color32, FontId, Id, Painter, Rect, Response, Sense, Stroke, StrokeKind, Ui, pos2, vec2,
@@ -60,8 +60,16 @@ fn paint_segment(
     align: Align2,
 ) {
     let (fill, outline, color) = match state {
-        Segment::Selected if emphasis => (MINT_BG.lerp_to_gamma(MINT, 0.14), MINT, MINT),
-        Segment::Selected => (MINT_BG, MINT.gamma_multiply(0.45), MINT),
+        Segment::Selected if emphasis => (
+            accent().fill.lerp_to_gamma(accent().tint, 0.14),
+            accent().tint,
+            accent().text,
+        ),
+        Segment::Selected => (
+            accent().fill,
+            accent().tint.gamma_multiply(0.45),
+            accent().text,
+        ),
         Segment::Neutral => (BORDER, BORDER, MUTED),
         Segment::Idle if emphasis => (BORDER.gamma_multiply(0.6), Color32::TRANSPARENT, TEXT),
         Segment::Idle => (Color32::TRANSPARENT, Color32::TRANSPARENT, MUTED),
@@ -215,7 +223,7 @@ fn segment_choices<T: Copy + PartialEq>(
             ui.painter().rect_stroke(
                 rect,
                 SEGMENT_RADIUS,
-                Stroke::new(1.0, MINT),
+                Stroke::new(1.0, accent().tint),
                 StrokeKind::Inside,
             );
         }

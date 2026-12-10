@@ -1,7 +1,7 @@
 //! Buttons shared by the toolbar, panels, and reference.
 use super::{CONTROL_RADIUS, focus_outline, focus_outline_with_color};
 use crate::icons::{Icon, icon};
-use crate::theme::{DIM, MINT, MINT_BG, MUTED, ORANGE, SURFACE, TEXT, label};
+use crate::theme::{DIM, MUTED, ORANGE, SURFACE, TEXT, accent, label};
 use egui::{
     Align2, Button, Color32, IntoAtoms, Response, RichText, Sense, Stroke, StrokeKind, Ui, Vec2,
     pos2, vec2, widget_style::WidgetState,
@@ -97,8 +97,13 @@ pub fn styled_bar_button(
         },
     );
     let p = ui.painter();
-    let accent = match style {
-        BarButtonStyle::Selected => Some((MINT, MINT_BG, MINT.gamma_multiply(0.32))),
+    let theme_accent = accent();
+    let tones = match style {
+        BarButtonStyle::Selected => Some((
+            theme_accent.tint,
+            theme_accent.fill,
+            theme_accent.tint.gamma_multiply(0.32),
+        )),
         BarButtonStyle::Warning if enabled => {
             let strength = if response.hovered() { 0.25 } else { 0.15 };
             Some((
@@ -112,9 +117,9 @@ pub fn styled_bar_button(
     let color = if !enabled {
         DIM.gamma_multiply(0.62)
     } else {
-        accent.map_or(MUTED, |(tint, _, _)| tint)
+        tones.map_or(MUTED, |(tint, _, _)| tint)
     };
-    if let Some((_, fill, border)) = accent {
+    if let Some((_, fill, border)) = tones {
         p.rect(
             rect,
             CONTROL_RADIUS,
@@ -143,14 +148,19 @@ pub fn styled_bar_button(
             Align2::LEFT_CENTER,
             title,
             13.0,
-            if enabled && accent.is_none() {
+            if enabled && tones.is_none() {
                 TEXT
             } else {
                 color
             },
         );
     }
-    focus_outline_with_color(p, rect, &response, accent.map_or(MINT, |(tint, _, _)| tint));
+    focus_outline_with_color(
+        p,
+        rect,
+        &response,
+        tones.map_or(theme_accent.tint, |(tint, _, _)| tint),
+    );
     response.widget_info(|| {
         egui::WidgetInfo::selected(
             egui::Role::Button,
@@ -201,7 +211,12 @@ pub fn run_button(ui: &mut Ui, running: bool) -> Response {
     let (rect, response) =
         ui.allocate_exact_size(vec2(88.0, TOOLBAR_BUTTON_HEIGHT), Sense::click());
     let (tint, icon_kind, title, action) = if running {
-        (MINT, Icon::Pause, "Running", "Pause simulation (Space)")
+        (
+            accent().tint,
+            Icon::Pause,
+            "Running",
+            "Pause simulation (Space)",
+        )
     } else {
         (ORANGE, Icon::Play, "Paused", "Resume simulation (Space)")
     };
@@ -240,6 +255,6 @@ pub fn run_button(ui: &mut Ui, running: bool) -> Response {
 pub fn primary_button(ui: &mut Ui, enabled: bool, title: &str) -> egui::Response {
     ui.add_enabled(
         enabled,
-        egui::Button::new(RichText::new(title).color(MINT)).fill(MINT_BG),
+        egui::Button::new(RichText::new(title).color(accent().text)).fill(accent().fill),
     )
 }

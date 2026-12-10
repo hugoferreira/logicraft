@@ -14,13 +14,14 @@ mod segments;
 pub use buttons::{bar_button, bar_button_sized, icon_button};
 pub use properties::{CONTROL_NUMBER, Form, Property, menu_field, multiline};
 pub use segments::{segments, segments_sized, vertical_segments};
+pub use theme::{Accent, accent, set_accent};
 
 use egui::{
     Align, Color32, Context, FontId, Frame, Id, Layout, Margin, Painter, Pos2, Rect, Response,
     RichText, Sense, Stroke, StrokeKind, Ui, pos2, vec2,
 };
 use icons::Icon;
-use theme::{BG, BORDER, DIM, MINT, MINT_BG, MUTED, ORANGE, PANEL, SURFACE, TEXT};
+use theme::{BG, BORDER, DIM, MUTED, ORANGE, PANEL, SURFACE, TEXT};
 
 /// Outer corner radius of a Logicraft control, in points.
 pub const CONTROL_RADIUS: u8 = 6;
@@ -33,7 +34,7 @@ pub const CONTROL_PADDING: f32 = 7.0;
 
 fn control_stroke(hovered: bool, focused: bool) -> Stroke {
     let color = if focused {
-        MINT.gamma_multiply(0.5)
+        accent().tint.gamma_multiply(0.5)
     } else if hovered {
         DIM
     } else {
@@ -64,9 +65,9 @@ pub fn configure(ctx: &Context) {
     visuals.widgets.inactive.weak_bg_fill = SURFACE;
     visuals.widgets.inactive.bg_stroke = Stroke::new(1.0, BORDER);
     visuals.widgets.hovered.bg_fill = BORDER;
-    visuals.widgets.active.bg_fill = MINT_BG;
-    visuals.selection.bg_fill = MINT_BG;
-    visuals.selection.stroke = Stroke::new(1.0, MINT);
+    visuals.widgets.active.bg_fill = accent().fill;
+    visuals.selection.bg_fill = accent().fill;
+    visuals.selection.stroke = Stroke::new(1.0, accent().tint);
     let widgets = &mut visuals.widgets;
     for state in [
         &mut widgets.noninteractive,
@@ -178,7 +179,7 @@ pub fn divider(ui: &mut Ui) {
 }
 
 pub fn focus_outline(painter: &Painter, rect: Rect, response: &Response) {
-    focus_outline_with_color(painter, rect, response, MINT);
+    focus_outline_with_color(painter, rect, response, accent().tint);
 }
 
 fn focus_outline_with_color(painter: &Painter, rect: Rect, response: &Response, color: Color32) {

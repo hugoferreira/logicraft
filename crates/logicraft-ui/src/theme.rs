@@ -1,4 +1,6 @@
 //! Shared palette and text drawing.
+use std::sync::{PoisonError, RwLock};
+
 use egui::{Align2, Color32, FontId, Painter, Pos2};
 
 macro_rules! palette {
@@ -37,6 +39,50 @@ palette! {
     RED, "Error", rgb([243, 125, 140]);
 }
 
+/// The accent of the controls: the tint of selected and accented controls,
+/// the fill behind a selection, and the colour of a title on that fill. [`Accent::MINT`] unless an application
+/// sets another with [`set_accent`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Accent {
+    /// Marks and outlines of selected and accented controls.
+    pub tint: Color32,
+    /// The fill behind a selection.
+    pub fill: Color32,
+    /// The title of a selected segment or a primary button, drawn on
+    /// `fill`. An application may set it apart from `tint`, such as white
+    /// or black by its contrast with `fill`.
+    pub text: Color32,
+}
+
+impl Accent {
+    /// [`MINT`] over [`MINT_BG`], with titles in [`MINT`].
+    pub const MINT: Self = Self {
+        tint: MINT,
+        fill: MINT_BG,
+        text: MINT,
+    };
+}
+
+impl Default for Accent {
+    fn default() -> Self {
+        Self::MINT
+    }
+}
+
+static ACCENT: RwLock<Accent> = RwLock::new(Accent::MINT);
+
+/// The accent the controls draw with.
+pub fn accent() -> Accent {
+    *ACCENT.read().unwrap_or_else(PoisonError::into_inner)
+}
+
+/// Makes `accent` the accent of every control from the next frame on.
+/// [`crate::configure`] reads it too: call it again for egui's own widgets
+/// to follow.
+pub fn set_accent(accent: Accent) {
+    *ACCENT.write().unwrap_or_else(PoisonError::into_inner) = accent;
+}
+
 pub fn label(p: &Painter, pos: Pos2, align: Align2, text: &str, size: f32, color: Color32) {
     p.text(pos, align, text, FontId::proportional(size), color);
 }
@@ -53,4 +99,23 @@ pub fn one_line(
     job.wrap.max_rows = 1;
     job.wrap.break_anywhere = true;
     painter.layout_job(job)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_accent_is_mint_until_an_application_sets_another() {
+        assert_eq!(Accent::default(), Accent::MINT);
+        let violet = Accent {
+            tint: Color32::from_rgb(191, 150, 242),
+            fill: Color32::from_rgb(52, 39, 66),
+            text: Color32::WHITE,
+        };
+        set_accent(violet);
+        assert_eq!(accent(), violet);
+        set_accent(Accent::MINT);
+        assert_eq!(accent(), Accent::MINT);
+    }
 }
